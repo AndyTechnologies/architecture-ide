@@ -477,3 +477,5 @@ L2 (decisiones del orquestador, inspección inicial):
 - No existían ESLint ni Vitest. `tsc` directo funciona; `bun run build` baseline OK.
 - `events.ts` y Channels no se implementan: no hay necesidad real todavía (S2/S6). Se documenta la receta en ARCHITECTURE.md y se justifica en el informe.
 - `tauri-plugin-opener` se elimina (sin uso) y la capability queda en `core:default` (S8).
+
+L3 (decisión humana, 2026-12-02): el humano autorizó inicializar git y usar commits por unidad de trabajo. Commit base `90f9acb` con el template + este documento; `src-tauri/` queda fuera del commit base porque T3 estaba en vuelo.
