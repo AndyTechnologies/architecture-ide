@@ -1,0 +1,273 @@
+/* StatisticsDemo component styles */
+
+.statistics-demo {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 1.5rem;
+  font-family: inherit;
+}
+
+.demo-header {
+  margin-bottom: 1.5rem;
+  text-align: center;
+}
+
+.demo-header h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: inherit;
+}
+
+.demo-subtitle {
+  margin: 0;
+  color: #666;
+  font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .demo-subtitle {
+    color: #aaa;
+  }
+}
+
+.demo-input-section {
+  margin-bottom: 1.5rem;
+}
+
+.values-input {
+  width: 100%;
+  padding: 0.75rem;
+  font-family: "Monaco", "Menlo", "Ubuntu Mono", monospace;
+  font-size: 0.9rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 80px;
+}
+
+.values-input:focus {
+  outline: none;
+  border-color: #396cd8;
+  box-shadow: 0 0 0 2px rgba(57, 108, 216, 0.2);
+}
+
+.values-input:disabled {
+  background: #f5f5f5;
+  cursor: not-allowed;
+}
+
+@media (prefers-color-scheme: dark) {
+  .values-input {
+    border-color: #444;
+    background: #2a2a2a;
+  }
+
+  .values-input:disabled {
+    background: #1f1f1f;
+  }
+}
+
+.button-group {
+  margin-top: 0.75rem;
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-start;
+}
+
+.btn {
+  padding: 0.6rem 1.2rem;
+  font-size: 0.95rem;
+  font-weight: 500;
+  font-family: inherit;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: #396cd8;
+  color: #fff;
+  border-color: #396cd8;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #2d5bb8;
+  border-color: #2d5bb8;
+}
+
+.btn-test {
+  background: #fff;
+  color: #333;
+  border-color: #ddd;
+  padding: 0.4rem 0.8rem;
+  font-size: 0.8rem;
+}
+
+.btn-test:hover:not(:disabled) {
+  background: #f5f5f5;
+  border-color: #ccc;
+}
+
+.btn-test.active {
+  background: #396cd8;
+  color: #fff;
+  border-color: #396cd8;
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn-test {
+    background: #2a2a2a;
+    color: #ddd;
+    border-color: #444;
+  }
+
+  .btn-test:hover:not(:disabled) {
+    background: #333;
+    border-color: #555;
+  }
+
+  .btn-test.active {
+    background: #396cd8;
+    color: #fff;
+    border-color: #396cd8;
+  }
+}
+
+.test-label {
+  font-size: 0.8rem;
+  color: #666;
+  margin-right: 0.5rem;
+  align-self: center;
+}
+
+@media (prefers-color-scheme: dark) {
+  .test-label {
+    color: #aaa;
+  }
+}
+
+.test-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+
+.too-many-note {
+  margin: 0.5rem 0 0;
+  font-size: 0.8rem;
+  color: #888;
+  font-style: italic;
+}
+
+.demo-error {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: #fff5f5;
+  border: 1px solid #fc8181;
+  border-radius: 6px;
+  color: #c53030;
+}
+
+@media (prefers-color-scheme: dark) {
+  .demo-error {
+    background: #3d1a1a;
+    border-color: #c53030;
+    color: #fc8181;
+  }
+}
+
+.demo-error h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.error-code {
+  margin-bottom: 0.25rem;
+  font-family: monospace;
+}
+
+.error-message {
+  font-size: 0.9rem;
+}
+
+.demo-results {
+  margin-top: 1.5rem;
+}
+
+.demo-results h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+
+.results-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+
+.results-table th,
+.results-table td {
+  padding: 0.6rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid #eee;
+}
+
+@media (prefers-color-scheme: dark) {
+  .results-table th,
+  .results-table td {
+    border-bottom-color: #333;
+  }
+}
+
+.results-table th {
+  font-weight: 600;
+  color: #666;
+  background: #fafafa;
+}
+
+@media (prefers-color-scheme: dark) {
+  .results-table th {
+    color: #aaa;
+    background: #2a2a2a;
+  }
+}
+
+.results-table td:last-child {
+  font-family: "Monaco", "Menlo", "Ubuntu Mono", monospace;
+  font-weight: 500;
+}
+
+.results-table tr:last-child td {
+  border-bottom: none;
+}
+
+.demo-empty {
+  margin-top: 1.5rem;
+  text-align: center;
+  color: #888;
+  font-style: italic;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
