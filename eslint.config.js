@@ -5,7 +5,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist", "src-tauri/target", "node_modules", "src-tauri/gen", "coverage", "*.tsbuildinfo"] },
+  { ignores: ["dist", "src-tauri/target", "node_modules", "src-tauri/gen", "coverage", "*.tsbuildinfo", "tests"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
