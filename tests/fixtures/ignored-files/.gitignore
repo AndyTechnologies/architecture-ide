@@ -1,0 +1,13 @@
+# Build outputs
+/target
+*.o
+
+# IDE
+.idea
+.vscode
+
+# Local config
+local-config.toml
+
+# Test outputs
+test-output/
