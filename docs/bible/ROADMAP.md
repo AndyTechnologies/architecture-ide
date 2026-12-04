@@ -1,0 +1,243 @@
+# MVP Roadmap — architecture-ide
+
+## 1. Roadmap principles
+
+- Deliver end-to-end capabilities, not a pile of disconnected libraries.
+- Each phase has an executable result, tests, explicit non-goals and exit criteria.
+- Do not start incremental optimization before full-pass correctness is established.
+- Keep all phase outputs independently testable without the desktop UI where possible.
+- The UI becomes meaningful once the backend can produce a stable graph contract; build a small vertical slice early enough to validate IPC and rendering assumptions.
+
+## 2. Current baseline
+
+The inspected repository already contains:
+
+- Tauri v2 desktop shell.
+- React 19 + TypeScript strict + Vite.
+- Bun lockfile/package scripts.
+- Rust backend with `commands`, `core`, `models`, error handling and `lib.rs` registration.
+- Typed frontend IPC wrappers under `src/lib/tauri/`.
+- A `StatisticsDemo` vertical integration example and tests.
+- Existing `docs/ARCHITECTURE.md` describing the foundation.
+
+This is a foundation, not a partial implementation of the architecture engine. Preserve the demo until the new engine has its own verified vertical slices; it can be removed later only with an explicit decision.
+
+## 3. Phase 0 — Specification and architecture foundation
+
+### Work
+
+- Adopt this technical Bible and decision register.
+- Inspect and preserve the existing Tauri/React/Rust conventions.
+- Establish backend module boundaries for application/domain/indexing/parsing/graph/persistence.
+- Define initial domain IDs, enums, DTOs and schema versioning.
+- Define test fixtures and canonical output format.
+- Decide/validate the SQLite binding and graph algorithm library through a small spike.
+- Run a renderer spike before committing to React Flow for large graphs.
+- Add CI checks required by the quality strategy.
+
+### Acceptance
+
+- Architecture and domain APIs compile and have unit tests.
+- No parser-specific or renderer-specific types leak into domain contracts.
+- A minimal typed IPC query can return a versioned domain/health response.
+- CI runs frontend lint/typecheck/tests/build and Rust fmt/clippy/tests.
+- ADRs record dependency spikes and selected defaults.
+
+### Non-goals
+
+- No complete indexing pipeline.
+- No SQLite cache implementation beyond any schema spike.
+- No finished visual design.
+
+## 4. Phase 1 — Workspace discovery and full-pass indexing foundation
+
+### Work
+
+- Workspace open/close identity and project detection.
+- Manifest adapter registry with Cargo/package.json/tsconfig/pnpm-workspace inputs.
+- Nested/multiple manifests and no-manifest projects.
+- `.archide.ignore` generation/default behavior.
+- `.gitignore` / `.ignore` / custom exclusion semantics.
+- File discovery, classification, size limits, symlink policy and bounded reading.
+- BLAKE3 file hashing and Source Snapshot inventory.
+- Session coordinator, status/progress, cancellation and retry after cancellation.
+- Multiple workspace sessions on a shared bounded Rayon pool.
+
+### Acceptance
+
+- Fixtures detect multiple independent projects/packages in one workspace.
+- Fixtures support a workspace with no recognized manifest.
+- Ignore behavior is correct and deterministic.
+- File size, symlink and inaccessible-file cases produce the expected outcome/warning.
+- Two different workspace sessions can run concurrently without sharing state.
+- Cancellation stops queued work cooperatively; retry creates a fresh session.
+- Snapshot verification detects added/removed/changed relevant files and refuses to publish invalid output.
+
+## 5. Phase 2 — Language parsing, extraction and resolution
+
+### Work
+
+- Tree-sitter parser registry and grammar modes for Rust, TypeScript, TSX, JavaScript and JSX.
+- Language capability descriptors.
+- Physical hierarchy extraction.
+- Logical modules, package/workspace ownership and manifest dependency extraction.
+- Rust module/import resolution within documented scope.
+- TypeScript/JavaScript path, alias, re-export and package resolution within documented scope.
+- Structured warnings, parser coverage and source evidence.
+
+### Acceptance
+
+- Per-language fixtures pass exact expected extraction/resolution outputs.
+- Mixed-language and mixed-manifest workspaces work.
+- Unsupported/computed/ambiguous references remain warnings and do not create false confirmed edges.
+- Malformed files do not abort indexing of unrelated files.
+- Source locations map to the exact content hash analyzed.
+
+## 6. Phase 3 — Canonical Architecture Graph
+
+### Work
+
+- Physical and logical graph assembly.
+- Node/edge stable IDs.
+- `Contains`, `Imports` and `DependsOn` for MVP.
+- Provenance/evidence/status metadata.
+- Canonical ordering and serialization.
+- Graph digest and schema version.
+- Basic graph analysis: incoming/outgoing degree, isolated nodes, external dependency counts, unresolved warnings and cycles.
+
+### Acceptance
+
+- Golden graph fixtures pass.
+- Worker-count and discovery-order changes do not change canonical results.
+- Every edge has valid endpoints and evidence/provenance.
+- Unresolved imports are warnings, not fabricated edges.
+- Physical/logical graphs are projections of the same canonical facts.
+- Analysis metrics are deterministic and independently tested.
+
+## 7. Phase 4 — Deterministic layout and graph projection
+
+### Work
+
+- Four projection combinations (Physical/Logical × Project/Module).
+- Hierarchical/layered deterministic layout.
+- Stable grouping, dimensions, ranks, edge routing and tie-breakers.
+- Renderer-neutral layout DTO.
+- Large graph aggregation and expansion rules.
+- Renderer spike results and selected adapter.
+
+### Acceptance
+
+- Same graph/projection/config/layout version yields identical positions/routes.
+- Collapsing/expanding preserves graph semantics and edge provenance.
+- Aggregated edges reference their canonical source edge IDs.
+- Large-graph projections are bounded and do not require full graph DOM rendering.
+
+## 8. Phase 5 — Desktop visualization vertical slice
+
+### Work
+
+- Workspace tabs and per-workspace state.
+- Open workspace through a narrowly scoped directory picker.
+- Language indicators.
+- Viewpoint/abstraction selectors.
+- Contextual physical/logical Explorer.
+- Architecture Canvas with Archify-inspired component cards/boundaries/connectors.
+- Inspector and warnings navigation.
+- Bottom status/progress/cancel/retry area.
+- Tauri Commands and per-session Channels.
+
+### Acceptance
+
+- A user opens a local workspace and runs a real Rust indexing pipeline.
+- Multiple workspace tabs remain independent.
+- The correct graph is displayed for each selected tab/view.
+- Selecting nodes/edges opens correct evidence/diagnostics in Inspector.
+- Progress/cancel/retry functions through real IPC.
+- No architecture analysis is performed in React.
+
+## 9. Phase 6 — Architecture Analysis and polish
+
+### Work
+
+- Dedicated Architecture Analysis panel.
+- Cycles, fan-in/fan-out, isolated nodes and unresolved imports.
+- Filter, highlight incoming/outgoing edges, zoom/pan, center/focus and expand/collapse.
+- Empty/loading/error/partial-analysis states.
+- UI accessibility and keyboard navigation for core actions.
+
+### Acceptance
+
+- Analysis results match independently computed test expectations.
+- Diagnostics link to valid graph elements/source evidence.
+- No metric is presented as an unsupported quality judgment.
+
+## 10. Phase 7 — Persistence and incremental indexing
+
+### Work
+
+- Versioned SQLite schema and migrations.
+- Persist validated graph snapshots and per-file hashes.
+- Application data/cache path handling for Linux/macOS/Windows.
+- Cache invalidation and safe rebuild.
+- Incremental file-change detection and affected graph recomputation.
+- Optional Tree-sitter incremental parse reuse only after correctness validation.
+
+### Acceptance
+
+- Snapshot survives application restart and can be loaded for a workspace.
+- Cancelled/failed/invalidated runs do not replace the last valid snapshot.
+- Incremental output equals a clean full reindex for all controlled mutation fixtures.
+- Database migration/recovery tests pass.
+
+## 11. Phase 8 — Performance, platform hardening and release candidate
+
+### Work
+
+- Benchmark small/medium/large datasets and one or more real large repositories.
+- Profile memory, parsing, extraction, layout, SQLite and rendering separately.
+- Tune bounded concurrency and memory lifetimes.
+- Cross-platform Linux/macOS/Windows smoke tests.
+- Security review of path handling, ignore rules, manifest parsing and Tauri capabilities.
+- Document language limitations and known issues.
+
+### Acceptance
+
+- Performance baselines recorded with hardware, OS, dataset and toolchain versions.
+- No unbounded memory growth in the tested large-workspace scenario.
+- App builds and runs on all declared desktop platforms.
+- All release gates in `TESTING_PERFORMANCE_SECURITY.md` pass.
+- Release documentation states exactly what is supported and unresolved.
+
+## 12. MVP release definition
+
+The MVP is a release candidate when a user can:
+
+1. Open multiple local workspaces as tabs.
+2. Detect projects/packages/manifests for supported Rust and JS/TS arrangements.
+3. Safely discover and index files without executing project code.
+4. Analyze Rust, TypeScript, TSX, JavaScript and JSX within the declared capability matrix.
+5. View physical/logical Project and Module architecture.
+6. Inspect confirmed dependencies and unresolved warnings.
+7. Inspect a node/edge and its source evidence.
+8. View basic Architecture Analysis metrics/diagnostics.
+9. Observe, cancel and retry indexing sessions.
+10. Obtain deterministic graph and MVP layout results for the same verified snapshot/configuration/toolchain.
+11. Persist and reload valid snapshots; incremental indexing is included only after its equivalence tests pass.
+
+## 13. Agent execution protocol
+
+The coding agent must work one phase at a time. Before implementation it must:
+
+- Read the relevant Bible documents and ADRs.
+- Inspect the actual repository state rather than assume the planned structure exists.
+- Produce a phase-specific plan with scope, affected files, risks and acceptance tests.
+- Identify any contradiction between code and specification.
+- Avoid changing unrelated parts of the foundation.
+
+After implementation it must:
+
+- Run the phase's exact checks.
+- Report real test output/status.
+- Update docs/ADRs if a justified decision changes.
+- Record incomplete capabilities as warnings/known limitations.
+- Not start the next phase until the current phase passes its exit criteria or the user explicitly changes scope.

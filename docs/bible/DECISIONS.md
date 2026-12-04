@@ -1,0 +1,50 @@
+# Architecture Decision Register
+
+This register summarizes the product decisions approved for architecture-ide v1.0. Detailed ADR files may be added as implementation-level trade-offs are tested.
+
+| ID | Decision | Status | Consequence |
+|---|---|---|---|
+| ADR-001 | Product is an architecture-first desktop IDE, not a source editor | Accepted | UI and roadmap optimize for structural understanding. |
+| ADR-002 | React + TypeScript + Tauri v2 + Rust | Accepted / existing baseline | React presents; Rust analyzes; Tauri provides desktop and IPC. |
+| ADR-003 | Canonical Architecture Graph is the central artifact | Accepted | ASTs are transient analysis inputs, never the domain model. |
+| ADR-004 | Physical and Logical models are separate projections | Accepted | Four MVP combinations of viewpoint and abstraction. |
+| ADR-005 | MVP levels are Project and Module | Accepted | Symbol and deeper semantic views are deferred. |
+| ADR-006 | Primary languages are Rust, TypeScript and JavaScript, including TSX/JSX | Accepted | Tree-sitter grammar modes and per-language capabilities. |
+| ADR-007 | Language support is capability-based | Accepted | Future languages may provide a subset of parsing/extraction/resolution features. |
+| ADR-008 | MVP resolution is Level A plus practical Level B for primary languages | Accepted | Common imports/aliases/manifests are resolved; deep semantic resolution is deferred. |
+| ADR-009 | Multiple and nested manifests/workspaces are supported | Accepted | Workspace is not assumed to equal one project or one manifest. |
+| ADR-010 | `ignore` performs discovery/filtering; Rayon handles CPU parallelism | Accepted | No direct Tokio dependency in the initial domain engine. |
+| ADR-011 | Full deterministic pass first; incremental indexing later | Accepted | BLAKE3 hashes are recorded from the beginning. |
+| ADR-012 | Source Snapshot is verified before publication | Accepted | Mutated/inconsistent candidates are not published. |
+| ADR-013 | RON stores global/project configuration; SQLite stores graph/index/cache | Accepted | Project config lives inside workspace; DB/cache outside workspace. |
+| ADR-014 | BLAKE3 is used for exact source content hashing | Accepted | Hashes refer to bytes actually analyzed. |
+| ADR-015 | MVP graph and layout are deterministic | Accepted | Canonical ordering and versioned hierarchical layout are required. |
+| ADR-016 | Unresolved/ambiguous imports become warnings | Accepted | No guessed confirmed dependency edges. |
+| ADR-017 | `.archide.ignore` is generated when absent and never overwritten | Accepted | Generated defaults are user-owned afterward. |
+| ADR-018 | Indexing is static and never executes project code | Accepted | No scripts, package managers, builds, compilers, tests or hooks. |
+| ADR-019 | Multiple workspaces can be open and index concurrently | Accepted | Shared bounded worker pool and isolated sessions. |
+| ADR-020 | Progress, cancellation and retry are MVP requirements | Accepted | Retry creates a new session, not resume. |
+| ADR-021 | Archify-inspired component canvas; Atlas-inspired dependency perspective | Accepted as visual direction | Do not copy Archify internals or fixed-size constraints. |
+| ADR-022 | Architecture Analysis is separate and graph-derived | Accepted | MVP includes basic metrics/diagnostics only. |
+| ADR-023 | Internal extension interfaces now; plugin system later | Accepted | No dynamic/WASM/native plugin loading in MVP. |
+| ADR-024 | AI does not participate in indexing/graph reconstruction | Accepted | Future agents may design/evolve architecture separately from verified source facts. |
+| ADR-025 | Linux, macOS and Windows are target platforms | Accepted | Cross-platform path/permission/database tests required. |
+| ADR-026 | Editor, source editing and automated refactoring are not product goals | Accepted | Keep the product focused on architecture visualization/understanding. |
+
+## Deferred or provisional implementation decisions
+
+| Topic | Current recommendation | Required validation |
+|---|---|---|
+| SQLite Rust binding | Evaluate `rusqlite` first | Cross-platform build, transactions, thread model, bundled/system SQLite trade-off. |
+| Graph algorithm library | Keep domain-owned types; evaluate `petgraph` | Stable deterministic algorithms, traversal ordering, memory profile. |
+| Canvas renderer | Evaluate `@xyflow/react` first | Large graph rendering, grouping, routing, viewport performance and replaceability. |
+| Layout algorithm | Deterministic hierarchical/layered layout | Stable geometry across runs and supported platforms. |
+| Session controller | Explicit state enum/coordinator first | Add Statig only if state complexity justifies it. |
+| Runtime | No direct Tokio dependency in core; use Tauri boundary facilities where needed | Verify commands return promptly and heavy work never blocks UI. |
+| Directory picker | Narrow Tauri dialog permission/plugin or native dialog | Cross-platform behavior and least-privilege configuration. |
+| Global config path | Platform app config directory | Select a maintained path crate/API and test OS-specific locations. |
+| Performance budgets | Establish baselines before numeric promises | Benchmark small, medium and large data on recorded hardware. |
+
+## Change policy
+
+A coding agent may resolve open implementation details when doing so does not contradict an accepted decision. Changes to accepted decisions require a written ADR with context, alternatives, evidence, migration impact and tests, and must be surfaced to the project owner before implementation.
