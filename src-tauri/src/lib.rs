@@ -8,6 +8,7 @@
 
 mod commands;
 mod core;
+mod domain;
 mod error;
 mod models;
 
