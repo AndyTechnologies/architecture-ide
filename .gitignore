@@ -24,3 +24,6 @@ coverage
 *.njsproj
 *.sln
 *.sw?
+
+# Local tooling cache (CodeGraph DB, daemon sockets/logs)
+.codegraph/
