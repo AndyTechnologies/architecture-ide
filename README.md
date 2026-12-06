@@ -208,6 +208,20 @@ Resumen: **core-first, IPC-thin**
 
 ---
 
+## Memoria del Proyecto (Engram)
+
+Las memorias del agente (decisiones, descubrimientos, contexto) se versionan en `.engram/`
+como chunks exportados, para que todo el equipo comparta el mismo conocimiento del proyecto.
+
+```bash
+engram sync --import   # al clonar: trae las memorias del repo a tu store local
+engram sync            # al terminar: exporta lo tuyo a un chunk nuevo
+```
+
+> **Detalle del flujo, resolución de conflictos y privacidad:** [`docs/ENGRAM.md`](docs/ENGRAM.md)
+
+---
+
 ## Seguridad
 
 - **CSP restrictiva** en producción (`tauri.conf.json` → `app.security.csp`)
