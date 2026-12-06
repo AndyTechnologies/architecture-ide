@@ -1,0 +1,7 @@
+upstreams/
+**/target/
+*.zip
+.env
+.env.*
+!.env.example
+.DS_Store

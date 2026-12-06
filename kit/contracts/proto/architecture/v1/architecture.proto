@@ -1,0 +1,194 @@
+syntax = "proto3";
+package architecture.v1;
+
+// Diseño V1 preliminar. No exponer CodeGraph NodeId (u64) al cliente.
+service ArchitectureService {
+  rpc OpenWorkspace(OpenWorkspaceRequest) returns (WorkspaceState);
+  rpc CloseWorkspace(CloseWorkspaceRequest) returns (OperationStatus);
+  rpc IndexBuffer(IndexBufferRequest) returns (WorkspaceState);
+  rpc FindSymbols(FindSymbolsRequest) returns (FindSymbolsReply);
+  rpc GetProjection(GetProjectionRequest) returns (ProjectionReply);
+  rpc GetLayout(GetLayoutRequest) returns (LayoutReply);
+  rpc SaveNodePositions(SaveNodePositionsRequest) returns (OperationStatus);
+  rpc AnalyzeImpact(AnalyzeImpactRequest) returns (ProjectionReply);
+  rpc WatchGraph(WatchGraphRequest) returns (stream GraphChanged);
+}
+
+message OpenWorkspaceRequest { string workspace_root = 1; }
+message CloseWorkspaceRequest { string workspace_id = 1; }
+message OperationStatus { bool ok = 1; string message = 2; uint64 revision = 3; }
+message WorkspaceState {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  uint64 revision = 3;
+  bool complete = 4;
+  repeated string supported_languages = 5;
+}
+message IndexBufferRequest {
+  string workspace_id = 1;
+  string relative_path = 2;
+  string source_text = 3; // Overlay efímero, nunca guardar en disco como archivo.
+  uint64 buffer_version = 4;
+}
+
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  NODE_KIND_WORKSPACE = 1;
+  NODE_KIND_PROJECT = 2;
+  NODE_KIND_PACKAGE = 3;
+  NODE_KIND_FILE = 4;
+  NODE_KIND_MODULE = 5;
+  NODE_KIND_CLASS = 6;
+  NODE_KIND_INTERFACE = 7;
+  NODE_KIND_TRAIT = 8;
+  NODE_KIND_FUNCTION = 9;
+  NODE_KIND_METHOD = 10;
+  NODE_KIND_FIELD = 11;
+  NODE_KIND_EXTERNAL_DEPENDENCY = 12;
+}
+
+enum RelationKind {
+  RELATION_KIND_UNSPECIFIED = 0;
+  RELATION_KIND_CONTAINS = 1;
+  RELATION_KIND_IMPORTS = 2;
+  RELATION_KIND_CALLS = 3;
+  RELATION_KIND_IMPLEMENTS = 4;
+  RELATION_KIND_EXTENDS = 5;
+  RELATION_KIND_REFERENCES = 6;
+  RELATION_KIND_USES = 7;
+  RELATION_KIND_INSTANTIATES = 8;
+  RELATION_KIND_RUNTIME_CALLS = 9;
+}
+
+enum ResolutionStatus {
+  RESOLUTION_STATUS_UNSPECIFIED = 0;
+  RESOLUTION_STATUS_RESOLVED = 1;
+  RESOLUTION_STATUS_AMBIGUOUS = 2;
+  RESOLUTION_STATUS_UNRESOLVED = 3;
+  RESOLUTION_STATUS_UNSUPPORTED = 4;
+}
+
+enum ProjectionKind {
+  PROJECTION_KIND_UNSPECIFIED = 0;
+  PROJECTION_KIND_PROJECT = 1;
+  PROJECTION_KIND_MODULE = 2;
+  PROJECTION_KIND_CLASS = 3;
+  PROJECTION_KIND_CALL_GRAPH = 4;
+}
+
+enum LayoutKind {
+  LAYOUT_KIND_UNSPECIFIED = 0;
+  LAYOUT_KIND_TREE = 1;
+  LAYOUT_KIND_LAYERED = 2;
+  LAYOUT_KIND_FORCE_DIRECTED = 3; // Futuro; no prometer V1.
+}
+
+message SourceLocation {
+  string relative_path = 1;
+  uint32 start_line = 2;
+  uint32 start_column = 3;
+  uint32 end_line = 4;
+  uint32 end_column = 5;
+  uint64 source_version = 6;
+}
+message Evidence {
+  string provider = 1;
+  SourceLocation location = 2;
+  string source_hash = 3;
+}
+message GraphNode {
+  string id = 1; // Identidad lógica estable.
+  NodeKind kind = 2;
+  string name = 3;
+  SourceLocation location = 4;
+  repeated Evidence evidence = 5;
+}
+message GraphRelation {
+  string id = 1;
+  string source_id = 2;
+  string target_id = 3;
+  RelationKind kind = 4;
+  ResolutionStatus resolution = 5;
+  repeated Evidence evidence = 6;
+}
+message Diagnostic {
+  string message = 1;
+  ResolutionStatus status = 2;
+  SourceLocation location = 3;
+}
+message FindSymbolsRequest {
+  string workspace_id = 1;
+  string query = 2;
+  uint32 limit = 3;
+  string snapshot_id = 4;
+}
+message FindSymbolsReply {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  uint64 revision = 3;
+  repeated GraphNode matches = 4;
+  bool truncated = 5;
+}
+message GetProjectionRequest {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  ProjectionKind kind = 3;
+  repeated string root_node_ids = 4;
+  uint32 max_nodes = 5;
+  uint32 max_depth = 6;
+}
+message ProjectionReply {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  uint64 revision = 3;
+  repeated GraphNode nodes = 4;
+  repeated GraphRelation relations = 5;
+  repeated Diagnostic diagnostics = 6;
+  bool truncated = 7;
+  bool complete = 8;
+}
+message LayoutSize {
+  string node_id = 1;
+  double width = 2;
+  double height = 3;
+}
+message Point { double x = 1; double y = 2; }
+message NodePosition { string node_id = 1; Point point = 2; bool pinned = 3; }
+message EdgeRoute { string relation_id = 1; repeated Point points = 2; }
+message GetLayoutRequest {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  string view_key = 3;
+  LayoutKind kind = 4;
+  repeated LayoutSize measured_nodes = 5;
+}
+message LayoutReply {
+  string snapshot_id = 1;
+  string view_key = 2;
+  repeated NodePosition nodes = 3;
+  repeated EdgeRoute relations = 4;
+}
+message SaveNodePositionsRequest {
+  string workspace_id = 1;
+  string view_key = 2;
+  uint64 expected_layout_revision = 3;
+  repeated NodePosition positions = 4;
+}
+message AnalyzeImpactRequest {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  string node_id = 3;
+  uint32 max_depth = 4;
+  uint32 max_nodes = 5;
+}
+message WatchGraphRequest {
+  string workspace_id = 1;
+  uint64 from_revision = 2;
+}
+message GraphChanged {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  uint64 revision = 3;
+  bool requires_resync = 4; // Si se perdió revisión, pedir GetProjection de nuevo.
+  repeated string changed_node_ids = 5;
+}

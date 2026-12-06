@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "architecture-codegraph": {
+      "command": "codegraph-server",
+      "args": ["--mcp", "--graph-only", "--profile", "graph", "--workspace", "/RUTA/ABSOLUTA/A/TU/PROYECTO"]
+    }
+  }
+}

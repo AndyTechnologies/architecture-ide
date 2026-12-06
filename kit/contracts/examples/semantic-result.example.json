@@ -1,0 +1,22 @@
+{
+  "status": "RESOLUTION_STATUS_RESOLVED",
+  "workspace_id": "demo-workspace",
+  "snapshot_id": "demo-snapshot",
+  "revision": 7,
+  "symbol": {
+    "id": "demo-identity-stable-id",
+    "kind": "NODE_KIND_CLASS",
+    "name": "OrderService",
+    "location": {
+      "relative_path": "src/orderService.ts",
+      "start_line": 1,
+      "start_column": 1,
+      "source_version": 3
+    }
+  },
+  "evidence": {
+    "provider": "codegraph",
+    "source_path": "src/orderService.ts",
+    "source_version": 3
+  }
+}
