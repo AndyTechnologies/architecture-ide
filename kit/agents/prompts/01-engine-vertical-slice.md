@@ -1,0 +1,3 @@
+# Prompt — Engine mínimo de punta a punta
+
+Implementa en el fork CodeGraph el primer vertical slice Rust → símbolo real → respuesta gRPC. Inspecciona su código real, usa el índice y parsers existentes; no duplicar parsing ni graph persistence. Respeta `contracts/proto/architecture/v1/architecture.proto` como borrador sujeto a revisión explícita antes de fijarlo. Entregables: tests Rust/TS, IDs públicos que no filtren `NodeId` numérico, provenance, errores tipados, contrato versión y README de invocación. No asumas que `tonic` o `prost` están aprobados por existir ejemplos aquí; solicita aprobación de nuevas dependencias.

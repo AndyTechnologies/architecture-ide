@@ -1,5 +1,7 @@
 # Architecture Documentation
 
+> **SUPERSEDED as a specification (2026-12-06).** Documentation of the previous Tauri/React prototype, kept as historical reference only. Current authority: [`kit/docs/ARCHITECTURE.md`](../../kit/docs/ARCHITECTURE.md) and [`kit/docs/DECISIONS.md`](../../kit/docs/DECISIONS.md). See [README.md](README.md).
+
 ## Overview
 
 `architecture-ide` is a Tauri v2 desktop application foundation using React + TypeScript (frontend) and Rust (backend) with a clean separation of concerns. The architecture follows a **core-first, IPC-thin** pattern: business logic lives in pure Rust modules, Tauri commands act only as thin adapters, and the frontend communicates via a typed IPC layer.

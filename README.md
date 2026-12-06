@@ -1,210 +1,115 @@
 # Architecture IDE
 
-Base técnica de aplicación de escritorio con **Tauri v2 + React 19 + TypeScript + Rust**.
+IDE de arquitectura: editor, terminal, Git, debugger y **grafos semánticos navegables** del código,
+con agentes integrados.
 
-Arquitectura limpia, verificada y extensible: React para toda la experiencia visual, Rust para lógica de rendimiento y acceso nativo, Tauri v2 como shell e IPC.
-
-> **Documentación arquitectónica completa:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-
----
-
-## Stack
-
-| Capa | Tecnología | Versión |
-|------|------------|---------|
-| Frontend framework | React | 19 |
-| Lenguaje frontend | TypeScript | ~6.0 (strict) |
-| Build tool | Vite | 8 |
-| Backend | Rust | 1.98 (edition 2024) |
-| Desktop shell / IPC | Tauri | 2.13 |
-| Gestor de paquetes | bun | 1.4+ |
-| Testing frontend | Vitest + Testing Library | latest |
-| Testing backend | cargo test | — |
-| Linting | ESLint (flat config) | 9 |
-| Formatter Rust | rustfmt | — |
-| Linter Rust | Clippy | — |
+> **Estado:** especificación aprobada + scaffolding de referencia.
+> **Base de producto:** fork de **Zed/GPUI** (Rust) + **Architecture Engine** (fork de CodeGraph Rust)
+> comunicados por **gRPC/Protobuf**.
+> **La especificación autoritativa vive en [`kit/`](kit/)** — no en este README.
 
 ---
 
-## Requisitos
+## Estado del proyecto
 
-- **Node.js** ≥ 20 (o **bun** ≥ 1.4)
-- **Rust** ≥ 1.98 (`rustup update stable`)
-- **Linux**: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `libayatana-appindicator3`, `librsvg2`, `gcc`, `pkg-config`
-- **macOS**: Xcode Command Line Tools
-- **Windows**: MSVC + WebView2 Runtime
+| Área | Estado real |
+|---|---|
+| Biblia, decisiones y arquitectura | Documentadas en `kit/` |
+| Crate Rust de referencia (`kit/starter/architecture-core`) | Incluido como código; requiere `cargo test` |
+| Contrato Protobuf | Borrador, sin bindings generados |
+| Fork de Zed | No creado |
+| Fork de CodeGraph | No creado |
+| gRPC integrado | Pendiente |
+| Render de diagramas en GPUI | Pendiente |
+| Gentle Shell por RPC dentro del fork | Pendiente |
+| Persistencia definitiva | **Pendiente de decisión (`D20`)** |
+| Prototipo Tauri/React (`src/`, `src-tauri/`) | Legacy — no se le agregan features |
+
+No se declara completa una fase porque sus documentos existan: ver `kit/docs/ROADMAP.md`.
+
+## La especificación: `kit/`
+
+| Documento | Para qué |
+|---|---|
+| [`kit/START_HERE.md`](kit/START_HERE.md) | Pasos concretos y qué funciona hoy |
+| [`kit/docs/PROJECT_BIBLE.md`](kit/docs/PROJECT_BIBLE.md) | Visión, límites y arquitectura completa |
+| [`kit/docs/DECISIONS.md`](kit/docs/DECISIONS.md) | **D01–D22**: decisiones aprobadas y abiertas |
+| [`kit/docs/ROADMAP.md`](kit/docs/ROADMAP.md) | Fases verificables |
+| [`kit/docs/ARCHITECTURE.md`](kit/docs/ARCHITECTURE.md) | Procesos, responsabilidades, concurrencia |
+| [`kit/docs/DOMAIN_MODEL.md`](kit/docs/DOMAIN_MODEL.md) | Entidades, identidades, resolución |
+| [`kit/docs/LEGACY_MIGRATION.md`](kit/docs/LEGACY_MIGRATION.md) | Qué del prototipo se reutiliza y qué no |
+| [`kit/contracts/proto/architecture/v1/architecture.proto`](kit/contracts/proto/architecture/v1/architecture.proto) | Contrato gRPC |
+| [`kit/AGENTS.md`](kit/AGENTS.md) · [`AGENTS.md`](AGENTS.md) | Reglas para agentes de programación |
+
+Verificación de integridad del kit tal como se entregó:
+
+```bash
+cd kit && sha256sum -c MANIFEST.sha256
+```
+
+### Decisiones abiertas que bloquean código
+
+- `D09` / `D20` — persistencia (RocksDB del índice + SQLite de preferencias **vs** índice en SQLite).
+- `D21` — modelo físico del grafo público (proyección lógica vs copia materializada).
+- `D22` — política de contratos y cambios semánticos.
+
+Sin `D20` no se crean migraciones de base de datos.
 
 ---
 
-## Instalación
+## Prototipo legacy (Tauri v2 + React 19)
+
+`src/`, `src-tauri/`, `index.html`, `vite.config.ts` y `package.json` son el **prototipo anterior**.
+La nueva base no se construye encima de Tauri/React (`D02`): se migra lógica y documentación de forma
+selectiva según [`kit/docs/LEGACY_MIGRATION.md`](kit/docs/LEGACY_MIGRATION.md).
+
+Su documentación histórica está en [`docs/legacy-tauri/`](docs/legacy-tauri/) y **no tiene autoridad**
+sobre la especificación vigente.
+
+Lo reutilizable: modelo de grafo, evidencia, identidades lógicas, estados de resolución,
+determinismo (`BTreeMap`), fixtures de parsing/manifest con sus tests y el conocimiento de UI/UX de
+diagramas.
+
+### Comandos del prototipo
 
 ```bash
-# Clonar y entrar
-cd architecture-ide
+bun install                      # dependencias frontend
+bun tauri dev                    # app completa (requiere display + toolchain Rust)
+bun run dev                      # sólo frontend (Vite, :1420)
 
-# Instalar dependencias frontend (bun)
-bun install
-
-# Verificar backend Rust
-cd src-tauri && cargo check && cd ..
-```
-
----
-
-## Desarrollo
-
-### Modo desarrollo (frontend + backend con hot reload)
-
-```bash
-bun tauri dev
-```
-
-- Frontend: Vite dev server en `http://localhost:1420` (HMR activo)
-- Backend: Compilación incremental Rust
-- Requiere display gráfico (X11/Wayland/macOS/Windows)
-
-### Solo frontend (sin Rust)
-
-```bash
-bun run dev
-```
-
-Útil para trabajo puramente de UI.
-
----
-
-## Build
-
-### Frontend (producción)
-
-```bash
-bun run build
-```
-
-Genera `dist/` listo para empaquetar.
-
-### Backend (release)
-
-```bash
-cargo build --manifest-path src-tauri/Cargo.toml --release
-```
-
-Binario en `src-tauri/target/release/architecture-ide` (o `.exe`).
-
-### Aplicación completa (bundle)
-
-```bash
-bun tauri build
-```
-
-Genera instaladores en `src-tauri/target/release/bundle/`.
-
----
-
-## Tests y Verificaciones
-
-### Frontend
-
-```bash
-bun run lint        # ESLint (flat config)
-bun run typecheck   # tsc --noEmit (TypeScript strict)
-bun run test        # Vitest (26 tests)
-bun run test:watch  # Vitest watch mode
-```
-
-### Backend
-
-```bash
+bun run lint && bun run typecheck && bun run test && bun run build
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml  # 17 tests
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-### Todo junto (CI)
-
-```bash
-bun run lint && bun run typecheck && bun run test && bun run build \
-  && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check \
-  && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings \
-  && cargo test --manifest-path src-tauri/Cargo.toml
-```
+> El toolchain Rust no está instalado en este entorno de desarrollo: los comandos `cargo` no son
+> ejecutables hoy. Los tests y verificaciones del prototipo quedan pendientes de un entorno con Rust.
 
 ---
 
-## Estructura del Proyecto
+## Estructura del repositorio
 
 ```
 architecture-ide/
+├── kit/                     # ESPECIFICACIÓN AUTORITATIVA (adoptada 2026-12-06)
+│   ├── docs/                # biblia, decisiones, arquitectura, dominio, roadmap
+│   ├── contracts/           # Protobuf + ejemplos semánticos
+│   ├── starter/             # crate Rust de referencia (architecture-core)
+│   ├── agents/              # roles, prompts y plantillas
+│   ├── skills/              # skills de proyecto
+│   ├── config/              # referencias MCP / ACP / Gentle Shell RPC
+│   ├── scripts/             # bootstrap y validación
+│   └── sources/             # procedencia y avisos de terceros
 ├── docs/
-│   └── ARCHITECTURE.md          # Documentación arquitectónica completa
-├── src/
-│   ├── app/                     # App root
-│   ├── components/              # UI reutilizable (vacío por ahora)
-│   ├── features/                # Features + sus componentes
-│   │   └── StatisticsDemo/      # Demo vertical: IPC + UI + tests
-│   ├── hooks/                   # Hooks compartidos (useStatistics)
-│   ├── lib/
-│   │   └── tauri/               # Capa IPC tipada (solo lugar con @tauri-apps/api)
-│   │       ├── types.ts         # Contratos TS ↔ Rust
-│   │       ├── commands.ts      # Wrappers invoke
-│   │       └── events.ts        # Placeholder (Events/Channels no usados)
-│   ├── styles/                  # Estilos globales
-│   ├── main.tsx                 # Entry point
-│   └── test-setup.ts            # Vitest setup
-├── src-tauri/
-│   ├── src/
-│   │   ├── commands/            # Adaptadores IPC (thin)
-│   │   ├── core/                # Lógica pura (testable sin Tauri)
-│   │   ├── models/              # DTOs serde (camelCase)
-│   │   ├── error.rs             # Errores + serialización IPC
-│   │   ├── lib.rs               # Registro de comandos
-│   │   └── main.rs              # Entry point binario
-│   ├── capabilities/
-│   │   └── default.json         # core:default only
-│   ├── Cargo.toml
-│   └── tauri.conf.json          # CSP + devCsp configurados
-├── package.json
-├── tsconfig.json
-├── vite.config.ts
-├── eslint.config.js
+│   ├── ENGRAM.md            # memoria del proyecto sincronizada por Git
+│   └── legacy-tauri/        # documentación del prototipo anterior (sin autoridad)
+├── src/                     # legacy: React 19
+├── src-tauri/               # legacy: Rust + Tauri v2
+├── .engram/                 # memorias Engram versionadas
+├── AGENTS.md                # reglas para agentes
 └── README.md
 ```
-
----
-
-## Demo Vertical (Prueba de Integración)
-
-La feature `StatisticsDemo` demuestra el flujo completo:
-
-```
-React input → lib/tauri/commands.ts (invoke)
-    ↓ Tauri IPC
-Rust command → spawn_blocking → core::summarize (puro)
-    ↓ Result
-DTO (camelCase) → TypeScript → Hook → UI
-```
-
-**Prueba manual:**
-1. `bun tauri dev`
-2. En la UI: ingresa números separados por comas (ej: `1, 2, 3, 4, 5`)
-3. Click **Calcular** → verás `count`, `sum`, `mean`, `median`, `min`, `max`, `stdDev`
-4. Botones de prueba de errores: **Empty**, **NaN**, **Too many**, **Valid**
-
----
-
-## Añadir Nueva Funcionalidad
-
-Ver checklist completo en [`docs/ARCHITECTURE.md#adding-new-functionality-checklist`](docs/ARCHITECTURE.md#adding-new-functionality-checklist).
-
-Resumen: **core-first, IPC-thin**
-1. Core Rust puro (testable sin Tauri)
-2. DTO con `serde(rename_all = "camelCase")`
-3. Error variant si aplica
-4. Command thin adapter (`spawn_blocking` → core)
-5. Types TS espejo
-6. Wrapper `invoke` en `lib/tauri/commands.ts`
-7. Hook React con lifecycle
-8. Componente + tests
 
 ---
 
@@ -222,33 +127,12 @@ engram sync            # al terminar: exporta lo tuyo a un chunk nuevo
 
 ---
 
-## Seguridad
+## Licencias y procedencia
 
-- **CSP restrictiva** en producción (`tauri.conf.json` → `app.security.csp`)
-- **devCsp** permite HMR de Vite en desarrollo
-- **Capability mínima**: solo `core:default`
-- **Validación dual**: frontend (UX) + backend (seguridad)
-- **Sin plugins extra** (`opener`, `fs`, `shell` no incluidos)
-
----
-
-## Scripts Disponibles
-
-| Script | Descripción |
-|--------|-------------|
-| `bun run dev` | Vite dev server solo |
-| `bun run build` | TypeScript + Vite build producción |
-| `bun run preview` | Preview de `dist/` |
-| `bun run tauri` | CLI Tauri |
-| `bun tauri dev` | Dev completo (frontend + backend) |
-| `bun tauri build` | Bundle instaladores |
-| `bun run lint` | ESLint |
-| `bun run typecheck` | tsc --noEmit |
-| `bun run test` | Vitest run |
-| `bun run test:watch` | Vitest watch |
-
----
+El kit referencia Zed, CodeGraph, Gentle Shell y `pragmatic-engineering`. La procedencia, los avisos
+de terceros y la regla de revisar licencias antes de crear forks están en
+[`kit/sources/PROVENANCE.md`](kit/sources/PROVENANCE.md) y en `kit/docs/DECISIONS.md`.
 
 ## Licencia
 
-MIT — base técnica para proyectos propios.
+Pendiente de definir para la nueva base. El prototipo legacy queda como referencia interna.

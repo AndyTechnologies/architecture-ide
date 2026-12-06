@@ -1,5 +1,7 @@
 # Project Bible — architecture-ide
 
+> **SUPERSEDED as a specification (2026-12-06).** Documentation of the previous Tauri/React prototype, kept as historical reference only. Its core premise ("not a source editor") is void by `D01`/`D02`. Current authority: [`kit/docs/PROJECT_BIBLE.md`](../../../kit/docs/PROJECT_BIBLE.md) and [`kit/docs/DECISIONS.md`](../../../kit/docs/DECISIONS.md). See [../README.md](../README.md).
+
 **Document version:** 1.0  
 **Status:** Approved product and MVP architecture baseline  
 **Product version target:** 1.0  
