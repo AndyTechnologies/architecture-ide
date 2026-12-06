@@ -3,7 +3,7 @@
 use crate::domain::architecture::identifiers::{PackageId, ProjectId, WorkspaceId};
 use crate::domain::architecture::node::SourceLocation;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Project kind based on manifest type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -17,6 +17,57 @@ pub enum ProjectKind {
     YarnWorkspace,
     TypeScriptProject,
     Inferred,
+}
+
+/// Declared manifest inputs recorded during discovery.
+///
+/// Phase 1 records declarations only: patterns and paths are stored verbatim, in
+/// declaration order, and are never expanded on disk, resolved or validated. A
+/// workspace pattern that starts with `!` is a declared negation and is kept with
+/// its marker so both the includes and the negations stay available.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestInputs {
+    /// Workspace member patterns declared by a workspace manifest
+    /// (`pnpm-workspace.yaml` `packages`).
+    #[serde(default)]
+    pub workspace_patterns: Vec<String>,
+    /// `tsconfig.json` `extends` entries, in declaration order.
+    #[serde(default)]
+    pub extends: Vec<String>,
+    /// `tsconfig.json` `references[].path` entries, in declaration order.
+    #[serde(default)]
+    pub references: Vec<String>,
+    /// `tsconfig.json` `compilerOptions.baseUrl`, verbatim.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// `tsconfig.json` `compilerOptions.paths` keys, sorted for determinism.
+    #[serde(default)]
+    pub path_aliases: Vec<String>,
+}
+
+impl ManifestInputs {
+    /// Workspace patterns that include members (no `!` marker).
+    #[allow(dead_code, reason = "consumed by Phase 2 member resolution")]
+    pub fn workspace_includes(&self) -> Vec<&str> {
+        self.workspace_patterns
+            .iter()
+            .map(|pattern| pattern.trim())
+            .filter(|pattern| !pattern.is_empty() && !pattern.starts_with('!'))
+            .collect()
+    }
+
+    /// Workspace patterns that negate earlier includes, with the `!` marker
+    /// stripped.
+    #[allow(dead_code, reason = "consumed by Phase 2 member resolution")]
+    pub fn workspace_excludes(&self) -> Vec<&str> {
+        self.workspace_patterns
+            .iter()
+            .map(|pattern| pattern.trim())
+            .filter_map(|pattern| pattern.strip_prefix('!'))
+            .map(|pattern| pattern.trim())
+            .filter(|pattern| !pattern.is_empty())
+            .collect()
+    }
 }
 
 /// Project entity - independently recognized software project.
@@ -35,6 +86,8 @@ pub struct Project {
     pub manifest_path: String,
     /// Root directory of the project (workspace-relative).
     pub root_path: String,
+    /// Absolute path to the workspace root (for manifest parsing).
+    pub workspace_root_path: String,
     /// Packages in this project.
     pub packages: Vec<Package>,
     /// Source location of the manifest.
@@ -43,6 +96,9 @@ pub struct Project {
     pub is_inferred: bool,
     /// Detected languages.
     pub languages: Vec<String>,
+    /// Inputs the manifest declares, recorded verbatim during discovery.
+    #[serde(default)]
+    pub manifest_inputs: ManifestInputs,
 }
 
 impl Project {
@@ -53,12 +109,13 @@ impl Project {
         name: String,
         manifest_path: String,
         root_path: String,
+        workspace_root_path: String,
         is_inferred: bool,
     ) -> Self {
         let id = if is_inferred {
-            ProjectId::from_manifest_path(&format!("inferred/{}", root_path))
+            ProjectId::from_manifest_path(&workspace_id, &format!("inferred/{}", root_path))
         } else {
-            ProjectId::from_manifest_path(&manifest_path)
+            ProjectId::from_manifest_path(&workspace_id, &manifest_path)
         };
 
         Self {
@@ -68,10 +125,12 @@ impl Project {
             name,
             manifest_path,
             root_path,
+            workspace_root_path,
             packages: Vec::new(),
             source_location: None,
             is_inferred,
             languages: Vec::new(),
+            manifest_inputs: ManifestInputs::default(),
         }
     }
 
@@ -127,7 +186,7 @@ impl Package {
         manifest_path: String,
         is_workspace_root: bool,
     ) -> Self {
-        let id = PackageId::new(&ecosystem, &name, version.as_deref());
+        let id = PackageId::new(&project_id, &ecosystem, &name, version.as_deref());
 
         Self {
             id,
@@ -202,10 +261,11 @@ pub trait ManifestAdapter: Send + Sync {
 }
 
 /// Registry of manifest adapters.
+/// Uses BTreeMap for deterministic iteration order.
 #[derive(Default)]
 #[allow(dead_code, reason = "api")]
 pub struct ManifestRegistry {
-    adapters: HashMap<String, Box<dyn ManifestAdapter>>,
+    adapters: BTreeMap<String, Box<dyn ManifestAdapter>>,
 }
 
 impl ManifestRegistry {

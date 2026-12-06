@@ -4,6 +4,21 @@ use crate::domain::architecture::identifiers::WorkspaceId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// File classification for snapshots and processing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum FileClassification {
+    SourceCode = 1,
+    Manifest = 2,
+    ProjectConfiguration = 3,
+    IgnoreConfiguration = 4,
+    OtherText = 5,
+    Binary = 6,
+    Unsupported = 7,
+    Oversized = 8,
+    Unreadable = 9,
+}
+
 /// Workspace entity - represents a filesystem root opened as one UI tab.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[allow(dead_code, reason = "api")]

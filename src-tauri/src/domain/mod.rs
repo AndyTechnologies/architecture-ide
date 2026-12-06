@@ -9,7 +9,7 @@ pub mod project;
 pub mod workspace;
 
 // Re-export core domain types
-#[expect(unused_imports, reason = "public API exports for downstream consumers")]
+#[allow(unused_imports, reason = "public API exports for downstream consumers")]
 pub use architecture::{
     AbstractionLevel, AnalysisWarning, ArchitectureEdge, ArchitectureGraph, ArchitectureNode,
     CancellationToken, EdgeId, EdgeKind, EvidenceKind, EvidenceRef, GraphProjection,
@@ -20,11 +20,13 @@ pub use architecture::{
     WarningId, WorkspaceId,
 };
 
-#[expect(unused_imports, reason = "public API exports for downstream consumers")]
-pub use workspace::{DEFAULT_ARCHIDE_IGNORE, IgnoreConfig, ProjectRef, Workspace};
+#[allow(unused_imports, reason = "public API exports for downstream consumers")]
+pub use workspace::{
+    DEFAULT_ARCHIDE_IGNORE, FileClassification, IgnoreConfig, ProjectRef, Workspace,
+};
 
-#[expect(unused_imports, reason = "public API exports for downstream consumers")]
+#[allow(unused_imports, reason = "public API exports for downstream consumers")]
 pub use project::{
-    DependencyKind, ManifestAdapter, ManifestRegistry, Package, PackageDependency, Project,
-    ProjectKind,
+    DependencyKind, ManifestAdapter, ManifestInputs, ManifestRegistry, Package, PackageDependency,
+    Project, ProjectKind,
 };
