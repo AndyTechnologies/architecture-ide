@@ -6,13 +6,19 @@
 //! > y la lógica de Rust. No contienen los algoritmos principales; estos residen en
 //! > `core::summarize` y son testeables independentemente de Tauri.
 
+mod application;
 mod commands;
 mod core;
 mod domain;
 mod error;
+mod infrastructure;
 mod models;
 
-use commands::calculate_statistics;
+use commands::{
+    calculate_statistics, cancel_indexing, close_workspace, get_global_config,
+    get_indexing_session, get_project_config, list_indexing_sessions, list_workspaces,
+    open_workspace, retry_indexing, save_global_config, save_project_config, start_indexing,
+};
 use tauri::generate_handler;
 
 /// Punto de entrada `run()` del lado Rust de la aplicación Tauri.
@@ -21,7 +27,22 @@ use tauri::generate_handler;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(generate_handler![calculate_statistics])
+        .manage(application::AppState::new())
+        .invoke_handler(generate_handler![
+            calculate_statistics,
+            open_workspace,
+            close_workspace,
+            list_workspaces,
+            start_indexing,
+            get_indexing_session,
+            list_indexing_sessions,
+            cancel_indexing,
+            retry_indexing,
+            get_global_config,
+            save_global_config,
+            get_project_config,
+            save_project_config
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
