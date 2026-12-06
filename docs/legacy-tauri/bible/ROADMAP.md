@@ -1,5 +1,7 @@
 # MVP Roadmap — architecture-ide
 
+> **SUPERSEDED as a specification (2026-12-06).** Roadmap of the previous Tauri/React prototype. Current phases: [`kit/docs/ROADMAP.md`](../../../kit/docs/ROADMAP.md). See [../README.md](../README.md).
+
 ## 1. Roadmap principles
 
 - Deliver end-to-end capabilities, not a pile of disconnected libraries.

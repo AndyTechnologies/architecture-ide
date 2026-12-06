@@ -1,5 +1,7 @@
 # Architecture Decision Register
 
+> **SUPERSEDED as a specification (2026-12-06).** ADR-001…ADR-026 of the previous Tauri/React prototype. `ADR-002`, the V1 symbol exclusion and the no-refactor-from-diagrams rule are void; `ADR-024` and the canonical-graph ADRs remain valid as historical reference. Current register: [`kit/docs/DECISIONS.md`](../../../kit/docs/DECISIONS.md). See [../README.md](../README.md).
+
 This register summarizes the product decisions approved for architecture-ide v1.0. Detailed ADR files may be added as implementation-level trade-offs are tested.
 
 | ID | Decision | Status | Consequence |
