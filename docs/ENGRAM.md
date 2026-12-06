@@ -10,6 +10,48 @@ Lo que viaja por Git son **chunks exportados**: archivos append-only que se impo
 
 ---
 
+## Regla del equipo: sincronizar siempre
+
+Trabajar en conjunto con Engram **obliga a sincronizar**. La memoria que no viaja al repo no
+existe para el resto del equipo: quien no sincroniza deja a los demás razonando sobre un estado
+viejo del proyecto, y sus propias conclusiones se pierden para el que venga después.
+
+**Al empezar a trabajar** (cada sesión, después de `git pull`):
+
+```bash
+engram sync --import
+```
+
+**Al terminar** (siempre, sin excepción, aunque parezca poco lo que se hizo):
+
+```bash
+engram sync
+git add .engram/ && git commit -m "sync engram memories"
+```
+
+Si se trabaja en una rama, el chunk viaja con la rama: antes de pedir review, el `.engram/` de la
+rama tiene que estar actualizado. Un PR sin sync es un PR que deja al revisor sin el contexto con
+el que se tomó la decisión.
+
+### Qué pasa si no sincronizás
+
+| Situación | Consecuencia |
+|-----------|--------------|
+| No se hace `--import` al empezar | Se trabaja sobre memoria vieja y se duplican o contradicen decisiones ya tomadas |
+| No se hace `sync` al terminar | Lo aprendido queda sólo en la máquina de uno; el otro no lo tiene y el trabajo se repite |
+| Se hace `sync` pero no se commitea | Idéntico al anterior: si no está en Git, no existe para el equipo |
+| Se mergea un PR sin el chunk | El contexto de esa decisión entra tarde, en un commit suelto y desconectado del cambio |
+
+### Checklist antes de abrir un PR
+
+- [ ] `git pull` sobre la base de la rama
+- [ ] `engram sync --import` — traje lo que hicieron los demás
+- [ ] `engram sync` — exporté lo mío
+- [ ] `.engram/` incluido en el commit
+- [ ] `engram sync --status` sin chunks pendientes de importar
+
+---
+
 ## Qué se versiona
 
 | Ruta | Contenido | ¿Se commitea? |
@@ -105,3 +147,10 @@ todo el equipo lo decida explícitamente.
 | `engram sync --all` | Exporta todos los proyectos del store |
 | `engram init <nombre>` | Crea `.engram/config.json` (sólo si falta) |
 | `engram stats --project architecture-ide` | Cuántas sesiones/observaciones hay localmente |
+
+---
+
+## Regla corta, para citar
+
+> Antes de trabajar: `engram sync --import`. Antes de cerrar: `engram sync` + commit de `.engram/`.
+> No es opcional: la memoria compartida es parte del trabajo, no un extra.
