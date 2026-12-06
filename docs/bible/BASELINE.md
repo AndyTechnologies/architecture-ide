@@ -8,6 +8,10 @@
 **Phase 0 completion date:** 2026-12-03  
 **Purpose:** distinguish existing implementation from planned architecture.
 
+> **Phase 1 update:** the audit below records Phase 0 (`bd7ab75`) and is kept as
+> history. The state after Phase 1 is recorded in
+> [Phase 1 baseline](#phase-1-baseline) at the end of this document.
+
 ## Existing foundation (after Phase 0)
 
 The inspected repository is already a working-oriented Tauri v2 + React + TypeScript + Rust foundation. It should be evolved rather than regenerated from a template.
@@ -39,9 +43,9 @@ The inspected repository is already a working-oriented Tauri v2 + React + TypeSc
 
 At the inspected commit, the repository does not yet contain the planned architecture indexer, Tree-sitter language registry, manifest/workspace discovery engine, Architecture Graph, deterministic layout engine, SQLite graph store or architecture visualization feature.
 
-The Rust dependency list currently contains Tauri, Serde, serde_json, thiserror, blake3, hex, chrono, ignore, directories, ron, tokio, plus the Tauri build dependency. The frontend dependencies include React/Vite/TypeScript and the current testing/linting stack. The indexing and graph libraries in the Bible are future additions, not existing dependencies.
+The Rust dependency list at this commit contained Tauri, Serde, serde_json, thiserror, blake3, hex, chrono, ignore, directories, ron, tokio, plus the Tauri build dependency. The frontend dependencies include React/Vite/TypeScript and the current testing/linting stack. The indexing and graph libraries in the Bible are future additions, not existing dependencies. *(Phase 1 removed `tokio` and added `rayon`, `toml`, `serde_yaml` and the `tempfile` dev-dependency; `walkdir`, `num_cpus` and `once_cell` were added and then pruned — see [Phase 1 baseline](#phase-1-baseline).)*
 
-The current IPC demo uses `spawn_blocking` for its simple CPU-bound statistics example. The product engine will instead use the accepted shared Rayon strategy for CPU-bound parallel indexing (Rayon dependency ready, to be added in Phase 1), while keeping commands thin and using Tauri's runtime facilities only at the application boundary as needed.
+At this commit the IPC demo used `spawn_blocking` for its simple CPU-bound statistics example. The Phase 1 indexing engine instead uses the accepted shared Rayon strategy for CPU-bound parallel work, while keeping commands thin and using Tauri's runtime facilities only at the application boundary.
 
 **Phase 0 achievements:**
 - Domain layer fully defined with identifiers, node/edge/graph types, warnings, session, snapshot
@@ -79,3 +83,48 @@ cargo clippy        ✓ (0 warnings)
 cargo test          ✓ (17 tests)
 cargo check         ✓
 ```
+
+That result is the Phase 0 record. Phase 1 results are in the next section.
+
+## Phase 1 baseline
+
+**Phase 1 state:** uncommitted changes on `main`; no Phase 1 commit exists yet.
+
+**Purpose:** record what Phase 1 actually added to the compiled baseline, so later phases do not re-derive it.
+
+| Area | Observed state |
+|---|---|
+| Layer compilation | `lib.rs` declares `application`, `commands`, `core`, `domain`, `error`, `infrastructure`, `models`; the application and infrastructure layers are now type-checked, linted and tested |
+| Infrastructure layout | a single `src-tauri/src/infrastructure/mod.rs` with inline modules `filesystem`, `ignore`, `hashing`, `config`, `persistence`, `manifest`, `walker`, `indexing_coordinator`, `workspace_discovery`; tests live in sibling `*_tests.rs` files registered under `#[cfg(test)]` at the end of the module |
+| Async runtime | `tokio` removed from `Cargo.toml`; shared state uses `std::sync::RwLock`; `tauri::async_runtime` is used only at the command boundary |
+| CPU parallelism | one process-global Rayon pool (`std::sync::LazyLock`) sized by `std::thread::available_parallelism()`, shared by every `IndexingCoordinator` |
+| Hashing | BLAKE3 over the exact bytes returned by `filesystem::read_file_bounded` |
+| Configuration | RON `GlobalConfig` in the platform config directory (`com.tech.architecture-ide`), RON `ProjectConfig` in `<workspace>/.architecture-ide/config.ron` |
+| Persistence | still stubbed: `infrastructure::persistence` returns `"not implemented - Phase 7"`; snapshots are not stored |
+| IPC commands defined | `open_workspace`, `close_workspace`, `list_workspaces`, `start_indexing`, `get_indexing_session`, `list_indexing_sessions`, `cancel_indexing`, `retry_indexing`, `get_global_config`, `save_global_config`, `get_project_config`, `save_project_config`, `calculate_statistics` |
+| IPC wiring | all 13 handlers are registered in `generate_handler!` and `AppState` is installed with `.manage()`; the 12 Phase 1 commands and `calculate_statistics` are reachable from the WebView |
+| Frontend | unchanged; `src/lib/tauri/` has no wrappers for the Phase 1 commands (Phase 5 UI work) |
+| Test fixtures | the 11 fixtures in `tests/fixtures/` are unchanged and are not read by Rust tests; those tests create temporary workspaces with `tempfile` |
+| Rust tests | 119 passing |
+| Frontend tests | 26 passing in 3 files |
+
+### Verification after Phase 1
+
+```
+# Frontend
+bun run lint        ✓ exit 0
+bun run typecheck   ✓ exit 0
+bun run test        ✓ 3 files / 26 tests
+bun run build       ✓ exit 0
+
+# Backend
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check                                 ✓ exit 0
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings ✓ exit 0, no warnings
+cargo test --manifest-path src-tauri/Cargo.toml                                            ✓ 119 passed; 0 failed
+cargo check --manifest-path src-tauri/Cargo.toml                                           ✓ exit 0
+
+# Desktop runtime
+bun tauri dev        not verified (no display in the verification environment)
+```
+
+Known gaps at the end of Phase 1 are now split into closed and open items, each with file-level evidence, in [Phase 1 Implementation Report](PHASE-01-IMPLEMENTATION-REPORT.md#15-remaining-limitations). What remains open: configuration re-evaluation inside `SourceSnapshot::verify`, `.archide.ignore` creation falling back to an error rather than in-memory defaults, layered cross-file ignore negation, unexpanded workspace member globs, empty `extract_dependencies`, an end-to-end mutation-during-indexing test, fixture-driven tests, per-stage channel progress, constant adapter versions, unmerged project ignore rules, and SQLite persistence (Phase 7).

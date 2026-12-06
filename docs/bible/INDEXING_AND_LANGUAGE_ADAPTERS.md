@@ -272,3 +272,92 @@ The UI provides a warnings area and can navigate to source evidence when availab
 The initial implementation performs a complete deterministic indexing pass. It records per-file BLAKE3 hashes so future incremental indexing can compare prior and current inputs.
 
 Only after full-pass graph correctness is established should the engine add persisted cache reuse, dependency-aware invalidation and Tree-sitter incremental parsing. Incremental results must be equivalent to a fresh full pass for the same final snapshot.
+
+## 12. Phase 1 implementation (as built)
+
+Sections 2–11 remain the target pipeline. This section records what the Phase 1 code in `src-tauri/src/infrastructure/` actually does today, so later phases do not re-derive it. Parsing, extraction, resolution and graph assembly are **not** part of Phase 1.
+
+### 12.1 Stages actually executed
+
+```text
+IndexingCoordinator::run_indexing(session)
+  1. WorkspaceIgnore::new(root)          // loads/creates ignore rules
+  2. walker::discover_and_classify       // ignore + classify, sorted by relative path
+  3. batched read + hash (100 per batch) // shared Rayon pool
+  4. SourceSnapshot::new                 // counters + SnapshotId
+  5. discover + re-hash -> verify        // consistency gate
+  6. session complete (status + snapshot id + timestamp in one write)
+```
+
+Session status during the run: `Discovering` → `Hashing` → `Verifying` → `Completed`, or `Failed` when verification rejects the candidate. `Parsing`, `Extracting`, `Resolving` and `BuildingGraph` exist as `IndexingStatus` variants but are not entered.
+
+### 12.2 Ignore precedence as implemented
+
+`infrastructure::ignore::WorkspaceIgnore` compiles four independent matchers, each rooted at the workspace root:
+
+1. `<workspace>/.gitignore` (`Gitignore::new`)
+2. `<workspace>/.ignore` (`Gitignore::new`)
+3. `<workspace>/.archide.ignore` (loaded, created first if absent)
+4. custom `IndexingConfig::custom_ignore_patterns` (`GitignoreBuilder::new(workspace_root)`)
+
+Semantics:
+
+- A path is excluded when **any** matcher reports `is_ignore()`. There is no layered "later file wins" rule.
+- Within a single file, negation follows the `ignore` crate's gitignore semantics (the last matching pattern decides). Because the four matchers are OR-ed, a negation in `.gitignore` cannot re-include a path excluded by `.archide.ignore`.
+- Every ancestor directory of a candidate is also tested as a directory, so a directory pattern such as `/build` excludes the files below it. This check exists because the per-file matcher alone does not walk into nested paths.
+- Custom patterns are real gitignore patterns rooted at the workspace, never substring matches.
+- Negation is **not** covered by a test and no fixture contains a negated rule.
+
+Walker configuration (`walker::discover_and_classify`): `follow_links(config.follow_symlinks)` (default `false`), `hidden(false)`, `git_ignore(true)`, `git_global(false)`, `git_exclude(true)`; results are sorted by workspace-relative path before they become canonical input. An entry whose metadata cannot be read is kept as `Unreadable` with its reason, not skipped; exclusions, unfollowed symlinks and walker read errors are reported as diagnostics that the coordinator turns into `AnalysisWarning`s.
+
+### 12.3 `.archide.ignore` creation semantics
+
+- Created once with `OpenOptions::create_new(true)`; an existing file is never opened for writing, so user content stays byte-for-byte identical.
+- `AlreadyExists` is treated as success (another session created it first); any other failure becomes `AppError::Internal` — there is no in-memory fallback yet.
+- Content: `domain::workspace::DEFAULT_ARCHIDE_IGNORE`, workspace-root anchored (`/target`, `/build`, `/dist`, `/out`, `/node_modules`, `/.pnpm-store`, `/.yarn/cache`, `/.idea`, `/.vscode`, `/coverage`, `/.nyc_output`, `/logs`, `/Cargo.lock`), plus `*.o`, `*.so`, `*.dylib`, `*.dll`, `/*.swp`, `*.swo`, `*~`, `*.log`, `*.generated.rs`, `.DS_Store`, `Thumbs.db`.
+- The file itself is discovered like any other entry: classification `IgnoreConfiguration`, admitted.
+
+Divergences from §4.1 worth tracking: the generated set ignores `/Cargo.lock`, contains no `.git/` entry, and `hidden(false)` means hidden entries are walked — so VCS metadata under `.git/` is not excluded by the defaults.
+
+### 12.4 Classification table (implemented order)
+
+`walker::classify_file` checks in this order and stops at the first match:
+
+| Order | Result | Rule |
+|---|---|---|
+| 0 | `Oversized` | applied by the walker before classification when `size > max_file_size` |
+| 1 | `Manifest` | `Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `Cargo.lock`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json` |
+| 2 | `IgnoreConfiguration` | `.gitignore`, `.ignore`, `.archide.ignore` |
+| 3 | `ProjectConfiguration` | other `.toml`, `.json`, `.yaml`, `.yml` |
+| 4 | `SourceCode` | extension in the recognized source-extension list |
+| 5 | `Binary` | content is not valid UTF-8 (the file is read in full, which is already bounded by `max_file_size`) |
+| 6 | `OtherText` | everything else |
+
+`Unreadable` is assigned in two places. `walker::probe_entry` classifies an entry whose metadata cannot be read as `Unreadable`, keeping the entry in the inventory with `size` 0 and the failure in `reason` instead of returning an error. `walker::classify_file` classifies a file whose content cannot be read as `Unreadable` with the read error as its reason. `Unreadable` is not admitted, so it is never read or hashed.
+
+A file that was admitted but whose bounded read fails is recorded by `indexing_coordinator::snapshot_entry` with classification `Unreadable`, `admitted: false`, `parsed: false`, a zero `content_hash` and a `skip_reason` naming the read error. The zero hash is therefore always paired with `admitted: false` and a reason, never presented as verified content. `Unsupported` is declared by the enum and is not assigned in Phase 1.
+
+### 12.5 Bounded read policy
+
+`filesystem::read_file_bounded(path, max_size)`:
+
+1. open the file and check `metadata.len()` against `max_size`; over the limit is an error, never a partial read;
+2. read at most `max_size` bytes through `BufReader::new(file.take(max_size as u64))`;
+3. re-check the resulting length, so a file that grew between the metadata check and the read is still rejected.
+
+`walker::read_and_hash_parallel` refuses to read anything that is not admitted and returns the reason instead. `hashing::hash_file` applies the same bound in the verification pass. A file that fails either path becomes an entry with `admitted = false`, `content_hash = [0; 32]` (a placeholder) and a structured `skip_reason`.
+
+### 12.6 Adapter coverage vs the Phase 2 boundary
+
+| Input | Phase 1 (implemented) | Deferred to Phase 2 |
+|---|---|---|
+| `Cargo.toml` | project detection (`CargoWorkspace` when `[workspace]` exists, downgraded to `CargoPackage` when a root `[package]` exists), one package with name/version, `rust` language hint | member glob expansion into per-member projects, dependency extraction, `mod`/`use` mapping |
+| `package.json` | project detection (workspace when `workspaces` exists), one package with name/version, `javascript`/`typescript` languages | `workspaces` pattern expansion, dependency extraction, `exports`/`imports` maps, resolution |
+| `pnpm-workspace.yaml` | reads the file and emits one `PnpmWorkspace` project; the `packages` entries are recorded as declared inputs in `Project::manifest_inputs.workspace_patterns`, verbatim and in declaration order, `!`-negations included | glob expansion of the declared member patterns, package membership, negation application |
+| `tsconfig.json` | emits one `TypeScriptProject` when the JSON parses; `extends`, `references[].path`, `compilerOptions.baseUrl` and the `compilerOptions.paths` keys are recorded as declared inputs (`extends`, `references`, `base_url`, `path_aliases`; the keys are sorted because JSON object order is not deterministic) | alias/path resolution, tsconfig inheritance resolution, project-reference resolution, compiler execution |
+| any manifest | `extract_dependencies` returns `Vec::new()` for all four adapters | dependency evidence for `DependsOn` |
+
+Declared inputs live in the typed `domain::ManifestInputs` carried by `Project::manifest_inputs` and are mirrored by `ManifestInputsDTO` (`src-tauri/src/models/mod.rs`) for IPC.
+
+Adapters return `Vec<Project>`/`Vec<Package>` rather than `Result`, so a malformed manifest produces no projects and cannot abort the other adapters or the walk. Manifest discovery runs with all git filters disabled (`git_ignore(false)`, `git_global(false)`, `git_exclude(false)`), so a manifest inside an ignored directory is still detected; symlinks are not followed and duplicates are removed by canonical path.
+

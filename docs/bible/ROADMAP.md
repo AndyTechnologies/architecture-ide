@@ -73,6 +73,27 @@ This is a foundation, not a partial implementation of the architecture engine. P
 - Cancellation stops queued work cooperatively; retry creates a fresh session.
 - Snapshot verification detects added/removed/changed relevant files and refuses to publish invalid output.
 
+### Phase 1 delivery status
+
+Implemented and verified in the working tree (uncommitted). Full evidence, per-item limitations and the exact command output: [Phase 1 Implementation Report](PHASE-01-IMPLEMENTATION-REPORT.md).
+
+| Work item | Status | Evidence |
+|---|---|---|
+| Workspace open/close identity and project detection | Delivered | `WorkspaceDiscoveryService` / `WorkspaceManager`; 9 tests in `infrastructure/workspace_discovery_tests.rs` |
+| Manifest adapter registry (Cargo, package.json, tsconfig, pnpm-workspace) | Delivered | `ManifestRegistry` on `BTreeMap` + four adapters; pnpm `packages` patterns (includes and `!` negations) and tsconfig `extends`/`references`/`baseUrl`/`paths` recorded in `ManifestInputs`; 24 tests in `infrastructure/manifest_adapters_tests.rs` |
+| Nested/multiple manifests and no-manifest projects | Partial | every manifest produces its own scoped project and a manifest-free workspace yields an inferred project; member globs are not expanded and `Project.root_path` stays `"."` |
+| `.archide.ignore` generation/default behavior | Delivered | created once with `create_new`; `test_archide_ignore_created_once_without_overwrite` |
+| `.gitignore` / `.ignore` / custom exclusion semantics | Partial | four matchers OR-ed, ancestor-directory check and gitignore-pattern customs are tested; cross-file negation is not layered or tested |
+| File discovery, classification, size limits, symlink policy, bounded reading | Delivered | `walker` + `filesystem::read_file_bounded`; `Unreadable` is assigned on metadata/read failure; structured warnings for oversized, binary, unreadable, ignored, symlink and walk-error cases; 15 tests in `infrastructure/walker_tests.rs` |
+| BLAKE3 hashing and Source Snapshot inventory | Delivered | hash over the exact bytes read; `SnapshotId::from_manifest` includes classification/admission; 7 domain tests cover every `SnapshotIssue` variant |
+| Session coordinator, status/progress, cancellation, retry | Delivered | per-session `CancellationToken` checked between batches and before publication; one non-terminal session per workspace; retry creates a new session; terminal status cannot be overwritten; 26 tests in `infrastructure/indexing_coordinator_tests.rs` |
+| IPC commands registered and `AppState` managed | Delivered | `lib.rs` manages `AppState` and registers all 13 handlers; `AppState` owns one registry and one coordinator |
+| Multiple workspace sessions on a shared bounded Rayon pool | Delivered | `test_thread_pool_shared`, `test_concurrent_indexing_two_workspaces` |
+
+**Phase 1 verification:** `cargo fmt --check` exit 0, `cargo clippy --all-targets --all-features -D warnings` exit 0, `cargo test` 119 passed / 0 failed, `cargo check` exit 0, `bun run lint`/`typecheck` clean, `bun run test` 26 passed, `bun run build` success. `bun tauri dev` was **not** verified (no display).
+
+Not delivered in Phase 1 and still owned by later phases: parsing/extraction/resolution (Phase 2), graph assembly (Phase 3), layout (Phase 4), UI (Phase 5), SQLite persistence and incremental indexing (Phase 7).
+
 ## 5. Phase 2 — Language parsing, extraction and resolution
 
 ### Work
