@@ -8,13 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::hash::Hash;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Version of the identity scheme. Increment when the construction algorithm changes.
 pub const IDENTITY_SCHEME_VERSION: u8 = 1;
 
 /// Workspace identifier - normalized canonical root identity.
 /// Stored separately from portable exports where necessary.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WorkspaceId(pub String);
 
 impl WorkspaceId {
@@ -40,20 +41,29 @@ impl fmt::Display for WorkspaceId {
 }
 
 /// Project identifier - normalized workspace-relative manifest path plus package identity.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Includes workspace scope to prevent collisions across workspaces.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ProjectId(pub String);
 
 impl ProjectId {
-    pub fn new(workspace_relative_manifest_path: String, package_identity: Option<String>) -> Self {
+    /// Create a new ProjectId with workspace scope.
+    pub fn new(
+        workspace_id: &WorkspaceId,
+        workspace_relative_manifest_path: String,
+        package_identity: Option<String>,
+    ) -> Self {
         let id = match package_identity {
-            Some(pkg) => format!("{}#{}", workspace_relative_manifest_path, pkg),
-            None => workspace_relative_manifest_path,
+            Some(pkg) => format!(
+                "{}\0{}#{}\0",
+                workspace_id.0, workspace_relative_manifest_path, pkg
+            ),
+            None => format!("{}\0{}", workspace_id.0, workspace_relative_manifest_path),
         };
         Self(id)
     }
 
-    pub fn from_manifest_path(workspace_relative: &str) -> Self {
-        Self(workspace_relative.to_string())
+    pub fn from_manifest_path(workspace_id: &WorkspaceId, workspace_relative: &str) -> Self {
+        Self(format!("{}\0{}", workspace_id.0, workspace_relative))
     }
 }
 
@@ -64,24 +74,25 @@ impl fmt::Display for ProjectId {
 }
 
 /// Package identifier - language/package-manager distribution unit.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Includes project scope to prevent collisions across projects.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PackageId(pub String);
 
 impl PackageId {
-    pub fn new(ecosystem: &str, name: &str, version: Option<&str>) -> Self {
+    pub fn new(project_id: &ProjectId, ecosystem: &str, name: &str, version: Option<&str>) -> Self {
         let id = match version {
-            Some(v) => format!("{}://{}@{}", ecosystem, name, v),
-            None => format!("{}://{}", ecosystem, name),
+            Some(v) => format!("{}\0{}://{}@{}\0", project_id.0, ecosystem, name, v),
+            None => format!("{}\0{}://{}\0", project_id.0, ecosystem, name),
         };
         Self(id)
     }
 
-    pub fn cargo(name: &str, version: Option<&str>) -> Self {
-        Self::new("cargo", name, version)
+    pub fn cargo(project_id: &ProjectId, name: &str, version: Option<&str>) -> Self {
+        Self::new(project_id, "cargo", name, version)
     }
 
-    pub fn npm(name: &str, version: Option<&str>) -> Self {
-        Self::new("npm", name, version)
+    pub fn npm(project_id: &ProjectId, name: &str, version: Option<&str>) -> Self {
+        Self::new(project_id, "npm", name, version)
     }
 }
 
@@ -201,18 +212,20 @@ impl FromStr for EdgeId {
 }
 
 /// Session identifier - transient identity for indexing sessions.
-/// Different strategy from structural IDs.
+/// Different strategy from structural IDs. Uses atomic counter + process start time.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SessionId(pub String);
 
 impl SessionId {
     pub fn new() -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
         use std::time::{SystemTime, UNIX_EPOCH};
-        let timestamp = SystemTime::now()
+        let start_time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        Self(format!("sess-{}", timestamp))
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        Self(format!("sess-{:x}-{:x}", start_time, count))
     }
 
     pub fn from_string(s: String) -> Self {
@@ -233,10 +246,54 @@ impl fmt::Display for SessionId {
 }
 
 /// Snapshot identifier - deterministic over workspace, file inventory, and analyzer metadata.
+/// Includes: workspace identity, normalized file paths, file hashes, classifications,
+/// admission states, effective config hash, indexer/adapter versions, snapshot schema version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SnapshotId(pub [u8; 32]);
 
 impl SnapshotId {
+    /// Create a SnapshotId from canonical snapshot manifest.
+    /// The manifest should include all inputs that affect the analysis result.
+    pub fn from_manifest(
+        workspace: &WorkspaceId,
+        file_entries: &[(String, [u8; 32], u8, bool)], // (path, hash, classification, admitted)
+        config_hash: [u8; 32],
+        analyzer_version: &str,
+        adapter_versions: &[(String, String)], // (adapter_id, version)
+        schema_version: u32,
+    ) -> Self {
+        use blake3::Hasher;
+        let mut hasher = Hasher::new();
+        hasher.update(&IDENTITY_SCHEME_VERSION.to_le_bytes());
+        hasher.update(workspace.0.as_bytes());
+        hasher.update(&config_hash);
+        hasher.update(analyzer_version.as_bytes());
+        hasher.update(&schema_version.to_le_bytes());
+
+        // Sort file entries by path for canonical ordering
+        let mut sorted = file_entries.to_vec();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        for (path, hash, classification, admitted) in sorted {
+            hasher.update(path.as_bytes());
+            hasher.update(&hash);
+            hasher.update(&[classification]);
+            hasher.update(&[admitted as u8]);
+        }
+
+        // Sort adapter versions by adapter_id for canonical ordering
+        let mut sorted_adapters = adapter_versions.to_vec();
+        sorted_adapters.sort_by(|a, b| a.0.cmp(&b.0));
+        for (adapter_id, version) in sorted_adapters {
+            hasher.update(adapter_id.as_bytes());
+            hasher.update(version.as_bytes());
+        }
+
+        let hash = hasher.finalize();
+        Self(*hash.as_bytes())
+    }
+
+    /// Legacy method for backward compatibility - will be removed.
+    #[deprecated(note = "Use from_manifest instead")]
     pub fn from_parts(
         workspace: &WorkspaceId,
         file_hashes: &[[u8; 32]],
@@ -247,7 +304,6 @@ impl SnapshotId {
         hasher.update(&IDENTITY_SCHEME_VERSION.to_le_bytes());
         hasher.update(workspace.0.as_bytes());
         hasher.update(analyzer_version.as_bytes());
-        // Sort file hashes for canonical ordering
         let mut sorted = file_hashes.to_vec();
         sorted.sort();
         for h in sorted {
@@ -281,21 +337,38 @@ impl fmt::Display for SnapshotId {
 pub struct WarningId(pub String);
 
 impl WarningId {
-    pub fn new(code: &str, file_path: Option<&str>, location: Option<(u32, u32)>) -> Self {
-        let mut parts = vec![code.to_string()];
-        if let Some(path) = file_path {
-            parts.push(path.to_string());
+    /// Deterministic warning identity derived from the warning's own content.
+    ///
+    /// Inputs are the warning code token, the workspace-relative file path, the
+    /// source location, the subject and the message, encoded under
+    /// [`IDENTITY_SCHEME_VERSION`]. Wall-clock time, memory addresses, traversal
+    /// order and process state are never inputs, so exporting the same diagnostics
+    /// twice yields the same identities. Each part is length-prefixed, so a path or
+    /// message that contains the separator cannot collide with another warning.
+    pub fn from_content(
+        code: &str,
+        file_path: Option<&str>,
+        location: Option<(u32, u32)>,
+        subject: &str,
+        message: &str,
+    ) -> Self {
+        let location = location
+            .map(|(line, column)| format!("{}:{}", line, column))
+            .unwrap_or_default();
+        let mut canonical = format!("v{}", IDENTITY_SCHEME_VERSION);
+        for part in [
+            code,
+            file_path.unwrap_or_default(),
+            &location,
+            subject,
+            message,
+        ] {
+            canonical.push('|');
+            canonical.push_str(&part.len().to_string());
+            canonical.push(':');
+            canonical.push_str(part);
         }
-        if let Some((line, col)) = location {
-            parts.push(format!("{}:{}", line, col));
-        }
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        parts.push(timestamp.to_string());
-        Self(parts.join("|"))
+        Self(canonical)
     }
 }
 
