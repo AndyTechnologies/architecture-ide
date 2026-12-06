@@ -19,14 +19,18 @@
 ┌─────────────────────────────────────────────────────────────────┐
 │                        BACKEND (Rust)                           │
 ├─────────────────────────────────────────────────────────────────┤
-│  src/commands/statistics.rs   ← thin adapters (invoke handlers) │
-│  src/core/mod.rs              ← pure logic (testable w/o Tauri) │
-│  src/models/mod.rs            ← DTOs with serde (camelCase)     │
-│  src/error.rs                 ← error types + IPC serialization │
+│  src/commands/               ← thin adapters (invoke handlers)  │
+│  src/application/            ← AppState + service orchestration │
+│  src/domain/                 ← canonical models, no infra deps  │
+│  src/infrastructure/         ← fs, ignore, hashing, config,     │
+│                                manifests, walker, coordinator   │
+│  src/core/                   ← pure logic (statistics demo)     │
+│  src/models/                 ← DTOs with serde (camelCase)      │
+│  src/error.rs                ← error types + IPC serialization  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-**Key principle:** No HTTP, no WebSockets, no local server. All communication uses Tauri's native `invoke` (request-response).
+**Key principle:** No HTTP, no WebSockets, no local server. All communication uses Tauri's native `invoke` (request-response) plus per-session `Channel`s for indexing progress.
 
 ---
 
@@ -53,16 +57,19 @@
 
 | Module | Path | Responsibility |
 |--------|------|----------------|
-| Commands | `src-tauri/src/commands/` | Tauri `#[command]` adapters only; validate input, delegate to core, map errors |
-| Core | `src-tauri/src/core/` | **Pure computation**; zero Tauri deps; fully unit-testable |
+| Commands | `src-tauri/src/commands/` | Tauri `#[command]` adapters only; validate input, delegate to an application service, map errors |
+| Application | `src-tauri/src/application/` | `AppState` (`std::sync::RwLock`) and the workspace/indexing/graph/config services that orchestrate domain and infrastructure |
+| Domain | `src-tauri/src/domain/` | Canonical identifiers, nodes/edges/graph, warnings, sessions, snapshots, workspace and project entities. No Tauri, ignore, Rayon or SQLite types |
+| Infrastructure | `src-tauri/src/infrastructure/` | Concrete adapters: `filesystem` (bounded reads), `ignore` (`.gitignore`/`.ignore`/`.archide.ignore`/custom patterns), `hashing` (BLAKE3), `config` (RON), `persistence` (SQLite stubs, Phase 7), `manifest` (Cargo/npm/pnpm/tsconfig adapters), `walker` (discovery + classification), `indexing_coordinator` (shared Rayon pool, sessions), `workspace_discovery` (validated open, project discovery, `WorkspaceManager`) |
+| Core | `src-tauri/src/core/` | **Pure computation** for the statistics demo; zero Tauri deps; fully unit-testable |
 | Models | `src-tauri/src/models/` | DTOs with `#[derive(Serialize)]` + `#[serde(rename_all = "camelCase")]` |
-| Errors | `src-tauri/src/error.rs` | `thiserror` + manual `Serialize` (tagged `code`/`message`) |
+| Errors | `src-tauri/src/error.rs` | `thiserror` `AppError` + serializable `AppErrorIpc` (tagged `code`/`message`) |
 
 **Rules:**
-- Commands do **not** contain algorithms — they adapt IPC → core → DTO.
+- Commands do **not** contain algorithms — they adapt IPC → core/application → DTO.
 - Core functions return `Result<T, AppError>` — no `unwrap()`/`expect()` in hot paths.
 - Errors serialize to `{ "code": "...", "message": "..." }` for the frontend.
-- State sharing only via Tauri `State` if needed; no global `Mutex`/`Arc` without justification.
+- Shared backend state lives in `application::AppState` behind `std::sync::RwLock`; there is no direct `tokio` dependency.
 
 ---
 
@@ -100,17 +107,22 @@ const unlisten = await listen("progress", (event) => { ... });
 - **Use for:** One-way notifications (e.g., "file watcher triggered", "settings changed").
 - **Not implemented** — no current need. Placeholder in `src/lib/tauri/events.ts`.
 
-### Channels (Streaming) — **Not Implemented**
+### Channels (Streaming) — **Implemented for indexing**
 
 ```typescript
-// Future: receive progress chunks
-const channel = new Channel<ProgressChunk>();
-invoke("long_task", { onChunk: channel });
-for await (const chunk of channel) { ... }
+// Frontend (wrapper not written yet; src/lib/tauri/ has no indexing wrapper)
+const channel = new Channel<IndexingSessionDTO>();
+invoke("start_indexing", { workspaceId, config, progressChannel: channel });
+channel.onmessage = (session) => { /* status + progress */ };
 ```
 
-- **Use for:** Progress reporting, partial results, large data streaming.
-- **Not implemented** — no current need. Documented here for when required.
+- **Use for:** per-session indexing progress and bounded result notifications.
+- **Backend:** `start_indexing` and `retry_indexing` accept `tauri::ipc::Channel<IndexingSessionDTO>`; `infrastructure::indexing_coordinator::SessionManager` holds one `Channel<IndexingProgress>` per session.
+- **Current behaviour:** exactly one message is sent per run — the session DTO after the pipeline finishes. There is no per-batch or per-stage streaming yet.
+
+### Registered commands — **Current**
+
+`lib.rs` calls `.manage(application::AppState::new())` and registers all 13 handlers in `generate_handler!`: `calculate_statistics`, `open_workspace`, `close_workspace`, `list_workspaces`, `start_indexing`, `get_indexing_session`, `list_indexing_sessions`, `cancel_indexing`, `retry_indexing`, `get_global_config`, `save_global_config`, `get_project_config`, `save_project_config`. The Phase 1 commands are therefore reachable from the WebView; `src/lib/tauri/` still has no typed wrappers for them (Phase 5 UI work).
 
 ---
 
@@ -118,14 +130,65 @@ for await (const chunk of channel) { ... }
 
 | Concern | Solution |
 |---------|----------|
-| CPU-bound work blocks async executor | `tauri::async_runtime::spawn_blocking(move \|\| core::summarize(&data))` |
-| Input validation before expensive work | Check length, `NaN`/`Infinity` in command **before** `spawn_blocking` |
-| Core testable without Tauri | `core::summarize` is a pure function `fn(&[f64]) -> Result<Statistics, AppError>` |
+| CPU-bound work blocks async executor | `tauri::async_runtime::spawn_blocking(move \|\| core::summarize(&data))` for the demo; indexing runs on a dedicated `std::thread` (`SessionManager`) or `async_runtime::spawn` (`commands`) |
+| Input validation before expensive work | Check length, `NaN`/`Infinity` in command **before** `spawn_blocking`; workspace roots are validated (exists, directory, canonical) before discovery |
+| Core testable without Tauri | `core::summarize` is a pure function `fn(&[f64]) -> Result<Statistics, AppError>`; `domain` and `infrastructure` have no Tauri types in their APIs |
 | Large data transfer | Process in Rust, return only aggregated results (DTO); avoid `Vec<BigStruct>` over IPC |
-| Concurrency control | Limit concurrent `spawn_blocking` with semaphore if needed (future) |
-| Parallelism within core | `rayon` only when profiling shows benefit (not added prematurely) |
+| Concurrency control | One process-global Rayon pool (`std::sync::LazyLock` + `std::thread::available_parallelism()`), shared by every `IndexingCoordinator`; files are read/hashed in batches of 100 |
+| Parallelism within core | `rayon::par_iter` inside `walker::read_and_hash_parallel`, executed through `thread_pool.install` |
+| Async runtime | No direct `tokio` dependency; `std::sync::RwLock` for shared state and `tauri::async_runtime` only at the command boundary |
 
 **Do not:** Run heavy loops in React, use `async` for CPU-bound work, `unwrap()` in production, send MB of JSON over IPC.
+
+---
+
+## Phase 1 Backend — Workspace Discovery and Indexing
+
+The Phase 1 engine lives entirely in Rust; the frontend is unchanged.
+
+```text
+commands::start_indexing
+  └─ application::indexing_service (session registry)
+  └─ async_runtime::spawn → commands::run_indexing_background
+       └─ infrastructure::indexing_coordinator::IndexingCoordinator::run_indexing
+            1. ignore::WorkspaceIgnore::new(root)      // load/create .archide.ignore
+            2. walker::discover_and_classify(...)      // ignore + FileClassification, sorted
+            3. walker::read_and_hash_parallel(...)     // bounded reads + BLAKE3 on the shared pool
+            4. snapshot::SourceSnapshot::new(...)      // SnapshotId over the full manifest
+            5. re-discover + re-hash → SourceSnapshot::verify
+            6. session complete (status + snapshot id written together)
+```
+
+| Concern | Where |
+|---|---|
+| Validated workspace open, project discovery, multi-workspace manager | `infrastructure::workspace_discovery` |
+| Manifest adapters (Cargo, npm, pnpm, tsconfig) | `infrastructure::manifest`, `domain::project::{ManifestAdapter, ManifestRegistry}` |
+| Ignore rules and `.archide.ignore` creation | `infrastructure::ignore` |
+| Classification and deterministic discovery order | `infrastructure::walker` |
+| Bounded read + BLAKE3 | `infrastructure::filesystem`, `infrastructure::hashing` |
+| RON global/project configuration | `infrastructure::config` |
+| Sessions, shared pool, progress, verification | `infrastructure::indexing_coordinator` |
+| Snapshot identity and verification issue set | `domain::architecture::{identifiers, snapshot}` |
+
+Known limitations at the end of Phase 1 are classified as closed or open, each with file-level evidence, in [`docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md`](bible/PHASE-01-IMPLEMENTATION-REPORT.md#15-remaining-limitations). Still open: config re-evaluation inside snapshot verification, `.archide.ignore` creation failure falling back to an error, cross-file ignore negation, unexpanded member globs, empty dependency extraction, an end-to-end mutation test, fixture-driven tests, per-stage channel progress, constant adapter versions, unmerged project ignore rules and SQLite persistence.
+
+### Running the Phase 1 checks
+
+```bash
+# Backend (works without a display)
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml   # 119 tests
+cargo check --manifest-path src-tauri/Cargo.toml
+
+# Focused infrastructure suites
+cargo test --manifest-path src-tauri/Cargo.toml infrastructure::
+
+# Frontend
+bun run lint && bun run typecheck && bun run test && bun run build
+```
+
+`bun tauri dev` requires a graphical display and was not verified in the current environment.
 
 ---
 
@@ -166,7 +229,7 @@ export interface IpcError {
 - **No global stores** (Redux, Zustand, Context for data).
 - **Component state** (`useState`, `useReducer`) for UI-only state.
 - **Hook state** (`useStatistics`) for server-state lifecycle (loading/data/error/refetch).
-- **Tauri `State`** only if multiple commands need shared mutable state (not used yet).
+- **Backend shared state**: `application::AppState` holds the open workspaces, one `Arc<ManifestRegistry>` and one `Arc<IndexingCoordinator>` behind `std::sync::RwLock`, and is installed with `.manage()` so every command receives it through Tauri `State`.
 - **No duplicate state**: Frontend does not mirror backend data structures.
 
 ---
@@ -274,7 +337,8 @@ Follow the **core-first, IPC-thin** pattern:
 ```
 architecture-ide/
 ├── docs/
-│   └── ARCHITECTURE.md          ← this file
+│   ├── ARCHITECTURE.md          ← this file
+│   └── bible/                   ← product/technical Bible + phase reports
 ├── src/
 │   ├── app/
 │   │   ├── App.tsx              ← root component
@@ -300,19 +364,36 @@ architecture-ide/
 │   └── vite-env.d.ts
 ├── src-tauri/
 │   ├── src/
+│   │   ├── application/
+│   │   │   └── mod.rs           ← AppState + workspace/indexing/graph/config services
 │   │   ├── commands/
-│   │   │   └── mod.rs
+│   │   │   └── mod.rs           ← statistics + Phase 1 workspace/indexing/config commands
 │   │   ├── core/
+│   │   │   └── mod.rs           ← pure statistics logic (demo)
+│   │   ├── domain/
+│   │   │   ├── architecture/    ← identifiers, node, edge, graph, warnings, session, snapshot
+│   │   │   ├── project/         ← Project, Package, ManifestAdapter, ManifestRegistry
+│   │   │   ├── workspace/       ← Workspace, IgnoreConfig, FileClassification, defaults
 │   │   │   └── mod.rs
+│   │   ├── infrastructure/
+│   │   │   ├── mod.rs           ← inline modules: filesystem, ignore, hashing, config,
+│   │   │   │                       persistence, manifest, walker, indexing_coordinator,
+│   │   │   │                       workspace_discovery
+│   │   │   ├── walker_tests.rs
+│   │   │   ├── workspace_discovery_tests.rs
+│   │   │   ├── manifest_adapters_tests.rs
+│   │   │   └── indexing_coordinator_tests.rs
 │   │   ├── models/
-│   │   │   └── mod.rs
-│   │   ├── error.rs
-│   │   ├── lib.rs
+│   │   │   └── mod.rs           ← DTOs (camelCase)
+│   │   ├── error.rs             ← AppError + AppErrorIpc
+│   │   ├── lib.rs               ← module tree + command registration
 │   │   └── main.rs
 │   ├── capabilities/
 │   │   └── default.json
 │   ├── Cargo.toml
 │   └── tauri.conf.json
+├── tests/
+│   └── fixtures/                ← 11 discovery fixtures with README.md each
 ├── package.json
 ├── tsconfig.json
 ├── vite.config.ts
@@ -328,14 +409,15 @@ architecture-ide/
 # Frontend
 bun run lint        # ESLint flat config
 bun run typecheck   # tsc --noEmit
-bun run test        # Vitest (26 tests)
+bun run test        # Vitest (3 files / 26 tests)
 bun run build       # tsc + vite build
 
 # Backend
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml  # 17 tests
+cargo test --manifest-path src-tauri/Cargo.toml  # 119 tests
+cargo check --manifest-path src-tauri/Cargo.toml
 
-# Integration
-bun tauri dev       # dev mode (requires display)
+# Integration (requires a graphical display; not verified in headless environments)
+bun tauri dev       # dev mode
 ```

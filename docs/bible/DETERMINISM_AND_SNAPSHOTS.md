@@ -130,3 +130,47 @@ Tests must use deterministic fixtures and avoid wall-clock timing assertions.
 - It does not guarantee atomic filesystem snapshots on every OS.
 - It does not require deterministic elapsed runtime or worker scheduling.
 - It does not guarantee that a renderer running with different fonts/platform metrics will match unless those metrics are controlled or normalized by the layout engine.
+
+## 10. Phase 1 snapshot identity and verification
+
+`SnapshotId::from_manifest` is the Phase 1 implementation of §4. Its inputs are hashed with BLAKE3 in this exact order:
+
+1. `IDENTITY_SCHEME_VERSION` (`u8`, little-endian bytes) — currently `1`.
+2. Workspace identity (`WorkspaceId.0`, the canonical root path).
+3. `config_hash` (`[u8; 32]`, the BLAKE3 of the effective configuration's RON serialization).
+4. `analyzer_version` (the crate version from `env!("CARGO_PKG_VERSION")`).
+5. `schema_version` (`u32`, little-endian; the snapshot schema version, currently `1`).
+6. File entries **sorted by path**, each contributing `path ‖ content_hash ‖ classification(u8) ‖ admitted(u8)`.
+7. Adapter versions **sorted by adapter id**, each contributing `adapter_id ‖ version`.
+
+Admission is part of identity on purpose: a path that was admitted and one that was skipped are different inputs, and the manifest must be able to represent both. Two consequences follow and are intentional:
+
+- No length prefixes are used between components. Paths cannot repeat inside one manifest and the workspace id/config hash/version fields have fixed positions, so the encoding is unambiguous for the inputs the engine can produce.
+- `classification` and `admitted` are hashed as raw bytes, so adding a `FileClassification` variant changes the digest only when that variant is actually used.
+
+Deliberately excluded from identity (metadata only): `created_at`, `size`, `modified`, `language`, `parsed`, `skip_reason`. A timestamp-only or size-only change therefore does not change the snapshot id unless the content hash changes as well — the §8 test 7 requirement.
+
+Phase 1 gaps in the manifest itself: `schema_version` and `snapshot_version` are both fixed at `1` (they are separate fields so a future migration can diverge them), and the coordinator supplies a constant list of four adapter versions (`cargo`, `npm`, `pnpm`, `typescript`, each `0.1.0`) instead of reading them from the adapters.
+
+### 10.1 Verification issue set
+
+`SourceSnapshot::verify(current_entries)` compares the captured inventory against a re-discovered, re-hashed inventory and returns `SnapshotVerification { snapshot_id, is_consistent, issues }`.
+
+| Issue | Raised when | Critical |
+|---|---|---|
+| `ContentChanged { path, expected_hash, actual_hash }` | an admitted entry still exists but its BLAKE3 differs | yes |
+| `SizeChanged { path, expected_size, actual_size }` | the entry still exists but its byte length differs | no (`has_critical_changes` ignores it) |
+| `FileRemoved { path }` | an admitted entry no longer exists | yes |
+| `FileAdded { path, hash }` | a currently admitted path was not in the snapshot | yes |
+| `AdmissionChanged { path, expected_admitted, actual_admitted }` | admission flipped for a path present in both | yes |
+
+Scope of the comparison: only entries that were admitted when the snapshot was captured are checked for change/removal, and only currently admitted unknown paths count as additions. This keeps a file that was already classified `Oversized` or `Binary` out of the failure path.
+
+`IndexingCoordinator::run_indexing` refuses the candidate on any inconsistency: the session becomes `Failed` with `Snapshot verification failed: workspace changed during indexing` and the run returns `Err`, so no snapshot id is published for a mutated workspace.
+
+Issue coverage is now direct: `domain/architecture/snapshot.rs` has seven tests — `test_verify_reports_file_added`, `test_verify_reports_file_removed`, `test_verify_reports_content_changed`, `test_verify_reports_size_changed`, `test_verify_reports_admission_changed`, `test_verify_consistent_inventory_has_no_issues` and `test_snapshot_identity_ignores_created_at`. What is still not covered is the end-to-end failure path: no test mutates a workspace while `IndexingCoordinator::run_indexing` runs and asserts the `Failed` session and the absent `snapshot_id`.
+
+Remaining known gap: the effective configuration is still not re-evaluated during verification. `SourceSnapshot::verify` carries the placeholder `// This would require passing current config hash - simplified here` and takes no current config hash, so a config change during a run is not detected even though `config_hash` participates in `SnapshotId`. Cache/snapshot invalidation on configuration change is owned by Phase 7 (see [ROADMAP](../ROADMAP.md#10-phase-7--persistence-and-incremental-indexing)).
+
+Warning identity is no longer a gap. `WarningId::from_content` (`domain/architecture/identifiers.rs`) encodes only the warning code token, workspace-relative path, source location, subject and message as length-prefixed parts under `IDENTITY_SCHEME_VERSION`; there is no timestamp or counter, so the same diagnostic sorts to the same place on every run.
+

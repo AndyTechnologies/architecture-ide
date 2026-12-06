@@ -250,22 +250,97 @@ For each technology:
 
 ---
 
+## 16. Phase 1 dependency decisions
+
+These are the dependency changes actually made in Phase 1 (`src-tauri/Cargo.toml`), with the decision each one locks in.
+
+### 16.1 `toml` 0.8 — Cargo manifests
+
+| Aspect | Evaluation |
+|--------|------------|
+| **Responsibility** | Parse `Cargo.toml` for project/package detection |
+| **Justification** | De-facto standard TOML parser in Rust, untyped `toml::Value` is enough because Phase 1 only reads `[workspace].members` and `[package].name`/`version` |
+| **Alternatives** | `cargo_toml` (typed wrapper, pulls more surface and lags manifest features), `cargo metadata` (explicitly forbidden: executes the project's toolchain) |
+| **Decision** | **Accepted** — `toml::Value` only, no dependency resolution |
+| **Phase** | **Phase 1** — implemented |
+
+### 16.2 `serde_yaml` 0.9 — pnpm workspace file
+
+| Aspect | Evaluation |
+|--------|------------|
+| **Responsibility** | Parse `pnpm-workspace.yaml` `packages:` patterns |
+| **Status** | **Used**: `PnpmManifestAdapter` parses `packages` into `Project.manifest_inputs.workspace_patterns` verbatim (includes and `!` negations), with no glob expansion or member resolution |
+| **Maintenance risk** | The crate is in maintenance-only state upstream; a replacement should be evaluated before heavier YAML use |
+| **Alternatives** | `yaml-rust2`, `serde_yml` |
+| **Decision** | **Accepted for Phase 1** — single small parse of a declaration list; re-evaluate if YAML parsing grows in Phase 2 |
+| **Phase** | **Phase 1** — implemented |
+
+### 16.3 `rayon` 1.10 — CPU parallelism
+
+Already accepted in §2. Phase 1 locked the arrangement: exactly one process-global `rayon::ThreadPool` created with `ThreadPoolBuilder` inside `std::sync::LazyLock`, sized by `std::thread::available_parallelism()`, shared by every coordinator instance through a `&'static ThreadPool`. Batching (100 files) happens on the caller side; `thread_pool.install` is used where a pool context is required (see ADR-027).
+
+### 16.4 `num_cpus` — removed
+
+| Aspect | Evaluation |
+|--------|------------|
+| **Responsibility** | Determine the worker count |
+| **Change in Phase 1** | `num_cpus` was added during T8 and removed in T11; pool sizing now uses `std::thread::available_parallelism()` with a fallback of 1 |
+| **Decision** | **Removed** — the standard-library call covers the requirement without a dependency |
+| **Phase** | **Phase 1** — implemented; worker count may be re-benchmarked in Phase 8 |
+
+### 16.5 `once_cell` — removed
+
+| Aspect | Evaluation |
+|--------|------------|
+| **Responsibility** | One-time initialisation of the shared thread pool |
+| **Change in Phase 1** | replaced by `std::sync::LazyLock` in `infrastructure::indexing_coordinator` |
+| **Decision** | **Removed** — no behavioural difference, one fewer dependency |
+| **Phase** | **Phase 1** — implemented |
+
+### 16.6 `walkdir` — removed
+
+`ignore::WalkBuilder` is the only traversal API the engine uses. `walkdir` was added as a direct dependency during T8, never used, and removed in T11; it remains available transitively through `ignore`.
+
+### 16.7 `tempfile` 3.8 — test-only
+
+Dev-dependency used by every infrastructure test module. Each test allocates a `TempDir`, which the crate removes on drop, so test scratch never lands inside the repository. Fixtures under `tests/fixtures/` remain the documentation artefacts; the tests build their own minimal workspaces.
+
+### 16.8 No direct Tokio — now enforced
+
+| Aspect | Evaluation |
+|--------|------------|
+| **Responsibility** | Off-thread execution and IPC coordination |
+| **Change in Phase 1** | `tokio` was removed from `src-tauri/Cargo.toml` entirely (it had been added in Phase 0 and used for `tokio::sync::RwLock` in `AppState`) |
+| **Replacement** | `std::sync::RwLock` for shared state; `tauri::async_runtime::spawn`/`spawn_blocking` at the command boundary; `rayon` for CPU work |
+| **Why** | The engine has no async I/O requirement; a second scheduler and a runtime-agnostic locking story add failure modes without benefit, and holding a `tokio::sync::RwLock` guard across blocking Rayon work is easy to get wrong |
+| **Caveat** | `tokio` remains in `Cargo.lock` as a transitive dependency of Tauri, so the rule is "no direct Tokio dependency in this crate", not "no Tokio in the process" |
+| **Decision** | **Accepted** — enforced by `Cargo.toml` (ADR-028) |
+| **Phase** | **Phase 1** — implemented |
+
+---
+
 ## Summary Table
 
 | Technology | Decision | Phase |
 |------------|----------|-------|
 | `ignore` | ✅ Accepted | Phase 1 |
-| Rayon | ✅ Accepted | Phase 1 |
+| Rayon (one shared global pool) | ✅ Accepted | Phase 1 (implemented) |
 | Tree-sitter + grammars | ✅ Accepted | Phase 2 |
 | BLAKE3 | ✅ Accepted | Phase 0 (done) |
 | Serde + serde_json | ✅ Accepted | Phase 0 (done) |
-| RON | ✅ Accepted | Phase 1 |
+| RON | ✅ Accepted | Phase 1 (implemented) |
+| `toml` | ✅ Accepted | Phase 1 (implemented) |
+| `serde_yaml` | ✅ Accepted — used by the pnpm adapter | Phase 1 (implemented) |
+| `num_cpus` | ➖ Removed — `std::thread::available_parallelism` | — |
+| `once_cell` | ➖ Removed — `std::sync::LazyLock` | — |
+| `walkdir` | ➖ Removed — unused direct dependency | — |
+| `tempfile` (dev) | ✅ Accepted | Phase 1 (implemented) |
 | SQLite (`rusqlite` spike) | 🔄 Provisional | Phase 7 (spike Phase 0) |
 | petgraph | 🔄 Provisional | Phase 3 |
 | @xyflow/react | 🔄 Provisional | Phase 4/5 |
 | Custom layout | 🔄 Provisional | Phase 4 |
 | Explicit state enum | ✅ Accepted | Phase 0 (done) |
-| No direct Tokio | ✅ Accepted | Phase 0 (architectural) |
+| No direct Tokio | ✅ Accepted | Phase 0 (architectural); Phase 1 removed the dependency |
 | `tauri-plugin-dialog` | 🔄 Provisional | Phase 5 |
 | `directories` | ✅ Accepted | Phase 1 |
 | Schemars | 🔄 Provisional | Phase 1+ |
@@ -305,3 +380,13 @@ The following ADRs in `docs/bible/decisions/` reflect these decisions:
 - **ADR-026** No editor/refactoring — ✅ Accepted
 
 No new ADRs required for Phase 0 — all technology choices align with existing approved decisions.
+
+## ADRs created in Phase 1
+
+Phase 1 locked three implementation decisions that were previously open. They are
+recorded as rows in the [Decision Register](DECISIONS.md) (ADR-027, ADR-028,
+ADR-029); no separate ADR files exist for them yet.
+
+- **ADR-027** — one shared process-global Rayon pool for all indexing sessions.
+- **ADR-028** — no direct Tokio dependency in this crate.
+- **ADR-029** — snapshot identity covers the full manifest (paths, classification, admission, config hash, adapter versions, schema version).

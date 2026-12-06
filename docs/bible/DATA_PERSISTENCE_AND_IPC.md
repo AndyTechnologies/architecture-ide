@@ -155,3 +155,56 @@ A retry after cancellation creates a new session from the same workspace/config 
 ## 8. Global concurrency control
 
 The application owns a bounded coordinator and one shared Rayon pool (or another measured bounded arrangement). Multiple projects can index simultaneously, but total worker/resource use must remain bounded. Fairness and maximum simultaneous sessions are configurable/internal policy decisions informed by benchmarks. A session cancellation token must not cancel another workspace's work.
+
+## 9. Phase 1 implementation
+
+### 9.1 RON configuration as built
+
+| File | Path | Struct | Status |
+|---|---|---|---|
+| Global config | platform config dir of `ProjectDirs::from("com", "tech", "architecture-ide")` + `config.ron` | `GlobalConfig { max_file_size, default_worker_threads, enable_incremental_parsing, cache_directory }` | `load` returns defaults when the file is absent, `save` creates the directory and writes RON, `hash` returns BLAKE3 over the RON serialization |
+| Project config | `<workspace>/.architecture-ide/config.ron` | `ProjectConfig { ignore: IgnoreConfig, language_overrides: BTreeMap<String, serde_json::Value> }` | `load` returns defaults when the file is absent and propagates read/parse errors otherwise; `save` is invoked by `config_service::save_project_config` (via the `save_project_config` IPC command), creates `.architecture-ide/`, and preserves existing `language_overrides` |
+| Ignore rules | `<workspace>/.archide.ignore` | plain gitignore syntax | created once with `create_new`, never rewritten |
+
+Neither struct carries a `schema_version` field yet, so config schema versioning (§2) is still a contract, not an implementation. `ProjectConfig::load` is called while opening a workspace, but that result is discarded and its ignore rules are not merged into the workspace indexing configuration; the config service reads and writes the same file through the `get_project_config`/`save_project_config` commands.
+
+### 9.2 No SQLite yet
+
+`infrastructure::persistence` (`GraphDatabase`, `CacheDatabase`) returns `AppError::Internal { "not implemented - Phase 7" }` for every operation. Phase 1 snapshots live in memory next to the session (`IndexingSession::snapshot_id` plus the `SourceSnapshot` built during the run) and are neither written nor reloadable. The only writes into a workspace are `.archide.ignore` (created once) and `.architecture-ide/config.ron` when `save_project_config` is invoked.
+
+### 9.3 IPC commands defined in Phase 1
+
+All commands are `#[tauri::command] async fn` adapters in `commands/mod.rs`. Every error path converts `AppError` into `AppErrorIpc` via `to_ipc()`.
+
+| Command | Request | Response | Notes |
+|---|---|---|---|
+| `open_workspace` | `root_path: String` | `WorkspaceDTO` | delegates to `workspace_service::open_workspace` |
+| `close_workspace` | `WorkspaceIdDTO` | `bool` | |
+| `list_workspaces` | — | `Vec<WorkspaceDTO>` | |
+| `start_indexing` | `WorkspaceIdDTO`, `IndexingConfigDTO`, `Channel<IndexingSessionDTO>` | `SessionIdDTO` | returns immediately, runs the pipeline in `async_runtime::spawn` |
+| `get_indexing_session` | `SessionIdDTO` | `Option<IndexingSessionDTO>` | |
+| `list_indexing_sessions` | — | `Vec<IndexingSessionDTO>` | |
+| `cancel_indexing` | `SessionIdDTO` | `()` | flips the session's `CancellationToken` and marks the session `Cancelled`; a running pipeline observes it between batches and before publication |
+| `retry_indexing` | `SessionIdDTO`, `Channel<IndexingSessionDTO>` | `SessionIdDTO` | new session, never a resume |
+| `get_global_config` | — | `GlobalConfig` (RON struct, not a DTO) | reads the file |
+| `save_global_config` | `GlobalConfig` | `()` | writes the file |
+| `get_project_config` | `WorkspaceIdDTO` | `IgnoreConfig` | reads `<root>/.architecture-ide/config.ron`; a missing file yields defaults, a read/parse error is propagated |
+| `save_project_config` | `WorkspaceIdDTO`, `IgnoreConfig` | `()` | writes the same file, creating `.architecture-ide/` and preserving `language_overrides` |
+| `calculate_statistics` | `Vec<f64>` | `StatisticsSummaryDTO` | Phase 0 demo, preserved |
+
+DTOs (`models/mod.rs`) use `#[serde(rename_all = "camelCase")]`: `WorkspaceIdDTO`, `SessionIdDTO`, `WorkspaceDTO`, `ProjectRefDTO`, `IgnoreConfigDTO`, `IndexingConfigDTO`, `IndexingProgressDTO`, `IndexingStatusDTO`, `AnalysisWarningDTO`, `WarningCodeDTO`, `SeverityDTO`, `IndexingSessionDTO`, `ProjectKindDTO`, `FileClassificationDTO`, `StatisticsSummaryDTO`.
+
+**Wiring status:** `lib.rs` calls `.manage(application::AppState::new())` and registers all 13 handlers (the 12 Phase 1 commands above plus `calculate_statistics`) in `generate_handler!`; `AppState` owns one `Arc<ManifestRegistry>` with the four default adapters and one `Arc<IndexingCoordinator>` built with `with_registry`. The commands are reachable from the WebView, but `src/lib/tauri/` still contains no typed wrappers for them (Phase 5 UI work).
+
+### 9.4 Channel usage
+
+- `start_indexing` and `retry_indexing` accept a `Channel<IndexingSessionDTO>` and send exactly one message: the session DTO after the background run finishes (success or failure). There is no per-batch or per-stage streaming yet.
+- `SessionManager` holds one `Channel<IndexingProgress>` per session in a `RwLock<HashMap<SessionId, Channel<_>>>` and likewise sends only the terminal progress on completion.
+- Events are not used; nothing broadcasts application-wide state.
+
+### 9.5 Cancellation, retry and isolation as implemented
+
+- Sessions are isolated: `IndexingCoordinator` keys them by `SessionId` and stores workspace + config per session; `retry_session` copies both into a new session. `start_session` rejects a second non-terminal session for the same workspace (`indexing session already active for workspace: …`), so two runs cannot publish conflicting snapshots.
+- Worker bounds come from one process-global Rayon pool (`std::sync::LazyLock` + `std::thread::available_parallelism()`); no session can spawn its own pool.
+- Cancellation is cooperative and effective mid-run: `cancel_session` flips the session's `CancellationToken` and marks the session `Cancelled`; `run_indexing` checks the token between batches and again immediately before `complete()`, and returns without a snapshot id when cancelled. `update_session_status`, `update_session_progress` and `update_session` refuse to overwrite a terminal status, so a late progress write cannot resurrect the run. Covered by `test_cancel_during_run_indexing_prevents_publication`, `test_update_session_status_never_overwrites_terminal_status`, `test_cancelled_session_keeps_diagnostics` and `test_retry_session_creates_new_session`.
+

@@ -117,7 +117,7 @@ bun run test:watch  # Vitest watch mode
 ```bash
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml  # 17 tests
+cargo test --manifest-path src-tauri/Cargo.toml  # 119 tests
 ```
 
 ### Todo junto (CI)
@@ -153,11 +153,15 @@ architecture-ide/
 │   └── test-setup.ts            # Vitest setup
 ├── src-tauri/
 │   ├── src/
+│   │   ├── application/         # AppState + servicios (workspace/indexing/graph/config)
 │   │   ├── commands/            # Adaptadores IPC (thin)
-│   │   ├── core/                # Lógica pura (testable sin Tauri)
+│   │   ├── core/                # Lógica pura (demo statistics)
+│   │   ├── domain/              # Modelos canónicos (architecture, workspace, project)
+│   │   ├── infrastructure/      # filesystem, ignore, hashing, config, manifest,
+│   │   │                        # walker, indexing_coordinator, workspace_discovery
 │   │   ├── models/              # DTOs serde (camelCase)
 │   │   ├── error.rs             # Errores + serialización IPC
-│   │   ├── lib.rs               # Registro de comandos
+│   │   ├── lib.rs               # Árbol de módulos + registro de comandos
 │   │   └── main.rs              # Entry point binario
 │   ├── capabilities/
 │   │   └── default.json         # core:default only
@@ -189,6 +193,49 @@ DTO (camelCase) → TypeScript → Hook → UI
 2. En la UI: ingresa números separados por comas (ej: `1, 2, 3, 4, 5`)
 3. Click **Calcular** → verás `count`, `sum`, `mean`, `median`, `min`, `max`, `stdDev`
 4. Botones de prueba de errores: **Empty**, **NaN**, **Too many**, **Valid**
+
+---
+
+## Backend Phase 1 — Workspace Discovery & Indexing
+
+Phase 1 adds a working Rust indexing foundation; the React frontend is unchanged.
+
+```text
+open a root → validate (exists, directory, canonical) → WorkspaceId from the canonical path
+            → load/create .archide.ignore (create_new, never overwritten)
+            → discover manifests (Cargo.toml, package.json, pnpm-workspace.yaml, tsconfig.json)
+            → discover + classify files (ignore rules, FileClassification, sorted)
+            → bounded read + BLAKE3 hash on one shared Rayon pool
+            → SourceSnapshot (SnapshotId over the full manifest)
+            → re-discover + re-hash → verify → publish snapshot id only when consistent
+```
+
+| What | Where |
+|---|---|
+| Validated workspace open, project discovery, multi-workspace manager | `src-tauri/src/infrastructure/mod.rs` (`workspace_discovery`) |
+| Manifest adapters | `manifest` (`cargo`, `npm`, `pnpm`, `typescript`) |
+| Ignore rules and `.archide.ignore` | `ignore` |
+| Classification and deterministic ordering | `walker` |
+| Bounded reads and BLAKE3 | `filesystem`, `hashing` |
+| Session coordinator, shared pool, progress, verification | `indexing_coordinator` |
+| RON config | `config` (`GlobalConfig` in the platform config dir, `ProjectConfig` in `<workspace>/.architecture-ide/config.ron`) |
+| Snapshot identity and verification | `src-tauri/src/domain/architecture/{identifiers,snapshot}.rs` |
+
+Registered IPC commands (see `docs/bible/DATA_PERSISTENCE_AND_IPC.md`, section 9.3): `open_workspace`, `close_workspace`, `list_workspaces`, `start_indexing`, `get_indexing_session`, `list_indexing_sessions`, `cancel_indexing`, `retry_indexing`, `get_global_config`, `save_global_config`, `get_project_config`, `save_project_config`, plus the Phase 0 `calculate_statistics` demo. `lib.rs` installs `AppState` with `.manage()` and registers all 13 in `invoke_handler`; `src/lib/tauri/` still has no typed wrappers for the Phase 1 commands.
+
+Run the backend checks:
+
+```bash
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml   # 119 tests
+cargo check --manifest-path src-tauri/Cargo.toml
+
+# Phase 1 only
+cargo test --manifest-path src-tauri/Cargo.toml infrastructure::
+```
+
+Status, evidence and remaining limitations: [`docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md`](docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md). `bun tauri dev` was not verified in the implementation environment (no display).
 
 ---
 

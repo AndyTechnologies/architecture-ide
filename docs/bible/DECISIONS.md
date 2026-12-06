@@ -30,6 +30,9 @@ This register summarizes the product decisions approved for architecture-ide v1.
 | ADR-024 | AI does not participate in indexing/graph reconstruction | Accepted | Future agents may design/evolve architecture separately from verified source facts. |
 | ADR-025 | Linux, macOS and Windows are target platforms | Accepted | Cross-platform path/permission/database tests required. |
 | ADR-026 | Editor, source editing and automated refactoring are not product goals | Accepted | Keep the product focused on architecture visualization/understanding. |
+| ADR-027 | One process-global Rayon pool is shared by every indexing session | Accepted (Phase 1) | `once_cell::sync::Lazy` + `num_cpus::get()`; sessions never create their own pool, so worker use stays bounded and `IndexingCoordinator` instances are interchangeable. |
+| ADR-028 | The backend crate has no direct Tokio dependency | Accepted (Phase 1) | Removed `tokio`; shared state uses `std::sync::RwLock`, CPU work uses Rayon, and Tauri's `async_runtime` is used only at the command boundary. Tokio remains a transitive Tauri dependency. |
+| ADR-029 | Snapshot identity covers the full snapshot manifest | Accepted (Phase 1) | `SnapshotId::from_manifest` hashes workspace, normalised paths, content hashes, classification, admission, config hash, analyzer version, adapter versions and schema version; timestamps/sizes/modified times stay metadata only. |
 
 ## Deferred or provisional implementation decisions
 
@@ -40,7 +43,7 @@ This register summarizes the product decisions approved for architecture-ide v1.
 | Canvas renderer | Evaluate `@xyflow/react` first | Large graph rendering, grouping, routing, viewport performance and replaceability. |
 | Layout algorithm | Deterministic hierarchical/layered layout | Stable geometry across runs and supported platforms. |
 | Session controller | Explicit state enum/coordinator first | Add Statig only if state complexity justifies it. |
-| Runtime | No direct Tokio dependency in core; use Tauri boundary facilities where needed | Verify commands return promptly and heavy work never blocks UI. |
+| Runtime | No direct Tokio dependency in core; use Tauri boundary facilities where needed | Verify commands return promptly and heavy work never blocks UI. Phase 1 removed the dependency (ADR-028). |
 | Directory picker | Narrow Tauri dialog permission/plugin or native dialog | Cross-platform behavior and least-privilege configuration. |
 | Global config path | Platform app config directory | Select a maintained path crate/API and test OS-specific locations. |
 | Performance budgets | Establish baselines before numeric promises | Benchmark small, medium and large data on recorded hardware. |

@@ -184,3 +184,65 @@ Reserve/document, but do not implement in the MVP:
 - Persisted graph snapshots include schema/model version and analyzer metadata.
 - Schema migrations must be explicit and tested.
 - Canonical graph serialization must define stable ordering for nodes, edges, warnings and nested collections before hashing or golden comparison.
+
+## 11. Phase 1 implemented contracts
+
+These are the parts of the model that exist in code after Phase 1 (`src-tauri/src/domain/`). Sections 1–10 remain the target contract; where the implementation is narrower, the gap is named here and listed in the [Phase 1 Implementation Report](PHASE-01-IMPLEMENTATION-REPORT.md#15-remaining-limitations).
+
+### 11.1 `FileClassification`
+
+`domain::workspace::FileClassification` is the classification attached to every discovered entry and folded into snapshot identity. It is `#[repr(u8)]` so the discriminant can be hashed directly.
+
+| Variant | Discriminant | Assigned when |
+|---|---|---|
+| `SourceCode` | 1 | extension is in the recognized source-extension list (`rs`, `ts`, `tsx`, `js`, `jsx`, `mjs`, `cjs`, `py`, `go`, `java`, `kt`, `scala`, `cpp`, `cc`, `cxx`, `c`, `h`, `hpp`, `cs`, `fs`, `vb`, `rb`, `php`, `swift`, `zig`) |
+| `Manifest` | 2 | name is `Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `tsconfig.json` or a known lockfile |
+| `ProjectConfiguration` | 3 | other `.toml`, `.json`, `.yaml`, `.yml` |
+| `IgnoreConfiguration` | 4 | `.gitignore`, `.ignore`, `.archide.ignore` |
+| `OtherText` | 5 | any other file whose bytes are valid UTF-8 |
+| `Binary` | 6 | content is not valid UTF-8 |
+| `Unsupported` | 7 | declared; never assigned in Phase 1 |
+| `Oversized` | 8 | size exceeds `IndexingConfig::max_file_size`, checked before the content probe |
+| `Unreadable` | 9 | metadata cannot be read (`walker::probe_entry`), the content probe read fails (`walker::classify_file`), or an admitted file fails the read/hash step (`indexing_coordinator::snapshot_entry`); the entry stays in the inventory with a reason |
+
+Classification is not the same thing as admission: `walker` classifies, while `IndexingCoordinator` decides `admitted` (`SourceCode`, `Manifest`, `ProjectConfiguration`, `IgnoreConfiguration`, `OtherText` are admitted; `Oversized`, `Binary`, `Unsupported`, `Unreadable` are not).
+
+### 11.2 Scoped identifiers
+
+Identity strings are NUL-separated so that concatenation stays unambiguous, and `IDENTITY_SCHEME_VERSION` is hashed first wherever a digest is produced.
+
+| Identifier | Construction |
+|---|---|
+| `WorkspaceId` | canonical filesystem path of the workspace root (`WorkspaceId::from_path`) |
+| `ProjectId` | `workspace \0 relative_manifest_path` (`from_manifest_path`); the general constructor appends `#package_identity` when a package identity is supplied |
+| `PackageId` | `project \0 ecosystem://name[@version]` |
+| `NodeId` / `EdgeId` | BLAKE3 over scheme version + canonical identity material |
+| `SessionId` | `sess-{start_nanos:x}-{counter:x}`, where the counter is a process-wide `AtomicU64`; transient, not a structural identity |
+| `SnapshotId` | BLAKE3 over the snapshot manifest — see [Determinism & Source Snapshots](DETERMINISM_AND_SNAPSHOTS.md#10-phase-1-snapshot-identity-and-verification) |
+
+Project and package identity are scoped by their container, so the same relative manifest path or the same package name in two different workspaces or projects produces different IDs. This is what keeps concurrent workspace sessions from colliding in shared maps.
+
+`WarningId` is the canonical content encoding, not a digest and not a clock value: `WarningId::from_content` in `domain/architecture/identifiers.rs` builds `v{IDENTITY_SCHEME_VERSION}` followed by five length-prefixed parts — the stable warning-code token, the workspace-relative file path (empty when absent), the source location as `line:column` (empty when absent), the subject and the message. It is the single construction path (`WarningId::new`, which embedded a wall-clock timestamp, was deleted with zero call sites). No timestamp, counter, traversal order or memory address is an input, so two runs that produce the same diagnostic produce the same identity, and `WarningCollection` sorts by that identity before canonical serialization, satisfying §10. `AnalysisWarning` recomputes the identity whenever its content changes (`with_file_path`, `with_source_location`), so `id` never names stale content. The encoding is pinned by `test_warning_identity_is_the_canonical_content_encoding`, determinism by `test_warning_identity_is_deterministic_from_content`, input coverage by `test_warning_identity_covers_code_path_location_and_message`, versioning by `test_warning_identity_is_versioned` (all in `domain/architecture/warnings.rs`), and end-to-end stability by `test_session_warnings_carry_deterministic_ids` in `infrastructure/indexing_coordinator_tests.rs`.
+
+### 11.3 `Project.workspace_root_path`
+
+`Project` carries workspace-relative `manifest_path` and `root_path`, plus `workspace_root_path`, the absolute workspace root as a string. `ManifestAdapter::extract_packages` and `extract_dependencies` receive only a `&Project`, so without the absolute root an adapter could not re-read its own manifest after `detect_projects`. The field is not part of project identity and adapters do not use it to derive paths that leave the workspace.
+
+### 11.4 `SnapshotFileEntry`
+
+| Field | Meaning | In snapshot identity |
+|---|---|---|
+| `path` | workspace-relative path | yes |
+| `content_hash` | BLAKE3 of the exact bytes read | yes |
+| `size` | byte length at read time | no |
+| `modified` | last-modified timestamp | no |
+| `language` | detected language, unused in Phase 1 | no |
+| `parsed` | whether the file was admitted for later parsing | no |
+| `classification` | `FileClassification` | yes (discriminant) |
+| `admitted` | whether policy admitted the file | yes |
+| `skip_reason` | structured reason when the file was skipped or could not be hashed | no |
+
+A non-admitted or unreadable entry keeps `content_hash = [0u8; 32]` as an explicit placeholder; that value is never presented as a verified hash and is only meaningful together with `admitted = false` and `skip_reason`.
+
+`SourceSnapshot` additionally carries `adapter_versions`, `analyzer_version`, `config_hash`, `schema_version`/`snapshot_version` and the `total_files`/`parsed_files`/`skipped_files`/`admitted_files` counters derived from the inventory.
+
