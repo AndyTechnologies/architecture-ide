@@ -260,12 +260,19 @@ Resumen: **core-first, IPC-thin**
 Las memorias del agente (decisiones, descubrimientos, contexto) se versionan en `.engram/`
 como chunks exportados, para que todo el equipo comparta el mismo conocimiento del proyecto.
 
+> **Sincronizar es obligatorio, no opcional.** Si se trabaja en conjunto y no sincronizás, el otro
+> razona sobre memoria vieja y lo que aprendiste se pierde. Es parte del trabajo, no un extra.
+
 ```bash
-engram sync --import   # al clonar: trae las memorias del repo a tu store local
-engram sync            # al terminar: exporta lo tuyo a un chunk nuevo
+engram sync --import   # AL EMPEZAR: trae las memorias del repo a tu store local
+engram sync            # AL TERMINAR: exporta lo tuyo a un chunk nuevo
+git add .engram/ && git commit -m "sync engram memories"
 ```
 
-> **Detalle del flujo, resolución de conflictos y privacidad:** [`docs/ENGRAM.md`](docs/ENGRAM.md)
+Antes de abrir un PR, el `.engram/` de la rama tiene que estar al día: un PR sin sync deja al
+revisor sin el contexto con el que se tomó la decisión.
+
+> **Detalle del flujo, checklist de PR, resolución de conflictos y privacidad:** [`docs/ENGRAM.md`](docs/ENGRAM.md)
 
 ---
 
