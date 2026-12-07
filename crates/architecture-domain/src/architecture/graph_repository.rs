@@ -45,6 +45,10 @@ impl GraphHandle {
     /// known, which is inside the repository. It is documented as the single
     /// minting seam and it carries no authority: an unknown or hand-minted token is
     /// answered with [`GraphRepositoryError::InvalidHandle`] by every method.
+    ///
+    /// Implementations must not mint the same token twice: two repositories in one
+    /// process hold disjoint token spaces (a process-wide counter), so a handle is
+    /// never accepted by a repository other than the one that issued it.
     pub fn from_repository_token(token: u64) -> Self {
         Self(token)
     }
