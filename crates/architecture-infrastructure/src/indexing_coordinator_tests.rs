@@ -105,9 +105,19 @@ mod tests {
         let second = new_session_id(instant);
 
         assert_ne!(first, second);
-        assert!(first.0.starts_with(&expected_prefix), "{}", first.0);
-        assert!(second.0.starts_with(&expected_prefix), "{}", second.0);
-        assert_eq!(first.0.matches('-').count(), 2, "{}", first.0);
+        assert!(
+            first.0.starts_with(&expected_prefix),
+            "session id should start with expected prefix"
+        );
+        assert!(
+            second.0.starts_with(&expected_prefix),
+            "session id should start with expected prefix"
+        );
+        assert_eq!(
+            first.0.matches('-').count(),
+            2,
+            "session id should keep the expected shape"
+        );
     }
 
     /// The single clock read the coordinator performs yields a real instant, and a
