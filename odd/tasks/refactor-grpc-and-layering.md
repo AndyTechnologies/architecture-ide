@@ -4108,3 +4108,133 @@ the streaming document reports 82 insertions and 26 deletions, all inside §2 an
 lines in (c); `proto/` is byte-unchanged by this slice.
 
 No commit, no push, no branch change; nothing was staged.
+
+### L31 — F5b executed: the TypeScript side is generated from the same proto files, and the output is committed
+
+F5 generated the Rust from `proto/architecture/v1/`. F5b generates the **TypeScript** from
+the same four files with `ts-proto` into `src/lib/grpc/generated/`, so one `.proto` is the
+only source of truth for both languages and the two cannot drift. No service is implemented,
+no client layer, no connection state machine and no streaming hook was written — that is F8.
+Nothing staged, no commit, no push, no branch change.
+
+**(a) Resolved versions: exactly what ADR-032 records, no discrepancy.**
+
+Read back from each installed `package.json` after `bun install` (`bun.lock` agrees):
+
+| Package | Requirement | Resolved (`bun.lock`) | Role |
+| --- | --- | --- | --- |
+| `ts-proto` | `2.23.13` | **2.23.13** | generator (build-time, devDependency) |
+| `nice-grpc-web` | `3.3.13` | **3.3.13** | runtime client, consumed by F8 (devDependency) |
+| `@bufbuild/protobuf` | `2.17.0` | **2.17.0** | encoder/decoder the generated code imports (`@bufbuild/protobuf/wire`) |
+| `nice-grpc-common` | *(transitive)* | 2.0.4 | arrives through `nice-grpc-web`; generated code does not import it |
+| `protoc` | external | libprotoc 36.1 | `protoc --version` |
+
+`@grpc/grpc-js` is **not** installed and no generated file mentions it.
+
+**One deviation from the brief, recorded rather than hidden.** The brief said to add "the
+generator and the runtime client" as devDependencies. `ts-proto` 2.x stopped emitting its own
+wire reader/writer and emits `import { BinaryReader, BinaryWriter } from
+"@bufbuild/protobuf/wire"` in every message file, so `@bufbuild/protobuf` is a **runtime
+dependency of committed source**; it is declared in `dependencies` at the resolved 2.17.0
+(not left implicit through `ts-proto`, which is a devDependency). No other dependency was
+added, and `nice-grpc-web` stays a devDependency because nothing in F5b imports it — F8 does.
+
+**(b) The command, reproducible from the repository root and plugin-local.**
+
+```text
+bun run proto:gen
+```
+
+which runs, in one shell invocation:
+
+```text
+protoc -I proto \
+  --plugin=protoc-gen-ts_proto=./node_modules/.bin/protoc-gen-ts_proto \
+  --ts_proto_out=src/lib/grpc/generated \
+  --ts_proto_opt=outputServices=generic-definitions,esModuleInterop=true,useExactTypes=false,env=browser \
+  proto/architecture/v1/common.proto proto/architecture/v1/config.proto \
+  proto/architecture/v1/indexing.proto proto/architecture/v1/workspace.proto
+```
+
+The plugin is resolved from `./node_modules/.bin/protoc-gen-ts_proto`, never from a global
+install, so a fresh clone works after `bun install`. The script checks the plugin and then
+`${PROTOC:-protoc}` on `PATH` **before** generating and exits 1 with an actionable message
+instead of a bare spawn failure; observed with `PROTOC=/nonexistent/protoc bun run proto:gen`
+→ `proto:gen: protoc not found; install protobuf-compiler (Debian/Ubuntu: apt-get install
+protobuf-compiler) or set PROTOC to its path`, exit 1. `-I proto` is the include root, so the
+output mirrors the proto path (`architecture/v1/*.ts`); protoc rejects a proto file outside
+its `--proto_path`.
+
+**(c) Generator flags, and why each one is there.**
+
+| Flag | Why |
+| --- | --- |
+| `outputServices=generic-definitions` | Emits the `IndexingServiceDefinition` object `nice-grpc-web` consumes. Without it ts-proto emits `@grpc/grpc-js` shaped services (`ServiceClient`, `handleUnaryCall`), which cannot run in a WebView — this is the flag the brief asked to be named. |
+| `esModuleInterop=true` | Import style matching the repository's `moduleResolution: "bundler"`. |
+| `useExactTypes=false` | Call sites pass plain message objects (the ergonomics `nice-grpc-web` expects) instead of exact message types. |
+| `env=browser` | No Node-only import anywhere in the output: this code runs in the WebView. Verified by grepping the output for `node:`, `require(`, `fs`, `path`, `@grpc/grpc-js` and `nice-grpc*` → no match (exit 1). |
+| `importSuffix` (default, empty) | Generated imports stay extensionless (`./common`, `../../google/protobuf/timestamp`), which TypeScript's bundler mode and Vite resolve. |
+
+Messages are plain interfaces plus `encode`/`decode`/`fromJSON`/`toJSON`/`fromPartial`;
+timestamps decode to `Date`; `uint64` decodes to `number` (protobuf `forceLong` default), so
+presence — not width — is what the test pins.
+
+**(d) The generated output is committed, and here is what it is.**
+
+```text
+src/lib/grpc/generated/
+  architecture/v1/common.ts        900 lines
+  architecture/v1/config.ts        861
+  architecture/v1/indexing.ts     3070
+  architecture/v1/workspace.ts     887
+  google/protobuf/struct.ts        670   # NullValue, for MetadataValue
+  google/protobuf/timestamp.ts     259   # Timestamp
+                                  6647 total
+```
+
+Committing is the opposite of the Rust choice and it is deliberate: the frontend must build
+and test on a machine **without** `protoc`, so the committed output is the build input and
+regeneration is a separate check. `src/lib/grpc/generated` joined the eslint ignores rather
+than gaining annotations — a hand edit there is overwritten by the next run, and no disable
+was hand-added (ts-proto's own `/* eslint-disable */` header is generator output, untouched).
+`tsconfig.json` needed no change: `tsc --noEmit` passes over the generated files as they are.
+Under `src/lib/grpc/` the only non-generated file is `generated.test.ts`.
+
+**(e) What the test asserts (`src/lib/grpc/generated.test.ts`, 2 tests).**
+
+1. An `IndexingEvent` built with `fromPartial` — a nested `SessionSnapshot`, a nested
+   `IndexingProgress`, `emittedAt` as a `Date`, `etaMillis: 0` **present**, `currentFile: ""`
+   **present** and `message` absent — round-trips through `IndexingEvent.encode(...).finish()`
+   and `IndexingEvent.decode(...)`. Asserted after decoding: `sequence` 42, `emittedAt`
+   is a `Date` with the same instant (a JSON round trip would hand back a string),
+   `snapshot.sessionId`/`status`/`sequence`, `progress.totalFiles`/`processedFiles`, and the
+   three presence facts that a truthiness-based JSON copy loses — `etaMillis` is `0`, not
+   `undefined`; `currentFile` is `""`, not `undefined`; `message` stays `undefined`.
+2. `IndexingServiceDefinition.fullName` is `architecture.v1.IndexingService`, and
+   `methods.watchIndexingSession` has `name: "WatchIndexingSession"`, `requestStream: false`,
+   `responseStream: true` and `responseType === IndexingEvent`; `startIndexing` is asserted
+   non-streaming so the flag is proved not to be set on everything.
+
+The transport is not exercised: this is the wiring proof the brief asked for.
+
+**(f) Gate.**
+
+| Command | Result |
+| --- | --- |
+| `bun install` | exit 0 — "Checked 246 installs across 281 packages (no changes)" |
+| `bun run proto:gen` | exit 0 |
+| `bun run test` | exit 0 — 4 files, **28 tests** (26 before this slice) |
+| `bun run typecheck` | exit 0 |
+| `bun run lint` | exit 0 |
+| reproducibility (second run) | exit 0, six files byte-identical by `sha256sum -c` |
+
+The reproducibility gate as the brief words it — "run `proto:gen` again and `git diff
+--exit-code` is clean" — cannot hold yet in the exact form because this slice commits
+nothing: the generated files are untracked, so `git diff` does not see them (it exits 1 only
+for this slice's own tracked edits: `bun.lock`, `eslint.config.js`, `package.json`,
+`proto/README.md`). It was therefore proved three ways on three consecutive runs, each after
+the first: all six generated files byte-identical (`sha256sum -c` → six `OK`), `git status
+--porcelain` identical, and `git diff | sha256sum` identical. Once the parent commits, the
+literal `git diff --exit-code` check becomes available and correct.
+
+No commit, no push, no branch change; nothing was staged.

@@ -3,8 +3,9 @@
 The files under `proto/architecture/v1/` are the **single source of truth** for the
 business contract between the desktop application and any client that is not the
 Tauri IPC channel. The Rust types and service stubs are generated from them at build
-time and are never edited by hand, so a change to the contract is always a change to
-a `.proto` file first and a generated diff second.
+time, and the TypeScript messages and gRPC-Web service definitions are generated into
+`src/lib/grpc/generated/`; neither is edited by hand, so a change to the contract is
+always a change to a `.proto` file first and a generated diff second.
 
 ```text
 proto/architecture/v1/
@@ -173,6 +174,104 @@ records as observed in the F0.2 spike, and they are what crates.io resolves toda
 `tonic-web` is also 0.14.9 in the ADR table but is **not** declared yet: nothing
 listens in F5, and this workspace declares no dependency it does not use. It arrives
 in F6 together with the listener.
+
+## Generated TypeScript (the gRPC-Web client contract)
+
+The frontend is generated from the **same** four files with `ts-proto`, into
+`src/lib/grpc/generated/`. There is no second `.proto` and no hand-written DTO, so the
+Rust and TypeScript sides cannot drift: both read `proto/architecture/v1/`.
+
+```text
+# Regenerate from the repository root (needs `protoc`, see below)
+bun run proto:gen
+```
+
+The script is one `protoc` invocation, and it resolves the plugin from the local
+`node_modules` bin so a fresh clone works after `bun install` with no globally
+installed plugin and no `npm i -g`:
+
+```text
+protoc -I proto \
+  --plugin=protoc-gen-ts_proto=./node_modules/.bin/protoc-gen-ts_proto \
+  --ts_proto_out=src/lib/grpc/generated \
+  --ts_proto_opt=outputServices=generic-definitions,esModuleInterop=true,useExactTypes=false,env=browser \
+  proto/architecture/v1/common.proto proto/architecture/v1/config.proto \
+  proto/architecture/v1/indexing.proto proto/architecture/v1/workspace.proto
+```
+
+`-I proto` is the include root, so the output mirrors the proto path
+(`architecture/v1/*.ts`); protoc rejects a file that is not under one of its
+`--proto_path` entries. The script checks `protoc` and the local plugin **before**
+running and exits `1` with an actionable message instead of a bare spawn failure.
+
+### Generator flags and why
+
+| Flag | Why |
+| --- | --- |
+| `outputServices=generic-definitions` | Emits the `*ServiceDefinition` object `nice-grpc-web` consumes. Without it ts-proto emits `@grpc/grpc-js` shaped services (`ServiceClient`/`handleUnaryCall`), which cannot run in a WebView. |
+| `esModuleInterop=true` | Import style that matches the bundler (`moduleResolution: "bundler"`); a plain `import` of a message module works without `import * as`. |
+| `useExactTypes=false` | The generated definition accepts plain message objects at the call site instead of exact message types, which is the ergonomics `nice-grpc-web` clients expect. |
+| `env=browser` | No Node-only import anywhere in the output: this code runs in the WebView, not in Node. |
+| `importSuffix` (default, empty) | Generated imports stay extensionless (`./common`), resolved by TypeScript's bundler mode and by Vite. |
+
+Messages are generated as plain interfaces plus their `encode`/`decode`/`fromJSON`/
+`toJSON`/`fromPartial` helpers, and timestamps are `Date`, not a string or a
+millisecond count.
+
+### The generated output is committed on purpose
+
+```text
+src/lib/grpc/generated/
+  architecture/v1/common.ts        900 lines
+  architecture/v1/config.ts        861
+  architecture/v1/indexing.ts     3070
+  architecture/v1/workspace.ts     887
+  google/protobuf/struct.ts        670   # NullValue, for MetadataValue
+  google/protobuf/timestamp.ts     259   # Timestamp
+```
+
+This is the opposite of the Rust choice, deliberately: Rust regenerates on every
+build, but the frontend must **build and test on a machine without `protoc`**, so the
+output is committed and the reproducibility gate is a separate check — run
+`bun run proto:gen` twice and `git diff --exit-code` must be clean (protoc output is
+deterministic for a pinned generator). The generated directory is in the eslint
+ignores: it is not linted and it carries no hand-added disable, because a hand edit
+under it is overwritten by the next run.
+
+`src/lib/grpc/generated.test.ts` is the wiring proof, not a transport test: one
+`IndexingEvent` round-trips through `encode`/`decode` with a nested snapshot, a
+`Date`, and optional fields whose presence (a zero `eta_millis`, an empty
+`current_file`) a plain JSON object would lose, and
+`IndexingServiceDefinition.methods.watchIndexingSession` is asserted to be
+server-streaming while a unary sibling is not.
+
+### Resolved versions
+
+Observed by reading each installed `package.json` after `bun install`, and `protoc`
+from `PATH`:
+
+| Package | Requirement | Resolved | Verified by |
+| --- | --- | --- | --- |
+| `ts-proto` (generator) | `2.23.13` | **2.23.13** | `node -e "…require('./node_modules/ts-proto/package.json').version"`; `bun.lock` |
+| `nice-grpc-web` (runtime client, F8) | `3.3.13` | **3.3.13** | same, `nice-grpc-web/package.json`; `bun.lock` |
+| `@bufbuild/protobuf` (encoder/decoder) | `2.17.0` | **2.17.0** | same; imported by every generated file as `@bufbuild/protobuf/wire` |
+| `nice-grpc-common` | *(transitive)* | 2.0.4 | `nice-grpc-web`'s dependency; not imported by generated code |
+| `protoc` | external | libprotoc 36.1 | `protoc --version` |
+
+These are the versions the F0.2 spike recorded as observed
+(`docs/rfc/f0.2/GRPC-WEB-COMPATIBILITY.md` §4, ADR-032), pinned exactly. `ts-proto`
+2.x moved the low-level reader/writer to `@bufbuild/protobuf`, and the committed
+generated source imports it at runtime, so it is a direct dependency of the app and
+not a devDependency; `ts-proto` itself is build-time only and stays a devDependency
+with `nice-grpc-web`, which F8 consumes.
+
+### `protoc` is required for the TypeScript side too
+
+`bun run proto:gen` needs `protoc` on `PATH` (or in `PROTOC`), exactly like the Rust
+build: `libprotoc 36.1` was what worked here, and Debian/Ubuntu installs it with
+`apt-get install protobuf-compiler`. It is **not** vendored and no vendored route was
+evaluated (RFC-001 R11, ADR-032). Building and testing the frontend do **not** need
+it — the committed output is the build input; only regeneration does.
 
 ## Streaming: `WatchIndexingSession`
 
