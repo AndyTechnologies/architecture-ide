@@ -1,0 +1,397 @@
+// Indexing sessions: lifecycle, observation and the one streaming RPC.
+//
+// One service per file. `WatchIndexingSession` is server streaming and is the only
+// stream in the contract; client-streaming and bidirectional streaming are not a
+// requirement anywhere, so neither appears.
+//
+// The streaming invariants in this file are the ones written down in
+// `docs/rfc/f0.2/STREAMING-PROTOCOL.md` §1–§12. They are repeated here, at the
+// field they constrain, because a reader of the `.proto` would otherwise guess
+// wrong: several of them are invisible in the message shapes alone.
+//
+// Numbering policy: a field number is never reused and never renumbered; a
+// removed field has its number and name reserved. Nothing has been removed yet.
+
+syntax = "proto3";
+
+package architecture.v1;
+
+import "architecture/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// The lifecycle and observation operations that exist today, and nothing more.
+service IndexingService {
+  // Create and start a session for one workspace.
+  //
+  // A second non-terminal session for the same workspace is
+  // `FAILED_PRECONDITION`. The response carries the created session so a client
+  // does not need a follow-up read.
+  rpc StartIndexing(StartIndexingRequest) returns (StartIndexingResponse);
+
+  // Read one session. An unknown identifier is `NOT_FOUND`, not an empty
+  // response: today's IPC command answers `null`, and the transport turns that
+  // into the status the contract names (RFC-001 §7.2).
+  rpc GetIndexingSession(GetIndexingSessionRequest) returns (GetIndexingSessionResponse);
+
+  // List sessions, terminal and active alike, for one workspace.
+  rpc ListIndexingSessions(ListIndexingSessionsRequest) returns (ListIndexingSessionsResponse);
+
+  // Cancel a session.
+  //
+  // This is the only path that fires the cancellation token (see
+  // `WatchIndexingSession`): cancelling is cooperative and the session reaches
+  // its terminal cancelled state even with no observer connected.
+  rpc CancelIndexing(CancelIndexingRequest) returns (CancelIndexingResponse);
+
+  // Retry a terminal session.
+  //
+  // A retry creates a *new* session with a new identifier and its own sequence
+  // starting at 1; it is never a continuation of the old one.
+  rpc RetryIndexing(RetryIndexingRequest) returns (RetryIndexingResponse);
+
+  // Observe a session. Server streaming only.
+  //
+  // An unknown session is `NOT_FOUND` and an out-of-range `from_sequence` is
+  // `INVALID_ARGUMENT`, both reported before any message is emitted.
+  rpc WatchIndexingSession(WatchIndexingSessionRequest) returns (stream IndexingEvent);
+}
+
+// Session status as the wire contract carries it.
+//
+// Only the stages the pipeline actually reaches are here. The domain enum also
+// declares `Parsing`, `Extracting`, `Resolving` and `BuildingGraph`, which no
+// production code path and no test ever constructs; they are deliberately absent
+// from this wire contract, because the recorded F5 gate is "either implemented or
+// absent" at the moment the enum becomes a wire contract (F1 log entry L7,
+// RFC-002 G-07). When a stage becomes reachable it is added as a new value.
+//
+// `_UNSPECIFIED` is the zero value every proto3 enum must have. It is never
+// emitted: it means "the client did not read a status".
+enum IndexingStatus {
+  INDEXING_STATUS_UNSPECIFIED = 0;
+  // Created, not yet started.
+  INDEXING_STATUS_PENDING = 1;
+  // Discovering the workspace structure.
+  INDEXING_STATUS_DISCOVERING = 2;
+  // Reading and hashing files.
+  INDEXING_STATUS_HASHING = 3;
+  // Verifying snapshot consistency.
+  INDEXING_STATUS_VERIFYING = 4;
+  // Terminal: completed successfully.
+  INDEXING_STATUS_COMPLETED = 5;
+  // Terminal: cancelled.
+  INDEXING_STATUS_CANCELLED = 6;
+  // Terminal: failed.
+  INDEXING_STATUS_FAILED = 7;
+}
+
+// Severity of a warning.
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARNING = 2;
+  SEVERITY_ERROR = 3;
+}
+
+// Machine-readable warning code.
+//
+// The token a client sees is the enum value's name with the `WARNING_CODE_`
+// prefix removed and lower-cased, which is exactly the stable token the domain
+// exposes (`WarningCode::as_str`): a variant renamed for display never changes
+// the wire token.
+enum WarningCode {
+  WARNING_CODE_UNSPECIFIED = 0;
+  WARNING_CODE_UNRESOLVED_IMPORT = 1;
+  WARNING_CODE_AMBIGUOUS_IMPORT = 2;
+  WARNING_CODE_UNSUPPORTED_IMPORT_SYNTAX = 3;
+  WARNING_CODE_MANIFEST_CONFLICT = 4;
+  WARNING_CODE_MISSING_MANIFEST = 5;
+  WARNING_CODE_MALFORMED_MANIFEST = 6;
+  WARNING_CODE_SNAPSHOT_INVALIDATED = 7;
+  WARNING_CODE_SNAPSHOT_CONSISTENCY_FAILURE = 8;
+  WARNING_CODE_FILE_TOO_LARGE = 9;
+  WARNING_CODE_FILE_UNREADABLE = 10;
+  // Readable content that is not text; distinct from `FILE_UNREADABLE`, which
+  // means the file could not be read at all.
+  WARNING_CODE_BINARY_FILE_SKIPPED = 11;
+  WARNING_CODE_SYMLINK_NOT_FOLLOWED = 12;
+  WARNING_CODE_EXCLUDED_BY_IGNORE_RULE = 13;
+  WARNING_CODE_MALFORMED_SOURCE = 14;
+  WARNING_CODE_PARSER_ERROR = 15;
+  WARNING_CODE_UNSUPPORTED_LANGUAGE_FEATURE = 16;
+  WARNING_CODE_INTERNAL_ERROR = 17;
+  WARNING_CODE_NOT_SUPPORTED = 18;
+}
+
+// One analysis warning, projected as the DTO the frontend already consumes.
+message Warning {
+  // Stable warning identity; the same content always yields the same identifier.
+  // A client uses it to remove a warning it has already applied.
+  string id = 1;
+  WarningCode code = 2;
+  // Human-readable summary of the subject.
+  string subject = 3;
+  // Human-readable message.
+  string message = 4;
+  Severity severity = 5;
+  // Workspace this warning belongs to.
+  string workspace_id = 6;
+  // Absent when the warning is not bound to one project.
+  optional string project_id = 7;
+  // Workspace-relative file the warning originated in, absent when it has none.
+  optional string file_path = 8;
+  // Language adapter that produced the warning, absent when none did.
+  optional string adapter_id = 9;
+}
+
+// How one indexing run was configured.
+message IndexingConfiguration {
+  // Maximum file size to process, in bytes.
+  uint64 max_file_size = 1;
+  bool follow_symlinks = 2;
+  bool incremental_parsing = 3;
+  // Worker threads; 0 means "decide automatically".
+  uint64 worker_threads = 4;
+  // Verbatim ignore patterns supplied by the caller.
+  repeated string custom_ignore_patterns = 5;
+  // Language-specific metadata: typed values in key order (see `MetadataMap`).
+  MetadataMap language_config = 6;
+}
+
+// Progress of one session.
+message IndexingProgress {
+  IndexingStatus status = 1;
+  // Files discovered so far.
+  uint64 total_files = 2;
+  // Files processed so far.
+  uint64 processed_files = 3;
+  // Workspace-relative file being processed; absent when none is current.
+  optional string current_file = 4;
+  // Human-readable phase detail; absent when the pipeline has nothing to say.
+  optional string message = 5;
+  // Remaining-time estimate in milliseconds.
+  //
+  // Explicit presence, not a zero sentinel: the domain holds
+  // `Option<Duration>`, and 0 is a legitimate estimate, so "unknown" and "zero
+  // milliseconds" must stay distinguishable.
+  optional uint64 eta_millis = 6;
+  // Warnings collected so far, as a count. The warnings themselves are in
+  // `IndexingSession.warnings`.
+  uint64 warning_count = 7;
+  // Errors collected so far.
+  uint64 error_count = 8;
+}
+
+// One indexing session: the state `GetIndexingSession`, `ListIndexingSessions` and
+// the first message of `WatchIndexingSession` carry.
+message IndexingSession {
+  string id = 1;
+  string workspace_id = 2;
+  IndexingConfiguration config = 3;
+  IndexingProgress progress = 4;
+  // Warnings collected by the run, ordered by warning identity so two equal
+  // sessions serialise identically.
+  repeated Warning warnings = 5;
+  // Start instant; the conversion from `architecture_domain::Timestamp` happens at
+  // the transport boundary in F6.
+  google.protobuf.Timestamp started_at = 6;
+  // Absent while the session is not terminal.
+  google.protobuf.Timestamp completed_at = 7;
+  // Snapshot published by the run; absent until one is published. A cancelled run
+  // publishes none.
+  optional string snapshot_id = 8;
+}
+
+message StartIndexingRequest {
+  string workspace_id = 1;
+  // Absent means "the defaults". When present, every field is taken as given.
+  IndexingConfiguration config = 2;
+}
+
+message StartIndexingResponse {
+  IndexingSession session = 1;
+}
+
+message GetIndexingSessionRequest {
+  string session_id = 1;
+}
+
+message GetIndexingSessionResponse {
+  IndexingSession session = 1;
+}
+
+message ListIndexingSessionsRequest {
+  // Scope of the listing. The RPC is workspace-scoped (RFC-001 §7.2): unlike
+  // today's unscoped IPC command, a client names the workspace it is listing.
+  string workspace_id = 1;
+}
+
+message ListIndexingSessionsResponse {
+  // Terminal and active sessions alike, ordered deterministically.
+  repeated IndexingSession sessions = 1;
+}
+
+message CancelIndexingRequest {
+  string session_id = 1;
+}
+
+message CancelIndexingResponse {}
+
+message RetryIndexingRequest {
+  string session_id = 1;
+}
+
+message RetryIndexingResponse {
+  // The new session. It never shares state or sequence numbers with the session
+  // that was retried.
+  IndexingSession session = 1;
+}
+
+message WatchIndexingSessionRequest {
+  string session_id = 1;
+  // Where to resume from. `0` means "no sequence": the server sends the current
+  // snapshot only. Sequence `0` is reserved for exactly this meaning and never
+  // appears on an event.
+  //
+  // Replay rules, by value of `from_sequence` (`last` is the newest sequence
+  // assigned to the session; the server keeps a ring buffer of the last 256
+  // events, i.e. `[max(1, last - 255), last]`):
+  //
+  // * `0` — snapshot only.
+  // * in range but outside the buffer — snapshot only.
+  // * inside the buffer and contiguous — snapshot, then the deltas for
+  //   `from_sequence ..= last`.
+  // * `last + 1` — attach with no replay and *no* snapshot: the client already has
+  //   state up to `last` and must treat "no snapshot" as "keep my state". This is
+  //   the only case where the first message is not a snapshot.
+  // * greater than `last + 1` — `INVALID_ARGUMENT`, because the server cannot
+  //   satisfy it without inventing state.
+  uint64 from_sequence = 2;
+}
+
+// One message on a `WatchIndexingSession` stream.
+message IndexingEvent {
+  // Position of this event in the session, starting at 1.
+  //
+  // The sequence is strictly increasing and gap-free within a session, with no
+  // reuse, no batch sequence and no per-subscriber sequence. The terminal event
+  // consumes the next sequence like any other event. Sequences are never continued
+  // across sessions: a retry is a new session whose sequence starts again at 1.
+  //
+  // The server assigns the sequence while it holds the session state lock, so the
+  // number and the state it describes are consistent by construction.
+  uint64 sequence = 1;
+  // Server instant at which this event was produced.
+  //
+  // The domain holds no clock, so every instant in this contract is supplied at
+  // the boundary; here that boundary is the server. It is informative and is not
+  // used for ordering — `sequence` is the only ordering fact.
+  google.protobuf.Timestamp emitted_at = 2;
+  // Exactly one payload per event, so a client never has to merge two.
+  oneof payload {
+    // Full session state. Replaces whatever the client holds; see
+    // `SessionSnapshot`.
+    SessionSnapshot snapshot = 3;
+    // Incremental change of status and progress; mutates client state.
+    SessionDelta delta = 4;
+    // Warnings to add and remove; mutates client state.
+    WarningBatch warnings = 5;
+    // The session reached a terminal status. Always the last payload a live
+    // subscription receives.
+    SessionTerminal terminal = 6;
+  }
+}
+
+// Full session state: status, progress, the complete warning list, the published
+// snapshot and the terminal flag.
+//
+// A snapshot is idempotent — applying the same snapshot twice yields the same
+// client state, and applying it after any number of deltas resets the client to
+// the server truth — so a client may rebuild its state from it at any time. It
+// always wins over local state.
+message SessionSnapshot {
+  string session_id = 1;
+  // Equals `IndexingEvent.sequence`: the sequence assigned when the state was
+  // captured, not a fresh one.
+  uint64 sequence = 2;
+  IndexingStatus status = 3;
+  IndexingProgress progress = 4;
+  // The complete warning list, ordered by warning identity. A delta never restates
+  // it.
+  repeated Warning warnings = 5;
+  // Snapshot published by the run; absent until one exists.
+  optional string snapshot_id = 6;
+  // True when the captured state is terminal, so a replay of a finished session
+  // ends the stream after this message.
+  bool terminal = 7;
+}
+
+// Incremental change of status and progress.
+//
+// A delta never restates the whole warning list; added and removed warnings travel
+// in a `WarningBatch`, and the end of the session travels in a `SessionTerminal`.
+message SessionDelta {
+  // Equals `IndexingEvent.sequence`.
+  uint64 sequence = 1;
+  // Present only when the status changed.
+  optional IndexingStatus status = 2;
+  // Current progress after this change.
+  IndexingProgress progress = 3;
+  // Snapshot identifier, present only when a snapshot was just published.
+  optional string snapshot_id = 4;
+}
+
+// Warnings to add to and remove from the client's view.
+message WarningBatch {
+  // Equals `IndexingEvent.sequence`.
+  uint64 sequence = 1;
+  // Warnings the client must add, ordered by warning identity.
+  repeated Warning added = 2;
+  // Identities of the warnings the client must drop.
+  repeated string removed = 3;
+}
+
+// The end of a session's work.
+//
+// The terminal event is published with its own sequence. The session record, its
+// ring buffer and this event are retained while the record lives, so a subscriber
+// that arrives after the end receives the terminal snapshot and then the stream
+// ends: connecting again never reopens, restarts or extends the session.
+message SessionTerminal {
+  // Equals `IndexingEvent.sequence`.
+  uint64 sequence = 1;
+  // `INDEXING_STATUS_COMPLETED`, `INDEXING_STATUS_CANCELLED` or
+  // `INDEXING_STATUS_FAILED`.
+  IndexingStatus status = 2;
+  // Snapshot published by the run; absent for a cancelled or failed run.
+  optional string snapshot_id = 3;
+}
+
+// Invariants a client and a server implementation must both honour. They belong to
+// `docs/rfc/f0.2/STREAMING-PROTOCOL.md`; none of them is expressible in the
+// message shapes above.
+//
+// 1. No read/subscribe race. The server acquires the session state lock, reads the
+//    state and `last_sequence`, assigns the snapshot sequence, registers the
+//    subscriber with `next_expected = sequence + 1`, releases the lock, and only
+//    then sends the snapshot. Any event published after the release carries a
+//    sequence >= `sequence + 1` and reaches the new subscriber; anything published
+//    before the read is already in the state that was read. The ring buffer is not
+//    part of this argument — it exists for reconnect replay only.
+// 2. Buffers and backpressure. The per-subscriber channel holds 128 events. When
+//    it is full the deltas are dropped *for that subscriber* (session state is
+//    unaffected), the subscriber is marked lagged and receives one resync snapshot
+//    carrying the current state and sequence; a subscriber that still does not
+//    drain is closed with `RESOURCE_EXHAUSTED`. The pipeline never blocks on a slow
+//    observer.
+// 3. Disconnection is not cancellation. Dropping the stream cancels the
+//    subscription, not the work: it does not fire the cancellation token, does not
+//    change the session status and does not stop indexing. Only `CancelIndexing`
+//    fires the token.
+// 4. Bookkeeping. A client keeps `last_seen_sequence` per session, discards any
+//    event whose sequence is less than or equal to it, and reconnects with
+//    `from_sequence = last_seen_sequence + 1`. A snapshot always resets
+//    `last_seen_sequence` to the snapshot's sequence. On a gap the client does not
+//    patch: it reconnects with `from_sequence = 0`.
+// 5. Terminal retention. No terminal event is dropped while the session record
+//    exists; eviction policy is out of scope for this contract.

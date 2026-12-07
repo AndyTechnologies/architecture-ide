@@ -5,8 +5,9 @@
   branch `refactor/layered-grpc`. Rust content is byte-identical to the old branch
   tip `59be556`.
 - **Worktree:** tracked files clean; only the F0.2 documents are untracked
-- **Status:** Proposed. No `.proto` file exists and no server was written.
-- **Related:** RFC-001 §7, ADR-032 (gRPC transport), ADR-034 (local server security), `ERROR-BOUNDARIES.md`
+- **Status:** Proposed. Written in F0.2, before any `.proto` existed; §2 now describes
+  the envelope implemented in F5a (log entry L30). Still no server.
+- **Related:** RFC-001 §7, ADR-032 (gRPC transport), ADR-034 (local server security), `ERROR-BOUNDARIES.md`, `proto/architecture/v1/indexing.proto`
 
 ## 1. Scope
 
@@ -18,36 +19,52 @@ stream.
 
 ## 2. Event envelope
 
+The envelope is the one implemented in `proto/architecture/v1/indexing.proto`
+(F5a), and that file is the contract. One event carries a position, the instant at
+which it was produced, and exactly one of **four** payloads:
+
 ```text
 message IndexingEvent {
-  uint64 sequence = 1;          // 1-based, strictly increasing, gap-free per session
+  uint64 sequence = 1;                      // 1-based, strictly increasing, gap-free per session
+  google.protobuf.Timestamp emitted_at = 2;  // server instant; informative, never an ordering fact
   oneof payload {
-    SessionSnapshot snapshot = 2; // full state; replaces client state
-    SessionDelta    delta    = 3; // incremental change
+    SessionSnapshot snapshot = 3; // full state; replaces client state
+    SessionDelta    delta    = 4; // incremental status/progress change; mutates
+    WarningBatch    warnings = 5; // warnings to add and remove; mutates
+    SessionTerminal terminal = 6; // the session became terminal; ends the stream
   }
 }
 
 message SessionSnapshot {
-  string         session_id  = 1;
-  uint64         sequence    = 2; // equals IndexingEvent.sequence
-  IndexingStatus status      = 3;
-  Progress       progress    = 4; // projection of the domain progress value
-  repeated WarningDto warnings = 5;
-  string         snapshot_id = 6; // empty until published
-  bool           terminal    = 7;
+  string           session_id  = 1;
+  uint64           sequence    = 2; // equals IndexingEvent.sequence
+  IndexingStatus   status      = 3;
+  IndexingProgress progress    = 4; // projection of the domain progress value
+  repeated Warning warnings    = 5; // the complete list, ordered by warning identity
+  optional string  snapshot_id = 6; // absent until published
+  bool             terminal    = 7; // the captured state is terminal
 }
 
 message SessionDelta {
-  uint64          sequence        = 1;
-  IndexingStatus  status          = 2; // present only when it changed
-  Progress        progress        = 3;
-  repeated WarningDto warnings_added = 4;
-  repeated string warnings_removed   = 5;
-  string          snapshot_id     = 6; // present only when published
-  bool            terminal        = 7; // true on the final delta
+  uint64            sequence    = 1;
+  optional IndexingStatus status = 2; // present only when it changed
+  IndexingProgress  progress    = 3;
+  optional string   snapshot_id = 4; // present only when a snapshot was just published
 }
 
-message WatchIndexingRequest {
+message WarningBatch {
+  uint64           sequence = 1;
+  repeated Warning added    = 2;
+  repeated string  removed  = 3; // identities of the warnings to drop
+}
+
+message SessionTerminal {
+  uint64           sequence    = 1;
+  IndexingStatus   status      = 2; // completed, cancelled or failed
+  optional string  snapshot_id = 3; // absent for a cancelled or failed run
+}
+
+message WatchIndexingSessionRequest {
   string session_id    = 1;
   uint64 from_sequence = 2; // 0 = "no sequence": send the current snapshot
 }
@@ -55,13 +72,52 @@ message WatchIndexingRequest {
 
 Rules for the envelope:
 
-- One event carries exactly one of `snapshot` or `delta`. A snapshot is never
-  sent together with a delta, and a delta never restates the whole warning list.
-- A snapshot **replaces** client state; a delta **mutates** it.
+- One event carries **exactly one** payload. A snapshot is never sent together
+  with another payload, a delta never restates the whole warning list, and the end
+  of a session is never inferred from a delta.
+- A snapshot **replaces** client state; a delta and a warning batch **mutate** it;
+  a terminal payload **ends** it and is always the last payload a live
+  subscription receives.
 - Every event carries the sequence, including snapshots. The sequence on a
   snapshot is the sequence assigned at capture time, not a fresh one.
-- The `Progress` projection mirrors the existing domain progress value; the exact
+- Every event also carries `emitted_at`, the server instant at which it was
+  produced. It is informative only: `sequence` is the sole ordering fact, because
+  the domain holds no clock and the transport boundary supplies the instant.
+- The `progress` projection mirrors the existing domain progress value; the exact
   field set is fixed by F5 against the current domain type, not invented here.
+
+### Supersession: the two-member sketch
+
+This section originally sketched a **two-member** oneof, whose delta also carried
+the warning additions and removals and the terminal flag. It is kept here so the
+change is auditable:
+
+```text
+oneof payload {
+  SessionSnapshot snapshot = 2; // full state; replaces client state
+  SessionDelta    delta    = 3; // incremental change, carrying
+                                // warnings_added / warnings_removed / terminal
+}
+```
+
+That sketch was **replaced by the four-member envelope during F5a** (recorded in
+log entry L29 of `odd/tasks/refactor-grpc-and-layering.md`; the reconciliation is
+L30). The four payload members are adopted for three reasons:
+
+1. **The terminal state is a lifecycle event that ends the stream.** A consumer
+   must be able to match on it directly instead of digging for it inside a delta,
+   so it is the `SessionTerminal` payload.
+2. **Warnings are produced in batches per pipeline step, not incrementally.** A
+   warning batch is therefore its own payload (`WarningBatch`) rather than a field
+   pair on a progress delta.
+3. **Every event carrying its own instant makes replay and the lagged-resync path
+   easier to reason about**, which is why `emitted_at` sits on the envelope beside
+   `sequence` instead of being implied by arrival order.
+
+The two-member sketch was a **shape, not a requirement**, and it was written
+before the envelope had to carry four distinct payload kinds. No invariant below
+depends on it: §3–§12 are stated over sequences, snapshots, the replay ring, the
+per-subscriber channel and the terminal event, none of which changed.
 
 ## 3. Sequence rules
 
@@ -162,8 +218,8 @@ skipped afterwards.
 
 ## 8. Terminal retention
 
-- A terminal event (completed, failed or cancelled status) is published with its
-  own sequence and the `terminal` flag.
+- A terminal event (completed, failed or cancelled status) is published as its own
+  `SessionTerminal` payload with its own sequence, not as a flag on a delta.
 - The in-memory session record, including the ring buffer and terminal event, is
   retained while the session record lives. F0.2 does not define an eviction policy;
   it defines that **no terminal event is dropped while the record exists**.

@@ -6,3 +6,16 @@ edition.workspace = true
 [dependencies]
 architecture-application = { path = "../architecture-application" }
 architecture-models = { path = "../architecture-models" }
+# The runtime side of the protobuf family. The versions are the ones ADR-032 records
+# as observed in the F0.2 spike and the ones this workspace resolves (F5 log entry
+# L29); kept identical to `tonic-prost-build` below, because generated code compiled
+# against one `prost` and run against another does not link.
+prost.workspace = true
+prost-types.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+# Compiles `proto/architecture/v1/*.proto` into `OUT_DIR` (see `build.rs`). `protoc`
+# is an external requirement of this step and is not vendored.
+tonic-prost-build.workspace = true

@@ -34,6 +34,22 @@ tempfile = "3.8"
 # `architecture-infrastructure` may name it.
 petgraph = "0.8.3"
 
+# The gRPC transport family. These are the versions ADR-032 records as observed in
+# the F0.2 compatibility spike, and they are what crates.io resolves today for a
+# caret requirement on them (`cargo search` in F5, log entry L29): tonic /
+# tonic-prost / tonic-prost-build / tonic-web 0.14.9, prost / prost-build 0.14.6.
+# `tonic-web` is deliberately absent until F6: nothing listens yet, and this
+# workspace declares no dependency it does not use. Only
+# `architecture-transport-grpc` may name any of these.
+tonic = "0.14.9"
+tonic-prost = "0.14.9"
+tonic-prost-build = "0.14.9"
+prost = "0.14.6"
+# prost-build 0.14.6 is not declared here because no crate calls it directly; it
+# arrives through `tonic-prost-build` and the resolved version is visible in the
+# lockfile. A direct entry would be a dependency nothing names.
+prost-types = "0.14.6"
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 # Moved from the host manifest (`apps/desktop/src-tauri/Cargo.toml` since slice 1.7):
 # profiles are only honoured at the workspace root.
