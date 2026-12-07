@@ -1,0 +1,15 @@
+[package]
+name = "architecture-domain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+# `serde` is the only normal dependency of this crate. `serde_json` is *not* a
+# normal dependency: it left the runtime manifest in slice 1.2b-3, when the
+# untyped metadata became `MetadataMap`, and it stays below as a dev-dependency so
+# the `time` tests can round-trip a `Timestamp` through a real JSON implementation.
+# The crate keeps no clock and no formatter, so `chrono` is not here either.
+
+[dev-dependencies]
+serde_json = { workspace = true }

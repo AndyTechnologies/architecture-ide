@@ -1,0 +1,20 @@
+[package]
+name = "architecture-models"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+architecture-domain = { path = "../architecture-domain" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The DTOs render a domain `Timestamp` as the RFC3339 string they have always
+# exposed, and formatting is a frontier concern: `chrono` is here so the domain
+# keeps no clock and no formatter. L15 recorded this edge as moving with the DTOs
+# in slice 1.3.
+chrono = { workspace = true }
+
+[dev-dependencies]
+# A DTO test derives a warning identity to prove the session DTO orders its
+# warnings deterministically, so the IR is needed at test compile time only.
+# RFC-002 §7.2 permits this edge when a DTO exposes an IR fact.
+architecture-ir = { path = "../architecture-ir" }

@@ -24,7 +24,8 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
+      // 3. tell Vite to ignore watching the Tauri host at `apps/desktop/src-tauri`;
+      //    the `**/` prefix is what lets the pattern match the nested path
       ignored: ["**/src-tauri/**"],
     },
   },

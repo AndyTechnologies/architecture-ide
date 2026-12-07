@@ -1,0 +1,8 @@
+[package]
+name = "architecture-transport-grpc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+architecture-application = { path = "../architecture-application" }
+architecture-models = { path = "../architecture-models" }
