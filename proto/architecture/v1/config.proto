@@ -32,10 +32,12 @@ enum ConfigScope {
 // needs.
 message ConfigTarget {
   ConfigScope scope = 1;
-  // Required when `scope` is `CONFIG_SCOPE_PROJECT`, where it names the open
-  // workspace whose configuration is read or written; it must be empty when
-  // `scope` is `CONFIG_SCOPE_GLOBAL`. Either mismatch is `INVALID_ARGUMENT`, and
-  // an unknown workspace is `NOT_FOUND`.
+  // Required by `CONFIG_SCOPE_PROJECT`, where it names the open workspace whose
+  // configuration is read or written: a `CONFIG_SCOPE_PROJECT` target without an
+  // identifier is `INVALID_ARGUMENT`, and an unknown workspace is `NOT_FOUND`.
+  // Ignored by `CONFIG_SCOPE_GLOBAL`, which is per-user and does not depend on a
+  // workspace: any value, empty included, is accepted and never changes the
+  // answer.
   string workspace_id = 2;
 }
 

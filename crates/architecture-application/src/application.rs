@@ -14,10 +14,10 @@
 //! L27).
 
 use crate::error::ApplicationError;
-use crate::ports::{ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery};
+use crate::ports::{GlobalConfigStore, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery};
 use architecture_domain::{
-    ArchitectureGraph, GraphProjection, IgnoreConfig, IndexingConfig, IndexingSession, Projection,
-    SessionId, WarningCollection, Workspace, WorkspaceId,
+    ArchitectureGraph, GlobalConfig, GraphProjection, IgnoreConfig, IndexingConfig,
+    IndexingSession, Projection, SessionId, WarningCollection, Workspace, WorkspaceId,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -34,6 +34,8 @@ pub struct AppState {
     pub discovery: Arc<dyn WorkspaceDiscovery>,
     /// The project configuration stored under each workspace root.
     pub config_store: Arc<dyn ProjectConfigStore>,
+    /// The per-user application configuration.
+    pub global_config_store: Arc<dyn GlobalConfigStore>,
 }
 
 impl AppState {
@@ -45,12 +47,14 @@ impl AppState {
         coordinator: Arc<dyn SessionCoordinator>,
         discovery: Arc<dyn WorkspaceDiscovery>,
         config_store: Arc<dyn ProjectConfigStore>,
+        global_config_store: Arc<dyn GlobalConfigStore>,
     ) -> Self {
         Self {
             workspaces: Arc::new(RwLock::new(HashMap::new())),
             coordinator,
             discovery,
             config_store,
+            global_config_store,
         }
     }
 }
@@ -229,14 +233,26 @@ pub mod graph_service {
 }
 
 /// Service for configuration management.
-#[allow(dead_code)]
+///
+/// Both scopes `ConfigService` serves are here: the per-user configuration, whose
+/// document is wherever the adapter keeps it, and the per-project configuration, whose
+/// document lives under the workspace root. Each is one port call plus the workspace
+/// resolution the project scope needs, and neither names an adapter.
 pub mod config_service {
     use super::*;
 
-    /// Get global configuration.
-    #[allow(dead_code)]
-    pub fn get_global_config() -> architecture_domain::workspace::IgnoreConfig {
-        IgnoreConfig::default()
+    /// Get the per-user application configuration. A document that was never
+    /// written is not an error: the adapter answers the defaults.
+    pub fn get_global_config(state: &AppState) -> Result<GlobalConfig, ApplicationError> {
+        Ok(state.global_config_store.load()?)
+    }
+
+    /// Save the per-user application configuration.
+    pub fn save_global_config(
+        state: &AppState,
+        config: GlobalConfig,
+    ) -> Result<(), ApplicationError> {
+        Ok(state.global_config_store.save(config)?)
     }
 
     /// Resolve a workspace to its canonical root directory.
@@ -278,20 +294,21 @@ pub mod config_service {
 mod tests {
     use super::*;
     use crate::testing::{
-        FakeProjectConfigStore, FakeSessionCoordinator, FakeWorkspaceDiscovery, project_ref,
-        workspace,
+        FakeGlobalConfigStore, FakeProjectConfigStore, FakeSessionCoordinator,
+        FakeWorkspaceDiscovery, project_ref, workspace,
     };
     use architecture_domain::ProjectId;
     use std::sync::Arc;
 
-    /// The state every test runs against: the three in-memory fakes, wired the way
-    /// the host wires its adapters, and handed back so a test can assert both the
-    /// result and the delegation.
-    fn fake_state() -> (
+    /// The state every test runs against: the four in-memory fakes, wired the way the
+    /// host wires its adapters, and handed back so a test can assert both the result
+    /// and the delegation.
+    fn fake_parts() -> (
         AppState,
         Arc<FakeSessionCoordinator>,
         Arc<FakeWorkspaceDiscovery>,
         Arc<FakeProjectConfigStore>,
+        Arc<FakeGlobalConfigStore>,
     ) {
         let coordinator = Arc::new(FakeSessionCoordinator::new());
         let discovery = Arc::new(FakeWorkspaceDiscovery::returning(workspace(
@@ -299,7 +316,30 @@ mod tests {
             Vec::new(),
         )));
         let config_store = Arc::new(FakeProjectConfigStore::new());
-        let state = AppState::new(coordinator.clone(), discovery.clone(), config_store.clone());
+        let global_config_store = Arc::new(FakeGlobalConfigStore::new());
+        let state = AppState::new(
+            coordinator.clone(),
+            discovery.clone(),
+            config_store.clone(),
+            global_config_store.clone(),
+        );
+        (
+            state,
+            coordinator,
+            discovery,
+            config_store,
+            global_config_store,
+        )
+    }
+
+    /// [`fake_parts`] without the per-user recorder, which most tests do not read.
+    fn fake_state() -> (
+        AppState,
+        Arc<FakeSessionCoordinator>,
+        Arc<FakeWorkspaceDiscovery>,
+        Arc<FakeProjectConfigStore>,
+    ) {
+        let (state, coordinator, discovery, config_store, _) = fake_parts();
         (state, coordinator, discovery, config_store)
     }
 
@@ -573,6 +613,94 @@ mod tests {
         assert!(
             config_store.saved().is_empty(),
             "an unknown workspace must never reach the store"
+        );
+    }
+
+    /// The per-user configuration travels through its own port: a save reaches the
+    /// injected store, and the next read answers what was saved.
+    #[test]
+    fn test_global_config_round_trip() {
+        let (state, _, _, _, global_config_store) = fake_parts();
+
+        let config = GlobalConfig {
+            max_file_size: 4_096,
+            default_worker_threads: 3,
+            enable_incremental_parsing: true,
+            cache_directory: Some(PathBuf::from("/fake/cache")),
+        };
+
+        config_service::save_global_config(&state, config.clone()).unwrap();
+        assert_eq!(
+            global_config_store.saved(),
+            vec![config.clone()],
+            "the save must reach the injected per-user store"
+        );
+        assert_eq!(config_service::get_global_config(&state).unwrap(), config);
+    }
+
+    /// A per-user document that was never written is the defaults, the same rule the
+    /// project scope follows.
+    #[test]
+    fn test_global_config_missing_document_returns_defaults() {
+        let (state, _, _, _, _) = fake_parts();
+
+        assert_eq!(
+            config_service::get_global_config(&state).unwrap(),
+            GlobalConfig::default()
+        );
+    }
+
+    /// An unreadable document is an explicit error, not a silent default.
+    #[test]
+    fn test_global_config_unreadable_document_is_error() {
+        let (state, _, _, _, global_config_store) = fake_parts();
+        global_config_store.fail_load("ron error: expected value");
+
+        let error = config_service::get_global_config(&state).unwrap_err();
+        assert!(
+            matches!(error, ApplicationError::Port { .. }),
+            "an unreadable per-user config must be an error, not a silent default: {error}"
+        );
+    }
+
+    /// The two scopes are two stores: neither write disturbs the other. This is the
+    /// application-level half of the cross-scope rule the transport tests end to end.
+    #[test]
+    fn test_the_two_config_scopes_do_not_share_state() {
+        let (state, _, _, project_store, global_store) = fake_parts();
+        let opened = open_default_workspace(&state);
+
+        let global = GlobalConfig {
+            max_file_size: 7,
+            ..GlobalConfig::default()
+        };
+        config_service::save_global_config(&state, global.clone()).unwrap();
+
+        assert_eq!(
+            config_service::get_project_config(&state, &opened.id).unwrap(),
+            IgnoreConfig::default(),
+            "a per-user save must not write the project configuration"
+        );
+        assert!(
+            project_store.saved().is_empty(),
+            "the project store must not be touched by a per-user save"
+        );
+
+        let project = IgnoreConfig {
+            use_gitignore: false,
+            ..IgnoreConfig::default()
+        };
+        config_service::save_project_config(&state, &opened.id, project.clone()).unwrap();
+
+        assert_eq!(
+            config_service::get_global_config(&state).unwrap(),
+            global,
+            "a project save must not disturb the per-user configuration"
+        );
+        assert_eq!(global_store.saved(), vec![global]);
+        assert_eq!(
+            config_service::get_project_config(&state, &opened.id).unwrap(),
+            project
         );
     }
 

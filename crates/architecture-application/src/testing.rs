@@ -12,14 +12,16 @@
 //! outside `#[cfg(test)]` may name it, because a fake in a release build would be
 //! a second implementation of a port with no consumer.
 
-use crate::ports::{PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery};
+use crate::ports::{
+    GlobalConfigStore, PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
+};
 use crate::session_event::{
     SessionEvent, SessionEventPayload, SessionSnapshot, SessionWatch, WatchEnd, WatchError,
     WatchPoll,
 };
 use architecture_domain::{
-    IgnoreConfig, IndexingConfig, IndexingSession, ProjectRef, SessionId, Timestamp, Workspace,
-    WorkspaceId,
+    GlobalConfig, IgnoreConfig, IndexingConfig, IndexingSession, ProjectRef, SessionId, Timestamp,
+    Workspace, WorkspaceId,
 };
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -390,10 +392,78 @@ impl ProjectConfigStore for FakeProjectConfigStore {
     }
 }
 
+/// A `GlobalConfigStore` backed by an `Option`, the way the real adapter is backed by a
+/// document that may not exist yet.
+///
+/// `None` means "no configuration document", which is what the real adapter reports as
+/// defaults; `fail_load` scripts the unreadable-document case, and `saved` records every
+/// write so a test can assert the delegation and not only the value that came back.
+#[derive(Default)]
+pub struct FakeGlobalConfigStore {
+    inner: Mutex<GlobalConfigStoreState>,
+}
+
+#[derive(Default)]
+struct GlobalConfigStoreState {
+    stored: Option<GlobalConfig>,
+    load_error: Option<String>,
+    saved: Vec<GlobalConfig>,
+}
+
+impl FakeGlobalConfigStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Make every `load` fail with `message`, the way an unreadable document does.
+    pub fn fail_load(&self, message: &str) {
+        self.inner.lock().unwrap().load_error = Some(message.to_string());
+    }
+
+    /// Every `save` call that succeeded, in call order.
+    pub fn saved(&self) -> Vec<GlobalConfig> {
+        self.inner.lock().unwrap().saved.clone()
+    }
+}
+
+impl GlobalConfigStore for FakeGlobalConfigStore {
+    fn load(&self) -> Result<GlobalConfig, PortError> {
+        let state = self.inner.lock().unwrap();
+        if let Some(message) = &state.load_error {
+            return Err(PortError::new(message.clone()));
+        }
+        Ok(state.stored.clone().unwrap_or_default())
+    }
+
+    fn save(&self, config: GlobalConfig) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        state.stored = Some(config.clone());
+        state.saved.push(config);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::session_event::{SessionEventPayload, WatchEnd, WatchError, WatchPoll};
+
+    /// A global store that has never been written answers the defaults, and a write is
+    /// both stored and recorded.
+    #[test]
+    fn test_fake_global_config_store_behaves_like_the_adapter() {
+        let store = FakeGlobalConfigStore::new();
+        assert_eq!(store.load().unwrap(), GlobalConfig::default());
+
+        let config = GlobalConfig {
+            max_file_size: 2_048,
+            ..GlobalConfig::default()
+        };
+        store.save(config.clone()).unwrap();
+
+        assert_eq!(store.load().unwrap(), config);
+        assert_eq!(store.saved(), vec![config]);
+    }
 
     /// The fake honours the port's contract: a watch opens with the session's full
     /// state, at sequence 1, and the stream of a fake that owns no producer ends

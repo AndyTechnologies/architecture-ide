@@ -13,12 +13,13 @@
 //!
 //! ## Ports instead of adapters
 //!
-//! [`AppState`] holds three trait objects — [`ports::SessionCoordinator`],
-//! [`ports::WorkspaceDiscovery`] and [`ports::ProjectConfigStore`] — and no
-//! concrete type. The host's composition root builds the adapters and passes them
-//! in, which is what makes these services testable over in-memory fakes instead of
-//! the real indexer: the test-only `testing` module holds them, so application
-//! tests construct no infrastructure at all.
+//! [`AppState`] holds four trait objects — [`ports::SessionCoordinator`],
+//! [`ports::WorkspaceDiscovery`], [`ports::ProjectConfigStore`] and
+//! [`ports::GlobalConfigStore`] — and no concrete type. The host's composition root
+//! builds the adapters and passes them in, which is what makes these services
+//! testable over in-memory fakes instead of the real indexer: the test-only
+//! `testing` module holds them, so application tests construct no infrastructure at
+//! all.
 //!
 //! Each port declares only what [`application`] calls. A capability that nothing
 //! calls — the manifest registry, the shared thread pool — stays with the concrete

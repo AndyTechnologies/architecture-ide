@@ -22,11 +22,33 @@
 //! blank path, an embedded NUL. Whether a path exists, is a directory or can be
 //! canonicalised is the application's decision — the transport must not duplicate
 //! it, and the tests prove a refused request never reaches the use case.
+//!
+//! [`config`] is the one module that also decides **which** use case a request
+//! addresses: `ConfigService` has one pair of RPCs for two scopes, so the scope
+//! dispatch and the oneof/target match are validated there, before the service calls
+//! anything.
 
+pub mod config;
 pub mod indexing;
 pub mod workspace;
 
-use architecture_domain::Timestamp;
+use crate::generated::IgnoreConfiguration;
+use architecture_domain::{IgnoreConfig, Timestamp};
+
+/// Render a domain ignore configuration as the shared `IgnoreConfiguration` message.
+///
+/// It lives here, beside [`timestamp_to_proto`], because it is a `common.proto`
+/// vocabulary type with two consumers in different modules: the workspace response
+/// and a project configuration. Both call sites go through this one function, so the
+/// five-field mapping and its field order have a single definition.
+pub fn ignore_config_to_proto(config: &IgnoreConfig) -> IgnoreConfiguration {
+    IgnoreConfiguration {
+        use_gitignore: config.use_gitignore,
+        use_ignore: config.use_ignore,
+        use_archide_ignore: config.use_archide_ignore,
+        custom_patterns: config.custom_patterns.clone(),
+    }
+}
 
 /// Render a domain instant as the well-known `google.protobuf.Timestamp`.
 ///

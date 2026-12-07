@@ -23,10 +23,11 @@
 
 use architecture_application::AppState;
 use architecture_application::ports::{
-    PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
+    GlobalConfigStore as GlobalConfigStorePort, PortError, ProjectConfigStore, SessionCoordinator,
+    WorkspaceDiscovery,
 };
 use architecture_domain::{IgnoreConfig, ManifestRegistry, ProjectRef, Workspace};
-use architecture_infrastructure::config::{GlobalConfig, ProjectConfig};
+use architecture_infrastructure::config::{GlobalConfig, GlobalConfigStore, ProjectConfig};
 use architecture_infrastructure::error::AppError;
 use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
 use architecture_infrastructure::manifest::register_default_adapters;
@@ -66,12 +67,22 @@ pub fn build() -> AppComposition {
         manifest_registry: manifest_registry.clone(),
     });
     let config_store: Arc<dyn ProjectConfigStore> = Arc::new(ConfigStoreAdapter);
+    // The per-user configuration document, in the platform's configuration directory.
+    // The adapter owns the path and the RON encoding; the application only names the
+    // port, which is what lets the same use case serve this channel and the gRPC one.
+    let global_config_store: Arc<dyn GlobalConfigStorePort> =
+        Arc::new(GlobalConfigStore::platform());
     // The coordinator is the port: it implements `SessionCoordinator`, so the same
     // instance is the application's session store and the run's engine.
     let session_coordinator: Arc<dyn SessionCoordinator> =
         Arc::clone(&coordinator) as Arc<dyn SessionCoordinator>;
 
-    let state = AppState::new(session_coordinator, discovery, config_store);
+    let state = AppState::new(
+        session_coordinator,
+        discovery,
+        config_store,
+        global_config_store,
+    );
 
     AppComposition {
         state,

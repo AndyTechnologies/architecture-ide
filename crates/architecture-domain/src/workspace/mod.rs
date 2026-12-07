@@ -76,6 +76,41 @@ impl Default for IgnoreConfig {
     }
 }
 
+/// The per-user application configuration.
+///
+/// The same four values `architecture.v1.GlobalConfiguration` carries on the wire and
+/// the document `architecture-infrastructure` persists as RON: the domain owns the
+/// shape and the defaults, the adapter owns where the document lives and how it is
+/// encoded. A missing document and a default document mean the same thing, which is
+/// why [`Default`] is part of the contract and not a convenience.
+///
+/// The value type lives here rather than in `architecture-infrastructure` because the
+/// application reads and writes it through a port, and application may not name an
+/// infrastructure type (S1, log entry L35).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlobalConfig {
+    /// Maximum file size to process, in bytes.
+    pub max_file_size: usize,
+    /// Worker threads; `0` means "decide automatically".
+    pub default_worker_threads: usize,
+    /// Whether parsing reuses the incremental cache.
+    pub enable_incremental_parsing: bool,
+    /// Where the parse cache lives; `None` means no cache directory is configured.
+    pub cache_directory: Option<PathBuf>,
+}
+
+impl Default for GlobalConfig {
+    fn default() -> Self {
+        Self {
+            // 10 MiB, the value every phase before F6c used.
+            max_file_size: 10 * 1024 * 1024,
+            default_worker_threads: 0,
+            enable_incremental_parsing: false,
+            cache_directory: None,
+        }
+    }
+}
+
 /// Default .archide.ignore content generated when absent.
 #[allow(dead_code, reason = "api")]
 pub const DEFAULT_ARCHIDE_IGNORE: &str = r#"# architecture-ide ignore file
@@ -175,5 +210,25 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.created_at, created_at);
         assert_eq!(first.last_indexed_at, None);
+    }
+
+    /// The defaults are part of the contract: a caller that reads a configuration
+    /// that was never written gets these four values, and they are the ones every
+    /// phase before F6c used.
+    #[test]
+    fn test_global_config_defaults_are_the_documented_ones() {
+        let config = GlobalConfig::default();
+
+        assert_eq!(config.max_file_size, 10 * 1024 * 1024);
+        assert_eq!(
+            config.default_worker_threads, 0,
+            "0 means the pipeline decides the thread count"
+        );
+        assert!(!config.enable_incremental_parsing);
+        assert_eq!(config.cache_directory, None);
+
+        // Equal by value, so a configuration that travelled through an adapter
+        // compares equal to the one that was written.
+        assert_eq!(config, GlobalConfig::default());
     }
 }
