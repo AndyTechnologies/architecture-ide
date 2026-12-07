@@ -22,6 +22,11 @@ architecture-domain = { path = "../architecture-domain" }
 prost.workspace = true
 prost-types.workspace = true
 tonic.workspace = true
+# `tonic-prost` has no `tonic_prost::` call in `src/` and is not dead weight for that
+# reason: `build.rs` writes `OUT_DIR/architecture.v1.rs`, `src/generated.rs`
+# `include!`s it, and every generated client and server stub builds its codec with
+# `tonic_prost::ProstCodec::default()`. Removing it on the strength of a source-only
+# grep breaks the build of a file that grep cannot see.
 tonic-prost.workspace = true
 # The gRPC-Web half of the same listener. The spike proved one listener serves native
 # gRPC over HTTP/2 and gRPC-Web over HTTP/1.1 only with this layer present.
