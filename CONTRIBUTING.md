@@ -26,6 +26,14 @@ La razón es este repositorio, no una ceremonia. Acá hay una serie de RFCs con 
 sostener. El código que llega antes que su diseño obliga al diseño a parecerse al código, y desde
 ese momento el documento deja de ser la decisión y pasa a ser su descripción.
 
+Dos hechos de hoy, para que la regla no se lea como si describiera algo ya resuelto.
+`docs/rfc/RFC-006-consumer-agnostic-contract.md` también está `Proposed`, y no es uno de los cuatro
+documentos de la serie porque `docs/rfc/RFC-SERIES-MAP.md` no le asignó área. Y el refactor de
+RFC-001 está implementado hasta F7 en el árbol mientras su documento sigue `Proposed`: la autorización
+que habilitó esas fases no está registrada en el RFC, y la decisión 4 de L3 de
+`odd/tasks/refactor-grpc-and-layering.md` solo autoriza F0.2 "with no code change". Que el código
+exista no convierte la propuesta en aprobada; la deuda con nombre está en `AGENTS.md` §5, punto 4.
+
 ## 2. Sync de Engram antes de abrir un pull request
 
 Todo pull request corre el sync de Engram antes de abrirse, para que todo el equipo trabaje sobre el
@@ -80,6 +88,11 @@ un frontend concreto se rechaza al verlo. Hoy el único manifiesto que declara `
 `package ID specification 'tauri' did not match any packages` y exit 1, que es la misma prueba por
 el otro lado —`tauri` no está en el grafo de compilación del dominio— y no un gate roto.
 
+Estado de hoy, en la misma dirección: el transporte de negocio ya es gRPC y corre en el host
+(F6/F7), pero el WebView todavía no lo consume (F8) y el canal IPC del host sigue llevando 12
+comandos de negocio en ventana de deprecación más la demo de estadísticas. El gate estático que los
+retira es F9 (`docs/rfc/RFC-001-refactor-grpc.md` §11).
+
 ## 5. Unidades de revisión
 
 Un pull request ronda las 400 líneas cambiadas y cubre un solo asunto. Los tests y la
@@ -115,6 +128,9 @@ commiteada y el build del frontend no depende de tener `protoc` instalado. Del l
 código generado no se commitea: lo produce el build, y el comando que lo demuestra es
 `cargo build -p architecture-transport-grpc`, que genera desde `proto/` (y por eso necesita `protoc`).
 
+Los gates del grafo de crates —los `cargo tree` que prueban cada borde y cada borde prohibido— son
+los de `AGENTS.md` §6; este documento no fija una segunda lista.
+
 Un subagente o una corrida parcial nunca ejecuta los comandos cargo de todo el workspace: usa
 `-p <crate>` y reporta exactamente lo que corrió y con qué resultado. La razón es que una corrida
 parcial no ve el workspace, así que su verde no es evidencia del gate completo; el gate completo lo
@@ -139,13 +155,18 @@ frase "esto ya está hecho".
 
 ## Dónde vive la autoridad
 
+Este orden es el mismo de `AGENTS.md` §2; si una lectura de los dos no coincide, manda el de
+`AGENTS.md` §2 y esta tabla se corrige.
+
 | Ruta | Qué manda |
 | --- | --- |
 | `proto/` | el contrato de negocio |
-| `docs/rfc/` | la serie de diseño: `docs/rfc/RFC-001-refactor-grpc.md` y `docs/rfc/f0.2/` para el transporte y las capas; `docs/rfc/RFC-002-canonical-ir.md` para el IR. RFC-003 (frontends de lenguaje), RFC-004 (análisis) y RFC-005 (proyecciones) tienen área asignada en `docs/rfc/RFC-SERIES-MAP.md` §3 y todavía no tienen documento. |
+| `docs/rfc/` | la serie de diseño: `docs/rfc/RFC-001-refactor-grpc.md` y `docs/rfc/f0.2/` para el transporte y las capas; `docs/rfc/RFC-002-canonical-ir.md` para el IR. RFC-003 (frontends de lenguaje), RFC-004 (análisis) y RFC-005 (proyecciones) tienen área asignada en `docs/rfc/RFC-SERIES-MAP.md` §3 y todavía no tienen documento; `docs/rfc/RFC-006-consumer-agnostic-contract.md` existe como `Proposed` y su área todavía no está asignada. |
 | `docs/bible/DECISIONS.md` + `docs/bible/decisions/` | el registro de decisiones. Desde ADR-030 el archivo y su fila comparten identificador; los archivos `ADR-001`..`ADR-007` usan una numeración propia que no coincide con las filas del registro que llevan esos mismos números, así que se cita la ruta del archivo. |
+| `odd/tasks/` | el registro de trabajo: `## Specs`, `## Tasks` y `## Log`, con los comandos exactos y lo medido |
+| `CONTRIBUTING.md` | las siete obligaciones, los gates y la forma de registrar el trabajo |
+| `docs/PRODUCT_BOUNDARY.md` | la frontera motor/consumidor y sus preguntas abiertas |
 | `docs/bible/ROADMAP.md` | solo las fases de producto y la definición de release, que el resto no decide (`docs/rfc/RFC-SERIES-MAP.md` §6). No manda sobre el contrato ni sobre la arquitectura. |
-| `odd/tasks/` | el registro de trabajo |
 
 Todo lo demás es referencia sin autoridad. `docs/codegraph-vendored-subset.md` es un estudio de
 diseño que no se adoptó, y `docs/ARCHITECTURE.md` describe el layout previo al split en crates. Se

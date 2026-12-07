@@ -4,15 +4,19 @@ Este documento fija la frontera entre el motor y lo que lo muestra. ADR-001
 (`docs/bible/decisions/ADR-001-product-boundary.md`) decide que el producto no es un editor de
 código; lo que se decide acá es qué parte del producto es reemplazable y qué parte no.
 
-Una frase antes de seguir, para que no se lea ninguna otra como una degradación: **la aplicación de
-escritorio es el cliente actual; el producto es el motor.** Que el frontend sea reemplazable no lo
-saca de la ecuación ni lo convierte en un accesorio.
+Una frase antes de seguir, para que no se lea ninguna otra como una degradación: **el producto es el
+motor; la interfaz es un consumidor entre varios posibles.** La aplicación de escritorio es el
+cliente actual. Que el frontend sea reemplazable no lo saca de la ecuación ni lo convierte en un
+accesorio.
 
 ## 1. El producto es el motor
 
 El repositorio existe para producir extracción, IR canónico, identidad, snapshots y resolución. Eso
 es lo que no se compra hecho, lo que tiene contrato propio y lo que sostiene la tesis del proyecto:
-la arquitectura se descubre desde la evidencia del código, no se adivina.
+la arquitectura se descubre desde la evidencia del código, no se adivina. Hoy existen la extracción
+—descubrimiento, hashing, ignore—, las identidades y los snapshots; el IR canónico y la resolución
+están diseñados en `docs/rfc/RFC-002-canonical-ir.md` y todavía no están construidos (`README.md`,
+«Estado actual»).
 
 El motor son los crates de `crates/`: `architecture-domain` (modelos canónicos), `architecture-ir`
 (identidades y, en diseño, el IR canónico), `architecture-models` (DTOs que cruzan fronteras),
@@ -21,11 +25,15 @@ El motor son los crates de `crates/`: `architecture-domain` (modelos canónicos)
 dependencia están en `Cargo.toml` y en la tabla de `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3.
 `apps/desktop` es el armado del cliente, no el motor.
 
+Esa superficie de negocio ya existe y corre: el servidor de `architecture-transport-grpc` sirve los
+tres servicios en un listener de loopback y el host lo arranca al iniciar
+(`apps/desktop/src-tauri/src/bootstrap.rs`). El cliente es lo que todavía no la usa.
+
 ## 2. El frontend es un consumidor intercambiable
 
-Hoy el cliente es Tauri v2 con React 19 para la visualización. Mañana tiene que poder ser un fork
-de Zed, una extensión de Zed, una extensión de VS Code o algo que todavía no existe, sin tocar el
-motor ni su contrato.
+Hoy el cliente es Tauri v2 con React 19, y lo que muestra es una demo de estadísticas, no todavía una
+vista de arquitectura. Mañana tiene que poder ser un fork de Zed, una extensión de Zed, una extensión
+de VS Code o algo que todavía no existe, sin tocar el motor ni su contrato.
 
 Eso no es una intención: hay dos hechos verificados que lo sostienen.
 
@@ -41,6 +49,12 @@ Eso no es una intención: hay dos hechos verificados que lo sostienen.
   y rechaza explícitamente la alternativa de dejarlo como único transporte, porque no puede servir
   a un segundo consumidor. Con gRPC y gRPC-Web el contrato es el mismo para cualquier cliente que
   sepa hablar protocol buffers.
+
+Estado de hoy, para que la decisión no se lea como si ya estuviera hecha: el servidor gRPC corre en el
+host y sirve `WorkspaceService`, `IndexingService` y `ConfigService` (F6/F7), el WebView todavía no lo
+consume (F8 en `docs/rfc/RFC-001-refactor-grpc.md` §11), y el canal IPC del host sigue llevando 12
+comandos de negocio en ventana de deprecación más la demo de estadísticas, que F9 retira con su gate
+estático.
 
 ## 3. Qué implica para el contrato
 
@@ -65,7 +79,10 @@ El contrato tiene que ser neutral respecto del frontend. Las consecuencias concr
   dónde entraría esa capacidad no está decidido acá.
 
 Las dos preguntas abiertas se marcan como abiertas a propósito: este documento fija la frontera y
-no la resuelve. Resolverlas es una propuesta en `docs/rfc/`, no una consecuencia de este texto.
+no la resuelve. Resolverlas es una propuesta en `docs/rfc/`, no una consecuencia de este texto. La
+propuesta que hoy las trata es `docs/rfc/RFC-006-consumer-agnostic-contract.md` —§7 para las fuentes
+que no son archivos y §6 para la taxonomía de errores—, en estado `Proposed`: describe el hueco y no
+lo resuelve, y no autoriza ningún cambio de `.proto` (su §1).
 
 ## 4. Lo que esto NO significa
 
