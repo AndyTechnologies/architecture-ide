@@ -71,6 +71,7 @@ dependencies = [
  "architecture-domain",
  "architecture-infrastructure",
  "architecture-models",
+ "architecture-transport-grpc",
  "serde",
  "serde_json",
  "tauri",

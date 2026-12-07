@@ -5154,3 +5154,233 @@ both call it, same fields in the same order and the same proto message. Gate, al
 unchanged), `cargo clippy -p architecture-transport-grpc --all-targets -- -D warnings`,
 `cargo fmt --all -- --check`, `bun run proto:gen` twice, `bun run test`,
 `bun run typecheck`, `bun run lint`. Nothing was staged, no commit, no push.
+
+### L36 — F7 executed: the Tauri host starts the server, publishes the endpoint behind two guards, and stops it on exit
+
+F7 is the host side of the gRPC transport. Tauri's setup path now builds the composition,
+starts the F6 server on `tauri::async_runtime`, publishes the endpoint and credential to
+its own WebView through an initialization script, guards that publication with an origin
+check and a frame check, refuses navigation outside the allowlist, and stops the server
+on the exit event. The frontend is **not** switched to gRPC (F8) and can ignore the
+published object; no bootstrap IPC command was added because the initialization script
+proved sufficient on this platform. No commit, no push, nothing staged.
+
+**(a) The startup sequence, and where each step lives.**
+
+| Step | Code | Why there |
+| --- | --- | --- |
+| build the object graph | `composition::build()` (unchanged) | one composition root, one `AppState` |
+| validated transport settings | `composition::transport_settings()` → `ServerSettings::for_desktop()` | loopback, port 0, explicit origin allowlist: the host never hand-builds settings |
+| the server takes the services | `AppComposition::grpc_server(settings)` | `WorkspaceService`, `IndexingService`, `ConfigService` over the *same* state; the host takes the server |
+| bind before serving | `GrpcServer::prepare()` via `tauri::async_runtime::block_on` | the endpoint must exist before any page does, and the runtime is Tauri's — no nested `tokio::Runtime` |
+| serve | `tauri::async_runtime::spawn(prepared.serve())` | the transport owns no runtime; the host owns the trigger |
+| window | `WebviewWindowBuilder::from_config(...)` + `.initialization_script(...)` + `.on_navigation(...)` | an init script cannot be attached to an existing window |
+
+`tauri.conf.json`'s single window gained `"label": "main"` and `"create": false`, so the
+host creates it inside setup. That is what makes the script carry a real endpoint instead
+of a guessed port; everything else about the window (title, 800×600) is still the
+configuration's. `capabilities/default.json` needed no change: initialization scripts and
+navigation handlers are host-side APIs, not permissions.
+
+One risk was checked before relying on it: `WindowConfig::create` filters Tauri's own
+window-creation loop *before* the user setup hook runs (`tauri-2.13.0/src/app.rs:2894`,
+called from `setup` at 1520), so with `create: false` no unguarded window exists even
+briefly.
+
+**(b) What is published, and the two guards.**
+
+Property `window.__ARCHITECTURE_IDE_BOOTSTRAP__`, value frozen and defined
+non-writable/non-enumerable/non-configurable:
+
+```json
+{"schemaVersion":1,"endpoint":"http://127.0.0.1:<port>","token":"<64 hex>"}
+```
+
+The generated script is a main-frame initialization script, so it runs on every top-level
+document before the document is parsed. It publishes nothing unless **both** guards hold,
+checked in this order, with the publication as the only side effect:
+
+1. `window.top !== window.self` → `return`. A subframe is never the app frame.
+2. the page origin ( `location.origin`; when it is `""`/`"null"` — the opaque origin
+   WebKit reports for the custom `tauri:` scheme — `protocol + "//" + host` ) is in the
+   allowlist → else `return`.
+
+The allowlist is the transport's own (`tauri://localhost`, `http://tauri.localhost`,
+`http://localhost:1420`), read through `BootstrapPolicy::from_settings` and canonicalised,
+so the script cannot check a different list from the server. The payload is embedded once,
+appears exactly once in the script, and nothing is written to `localStorage`,
+`sessionStorage` or `document.cookie` — asserted, not assumed.
+
+The Rust side mirrors the rule in `BootstrapPolicy::decide_publication(location_origin,
+protocol, host, is_top)` (`Publication::Publish` / `Withhold(NotTheTopFrame |
+OriginNotAllowlisted)`) over `page_origin(...)`. The JavaScript must run in the page because
+the origin is only known at navigation time; the tests pin both the truth table and the
+script's guard order so the two cannot drift apart silently.
+
+**(c) Navigation policy.** `on_navigation` allows only a URL whose origin (scheme, host,
+explicit port) is allowlisted and refuses everything else: foreign hosts, suffix tricks,
+another scheme or port, URLs carrying credentials, `file:`, `about:blank`, and the
+server's own loopback origin. `BootstrapPolicy::decide_navigation(&Url)` is a pure
+function; the handler is a one-line adaptor so the decision is testable.
+
+**(d) CSP: both strings, before and after.**
+
+| String | Before `connect-src` | After |
+| --- | --- | --- |
+| `csp` | `ipc: http://ipc.localhost` | `ipc: http://ipc.localhost http://127.0.0.1:*` |
+| `devCsp` | `ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420` | `ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420 http://127.0.0.1:*` |
+
+Nothing else moved: no `unsafe-eval`, no `default-src` widening, and the wildcard is a
+**port** wildcard on `127.0.0.1`, not a bare `*`. The trade-off is stated in the contract
+document: any process listening on loopback becomes reachable *for an attempt* from the
+app's own page, and the token plus the Origin/Host checks are what stop an actual
+conversation. `http://127.0.0.1:*` is the rule the F0.2 spike already measured working in
+WebKitGTK 2.54.4 (`GRPC-WEB-COMPATIBILITY.md` §4).
+
+**(e) Shutdown, and where the handle lives.** `HostServer` — the `ShutdownHandle`, the
+serving task handle and a completion channel — is registered with `app.manage`, so it
+survives the setup closure and is reachable from the exit event; a local would have been
+dropped the moment setup returned, and a dropped handle is not a shutdown request by the
+transport's own rule. `RunEvent::Exit` calls `shutdown_and_drain(2 s)`: request, then wait
+for `serve` to return, then the transport's lifecycle invalidates the credential and
+releases the port; if the deadline expires the task is aborted and the cancellation is
+logged. A second request, or an exit with no server, is a no-op.
+
+**(f) Failure modes, decided rather than improvised.** Bind or token failure logs one
+sanitised line and the window still opens with the object **absent** — during F7–F8 the
+deprecated IPC channel is what the frontend uses, so the missing server must not take the
+window with it; after F9 that must become a startup failure, recorded in the contract as a
+follow-up. A server crash after the window opened logs the transport's sanitised error and
+invalidates the token: the object stays but no longer authenticates. No configuration
+directory is not a startup failure (defaults on read, sanitised refusal on write). An
+unusable allowlist or a missing window entry fails setup, because a window without the
+navigation guard is the hole the guard exists for. No message contains the credential; the
+payload's `Debug` is redacted and it has no `Display`.
+
+**(g) Tests: 9 new, each with what it proves.**
+
+| Test | Proves |
+| --- | --- |
+| `the_payload_is_the_documented_shape` | exactly `{"schemaVersion":1,"endpoint":…,"token":…}`, fixed key order, schema version 1 |
+| `the_payload_never_shows_the_credential_in_debug_output` | `Debug` shows `<redacted>`, neither the token nor its prefix |
+| `the_payload_comes_from_the_prepared_endpoint_and_is_withheld_once_the_credential_dies` | a real prepared server: payload = `endpoint.uri()` + the server's own credential, no token in the endpoint, and `None` after the prepared server is dropped |
+| `a_page_origin_is_read_as_the_engine_reports_it_and_composed_when_opaque` | `location.origin` is used as reported; `"null"`/empty falls back to `protocol + "//" + host` |
+| `publication_happens_only_in_the_top_frame_and_only_on_an_allowed_origin` | the publication truth table: 3 allowed origins publish only in the top frame; 8 foreign/opaque forms withhold with the right reason |
+| `navigation_is_allowed_only_on_the_allowlist` | 5 allowed pages, 10 refused forms including suffix, scheme, port, userinfo, `file:`, `about:blank` and the server's own origin |
+| `the_guard_is_evaluated_before_anything_is_published` | frame guard before origin guard before publication; payload embedded once; the token appears exactly once; the script names the same allowlist and no storage API |
+| `the_policy_refuses_a_meaningless_allowlist` | empty, `*` and a non-origin are refused; duplicates collapse |
+| `the_exit_path_drains_the_server_and_releases_the_port` | a real spawned server drains within the deadline, the port can be bound again, the credential is invalidated, a second request is `AlreadyStopped` |
+
+**RED observed as the intended failure:** the tests were written before the implementation
+and `cargo test -p architecture-ide --lib --no-run` failed with **25 compile errors**
+(`E0425`/`E0433`/`E0599`: `BootstrapPolicy`, `PolicyError`, `BootstrapPayload`,
+`page_origin`, `transport_settings`, `grpc_server` and the guard types were absent), exit
+**101**. GREEN after implementation: **33 passed, 0 failed**. Two of the nine
+(`the_exit_path_drains…` and the payload-from-endpoint test) exercise a real listener; the
+rest are pure functions over `Url` and strings. The shutdown test landed after
+`HostServer::start` existed, so its own RED was not separately observed and is not claimed.
+
+Host test count **24 → 33** (+9); no existing test was changed or weakened. `composition`'s
+existing tests still pass unchanged, which is the PRESERVE check for the composition root's
+previous wiring.
+
+**The generated script was also executed, out of tree, so the guard is behavioural and not
+only textual.** A temporary test printed the script generated for the desktop policy, the
+print was removed again, and `bun` evaluated it against six fake `window` objects
+(`/tmp/archide-guard-check.js`, outside the repository):
+
+| Scene | Result |
+| --- | --- |
+| top frame, `http://localhost:1420` | published, endpoint `http://127.0.0.1:45123`, token length 64, value frozen, descriptor `writable:false` |
+| top frame, `tauri://localhost` with `location.origin === "null"` | published — the opaque-origin fallback composes the right origin |
+| top frame, `https://evil.example` | not published |
+| top frame, `tauri://evil.example` with `"null"` | not published |
+| subframe of `http://localhost:1420` | not published |
+| top frame, `file:///` | not published |
+
+`GUARD_CHECK=PASS`, exit 0. This is a validation run, not a committed test: the host crate
+has no JavaScript engine and adding one for a guard that runs in the WebView would be a
+dependency with one consumer.
+
+**(h) The dev loop, run for real, on a virtual display.** The machine has no display, so
+the F1.7 invocation was repeated:
+
+```text
+$ xvfb-run -a --server-args="-screen 0 1280x800x24" \
+    env WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 GDK_BACKEND=x11 \
+    timeout 200 bun run tauri:dev
+```
+
+| Observed | Evidence |
+| --- | --- |
+| Vite started, the crate compiled, the binary ran | `Running /home/andy/Proyectos/architecture-ide/target/debug/architecture-ide` |
+| **The server bound loopback** | app's own log line: `architecture-ide: the local server is listening on http://127.0.0.1:33041`; `ss -ltnpH` → `LISTEN 0 128 127.0.0.1:33041 0.0.0.0:* users:(("architecture-id",pid=299887,fd=22))` — loopback, ephemeral, the app's own process, never `0.0.0.0` |
+| **The window opened** | window id `2097156`, `title=[architecture-ide]`, `X=0 Y=0 WIDTH=800 HEIGHT=600` |
+| A real webview ran | `WebKitWebProcess` processes on the display (2 in the first run, 1 in the repetition — the count is sampled, the screenshot is the evidence) |
+| **The page loaded and the IPC still works** | screenshot: the calculator UI with `Count 5`, `Sum 15`, `Mean 3` — only possible if the bundle loaded from Vite *and* the Tauri IPC round trip answered |
+| **No configuration error** | no `frontendDist`, missing-asset, CSP or `Failed to setup` line anywhere in the log |
+| **Shutdown** | a real `WM_DELETE_WINDOW` ClientMessage (sent with `libX11` `XSendEvent`; `xdotool windowclose` destroys the window and made GTK exit with `BadDrawable`, so it was replaced) → the app exited, `RUNNER_EXIT=0`, no `did not drain` line, and no listening socket owned by the app afterwards |
+
+The run in the table is the one executed against the final tree, after the last code
+change; the earlier run showed the same facts with port `37019` and pid `280086`. A different
+ephemeral port per run is the contract working (`S-1`, `S-13`).
+
+The graceful-close attempt order is worth recording: the first try used
+`xdotool windowclose`, which issues `XDestroyWindow` rather than a WM close request, and the
+app died with `The error was 'BadDrawable (invalid Pixmap or Window parameter)'` and exit 1.
+That is a test-harness artefact, not the product path; the real `WM_DELETE_WINDOW` run is
+the one reported above.
+
+**What the dev run does not prove:** that the WebView executed the guards and published the
+object. The run does not read the WebView's JavaScript context (Tauri's `tauri-driver` is
+not installed and the frontend does not consume the object until F8), so publication is
+proven as a function and as generated text, not as an observed assignment. Recorded in the
+contract document §9 together with two more open observations: which `Origin` the
+production `tauri://localhost` document sends on Linux (a `fetch` may send `Origin: null`,
+which the transport refuses), and whether WKWebView/WebView2 honour the port wildcard.
+
+**(i) Gate.**
+
+| Command | Result |
+| --- | --- |
+| `cargo check -p architecture-ide --all-targets` | exit 0 |
+| `cargo test -p architecture-ide --lib` | exit 0 — **33 passed, 0 failed** |
+| `cargo clippy -p architecture-ide --all-targets -- -D warnings` | exit 0, zero diagnostics |
+| `cargo fmt --all -- --check` | exit 0 |
+| `bun run test` | exit 0 — 4 files, **28 tests** |
+| `bun run typecheck` | exit 0 |
+| `bun run lint` | exit 0 |
+| the dev run in (h) | window opened, server bound, exited 0 on a real close request |
+
+No workspace-wide cargo command was run: the parent owns those.
+
+**(j) Dependency and lockfile.** One path dependency was added to the host:
+`architecture-transport-grpc = { path = "../../../crates/architecture-transport-grpc" }`.
+No crate, no version and no feature changed: the `Cargo.lock` diff is exactly one edge from
+`architecture-ide` to the workspace crate, which already existed in the lockfile.
+
+**(k) Documents written or touched.** `docs/rfc/f0.2/HOST-BOOTSTRAP-CONTRACT.md` is new
+(220 lines): what the host publishes and when, the exact payload shape, the two guards and
+why each exists, the navigation policy, the CSP rule and its trade-off, the shutdown
+sequence, the failure-mode table, what a future web host must do differently, and what is
+proved versus not. It is a contract, not an implementation narrative.
+
+**(l) Carried forward, recorded not hidden.**
+
+1. **Bind failure is not fatal while the IPC channel exists.** After F9 deletes that
+   channel, `bootstrap::install` must fail setup instead of opening an unserved window. The
+   contract says so; the code does not yet.
+2. **The published object is not withdrawn when the server stops.** The credential is
+   invalidated, so calls fail; F8's client must treat that as terminal rather than retrying
+   with the same value.
+3. **The production asset origin is unverified** (see (h)); if Linux sends `Origin: null`,
+   the transport's allowlist needs the observed value, not a relaxed check.
+4. **No health service, no republish, no restart.** A crashed server means restart the app;
+   this is documented as the contract, not left implicit.
+5. **Scratch outside the tree** created by this slice and to be removed by the parent:
+   `/tmp/archide-f7-dev.*` (four dev-run directories), `/tmp/archide-f7-devrun.sh`,
+   `/tmp/archide-wm-close.py`, `/tmp/archide-f7-devrun.out`,
+   `/tmp/archide-f7-devrun-final.out`, `/tmp/archide-f7-window.png`,
+   `/tmp/archide-bootstrap-script.js`, `/tmp/archide-script-dump.txt`,
+   `/tmp/archide-guard-check.js`, `/tmp/archide-gate-*.log`. Nothing was written inside the
+   repository by a run.
