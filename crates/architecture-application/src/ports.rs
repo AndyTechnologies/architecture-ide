@@ -3,16 +3,19 @@
 //! A port here is a capability the application services actually call, declared
 //! in the layer that uses it so the adapters can be selected by the composition
 //! root instead of being named by a service. Nothing else is declared: every
-//! method below has exactly one caller, named in its documentation, and a
-//! capability without a caller would be a port nobody implements for a reason
-//! (RFC-001 S12, "No crees abstracciones que no tengan consumidores reales").
+//! method below has its caller named in its documentation, and a capability
+//! without a caller would be a port nobody implements for a reason (RFC-001 S12,
+//! "No crees abstracciones que no tengan consumidores reales").
 //!
-//! One method's caller is not in this crate: [`SessionCoordinator::watch_session`]
+//! Two methods have a caller outside this crate: [`SessionCoordinator::watch_session`]
 //! is consumed by the streaming transport, which adapts its pull-based handle onto
-//! the server stream. It is declared here rather than there because the events it
-//! yields are [`crate::session_event`] values, and because the state that produces
-//! them belongs to the coordinator; declaring it in the transport would put a
-//! second session event model in the workspace.
+//! the server stream, and [`SessionCoordinator::run_indexing`] is consumed by the
+//! same transport, which starts the work a `StartIndexing` or `RetryIndexing` call
+//! created. Both are declared here rather than there because the values they speak
+//! are this crate's — [`crate::session_event`] events and domain sessions — and
+//! because the state that produces them belongs to the coordinator. Declaring them
+//! in the transport would put a second session model in the workspace and would
+//! give the transport an adapter it may not name (S1).
 //!
 //! Three properties are part of the contract, not of an implementation:
 //!
@@ -70,10 +73,8 @@ impl std::error::Error for PortError {}
 ///
 /// The six session methods are exactly what the indexing use cases call today;
 /// they mirror the coordinator's own signatures so the behaviour and the argument
-/// types are unchanged. `run_indexing` is deliberately absent: it is the engine
-/// call the host's background task makes, not a capability the application uses.
-/// [`Self::watch_session`] is the seventh, and the only one whose caller is not in
-/// this crate.
+/// types are unchanged. [`Self::watch_session`] and [`Self::run_indexing`] are the
+/// two whose caller is the streaming transport rather than an application service.
 pub trait SessionCoordinator: Send + Sync {
     /// Start a session for `workspace_id`. Called by
     /// [`crate::application::indexing_service::start_indexing`].
@@ -138,6 +139,31 @@ pub trait SessionCoordinator: Send + Sync {
         session_id: &SessionId,
         from_sequence: u64,
     ) -> Result<Box<dyn SessionWatch>, WatchError>;
+
+    /// Drive the indexing work of an existing session to its end, blocking the
+    /// calling thread until it finishes.
+    ///
+    /// **Callers:** two, and neither is an application service.
+    ///
+    /// 1. The streaming transport, from `StartIndexing` and `RetryIndexing`: the
+    ///    RPC creates the session, and somebody has to run it. The transport calls
+    ///    this on a blocking task so the async runtime is never blocked, which is
+    ///    why the method is blocking rather than an `async fn` — this crate owns no
+    ///    runtime (`S12`).
+    /// 2. The desktop host's background command, which calls the concrete
+    ///    coordinator's own method exactly as it did before this port method
+    ///    existed; the implementation here delegates to that one, so there is one
+    ///    engine and one behaviour, not two.
+    ///
+    /// It is on the port and not only on the concrete adapter because the
+    /// transport may not depend on `architecture-infrastructure` (S1), and before
+    /// this method existed only the host could start a run.
+    ///
+    /// A failure is the run's own failure, already reflected in the session state
+    /// the coordinator publishes: an unknown session is a [`PortError`], and a run
+    /// that fails marks its session terminal. Callers that only need the outcome do
+    /// not have to read the error.
+    fn run_indexing(&self, session_id: &SessionId) -> Result<(), PortError>;
 }
 
 /// Resolves a workspace root and turns it into an opened workspace.

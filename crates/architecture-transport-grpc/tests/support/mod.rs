@@ -20,21 +20,25 @@
     reason = "each integration test binary uses a subset of these helpers"
 )]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use architecture_application::AppState;
 use architecture_application::ports::{
     PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
 };
-use architecture_application::session_event::{SessionWatch, WatchError};
-use architecture_domain::{
-    IgnoreConfig, IndexingConfig, IndexingSession, ProjectId, ProjectRef, SessionId, Timestamp,
-    Workspace, WorkspaceId,
+use architecture_application::session_event::{
+    SessionDelta, SessionEvent, SessionEventPayload, SessionSnapshot, SessionTerminal,
+    SessionWatch, WatchEnd, WatchError, WatchPoll,
 };
+use architecture_domain::{
+    IgnoreConfig, IndexingConfig, IndexingProgress, IndexingSession, IndexingStatus, ProjectId,
+    ProjectRef, SessionId, SnapshotId, Timestamp, Workspace, WorkspaceId,
+};
+use architecture_transport_grpc::generated::indexing_service_client::IndexingServiceClient;
 use architecture_transport_grpc::generated::workspace_service_client::WorkspaceServiceClient;
 use architecture_transport_grpc::server::{GrpcServer, ServerError, ServerSettings, ServerToken};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -77,16 +81,30 @@ pub fn project(workspace: &Workspace, manifest_path: &str, name: &str) -> Projec
 pub struct Fixture {
     pub discovery: Arc<FakeDiscovery>,
     pub config_store: Arc<FakeConfigStore>,
-    pub coordinator: Arc<FakeCoordinator>,
+    pub coordinator: Arc<dyn SessionCoordinator>,
 }
 
 impl Fixture {
-    /// A fixture whose discovery answers with `workspaces`, keyed by their root.
+    /// A fixture whose discovery answers with `workspaces`, keyed by their root, and
+    /// whose session port is the rejecting [`FakeCoordinator`].
     pub fn new(workspaces: Vec<Workspace>) -> Self {
+        Self::with_coordinator(Arc::new(FakeCoordinator), workspaces)
+    }
+
+    /// A fixture over a scripted session port, so the indexing RPCs have sessions
+    /// to read and a stream to serve.
+    pub fn scripted(coordinator: Arc<ScriptedCoordinator>) -> Self {
+        Self::with_coordinator(coordinator, Vec::new())
+    }
+
+    fn with_coordinator(
+        coordinator: Arc<dyn SessionCoordinator>,
+        workspaces: Vec<Workspace>,
+    ) -> Self {
         Self {
             discovery: Arc::new(FakeDiscovery::new(workspaces)),
             config_store: Arc::new(FakeConfigStore::default()),
-            coordinator: Arc::new(FakeCoordinator),
+            coordinator,
         }
     }
 
@@ -100,7 +118,7 @@ impl Fixture {
 
     pub fn state(&self) -> AppState {
         AppState::new(
-            self.coordinator.clone(),
+            Arc::clone(&self.coordinator),
             self.discovery.clone(),
             self.config_store.clone(),
         )
@@ -243,6 +261,376 @@ impl SessionCoordinator for FakeCoordinator {
             session_id: session_id.clone(),
         })
     }
+
+    /// This fake owns no session, so it has nothing to run: the same reason
+    /// `start_session` refuses. The indexing tests use [`ScriptedCoordinator`] when
+    /// they need a session that exists.
+    fn run_indexing(&self, _session_id: &SessionId) -> Result<(), PortError> {
+        Err(PortError::new("indexing is not part of F6a"))
+    }
+}
+
+/// A `SessionCoordinator` with sessions and a scripted event stream per session.
+///
+/// It exists because the transport's streaming tests need a live stream and
+/// [`FakeCoordinator`] deliberately rejects every watch. The scripted fixture is
+/// added beside it rather than in place of it: the rejecting fake is what the F6a
+/// tests assert against, and making it permissive would weaken them.
+///
+/// The fixture holds **no producer and no per-sequence state**: a script is the
+/// session's whole stream, written by the test, and a watch replays it. The
+/// protocol's own contract — sequence assignment, replay windows, lagged resync,
+/// terminal retention — is tested against the real bus in
+/// `architecture-infrastructure`; what these tests exercise is the adapter that
+/// projects the port's values onto the wire.
+pub struct ScriptedCoordinator {
+    inner: Mutex<ScriptedState>,
+}
+
+#[derive(Default)]
+struct ScriptedState {
+    sessions: Vec<IndexingSession>,
+    scripts: HashMap<SessionId, Vec<SessionEvent>>,
+    lagged: HashSet<SessionId>,
+    started: Vec<WorkspaceId>,
+    runs: Vec<SessionId>,
+    cancelled: Vec<SessionId>,
+    watched: Vec<(SessionId, u64)>,
+}
+
+impl Default for ScriptedCoordinator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScriptedCoordinator {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(ScriptedState::default()),
+        }
+    }
+
+    /// Register a session with the stream a watch on it replays.
+    ///
+    /// `script` is the session's event log in order: normally the creation snapshot
+    /// first, then deltas, and a terminal last for a finished run.
+    pub fn with_session(self, session: IndexingSession, script: Vec<SessionEvent>) -> Self {
+        {
+            let mut state = self.inner.lock().unwrap();
+            state.scripts.insert(session.id.clone(), script);
+            state.sessions.push(session);
+        }
+        self
+    }
+
+    /// Mark a session as lagged: its watch delivers the resync snapshot and then
+    /// ends with [`WatchEnd::Lagged`], the way the bus closes a stalled subscriber.
+    pub fn lag(&self, session_id: &SessionId) {
+        self.inner.lock().unwrap().lagged.insert(session_id.clone());
+    }
+
+    /// Every `start_session` call that succeeded, in call order.
+    pub fn started(&self) -> Vec<WorkspaceId> {
+        self.inner.lock().unwrap().started.clone()
+    }
+
+    /// Every `run_indexing` call that was accepted, in call order.
+    pub fn runs(&self) -> Vec<SessionId> {
+        self.inner.lock().unwrap().runs.clone()
+    }
+
+    /// Every `cancel_session` call that succeeded, in call order.
+    pub fn cancelled(&self) -> Vec<SessionId> {
+        self.inner.lock().unwrap().cancelled.clone()
+    }
+
+    /// Every `watch_session` call that opened a watch, with its position.
+    pub fn watched(&self) -> Vec<(SessionId, u64)> {
+        self.inner.lock().unwrap().watched.clone()
+    }
+}
+
+impl SessionCoordinator for ScriptedCoordinator {
+    fn start_session(
+        &self,
+        workspace_id: WorkspaceId,
+        config: IndexingConfig,
+    ) -> Result<SessionId, PortError> {
+        let mut state = self.inner.lock().unwrap();
+        if state
+            .sessions
+            .iter()
+            .any(|session| session.workspace_id == workspace_id && !session.is_terminal())
+        {
+            return Err(PortError::new(format!(
+                "indexing session already active for workspace: {}",
+                workspace_id.0
+            )));
+        }
+
+        let session_id =
+            SessionId::from_string(format!("scripted-session-{}", state.sessions.len()));
+        let created = IndexingSession::new(
+            session_id.clone(),
+            workspace_id.clone(),
+            config,
+            Timestamp::from_millis(1_700_000_000_000),
+        );
+        // A session the RPC creates gets a two-event stream — its creation snapshot and
+        // the first progress delta — so a watch opened after `StartIndexing` has
+        // something to deliver and can be disconnected mid-stream.
+        let script = vec![
+            snapshot_event(1, &created),
+            delta_event(2, Some(IndexingStatus::Hashing), 1, 1),
+        ];
+        state.scripts.insert(session_id.clone(), script);
+        state.sessions.push(created);
+        state.started.push(workspace_id);
+        Ok(session_id)
+    }
+
+    fn cancel_session(&self, session_id: &SessionId) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter_mut()
+            .find(|session| &session.id == session_id)
+            .ok_or_else(|| PortError::new("session not found"))?;
+        session.cancel(Timestamp::from_millis(1_700_000_001_000));
+        state.cancelled.push(session_id.clone());
+        Ok(())
+    }
+
+    fn retry_session(&self, session_id: &SessionId) -> Result<SessionId, PortError> {
+        let (workspace_id, config) = {
+            let state = self.inner.lock().unwrap();
+            let session = state
+                .sessions
+                .iter()
+                .find(|session| &session.id == session_id)
+                .ok_or_else(|| PortError::new("session not found"))?;
+            (session.workspace_id.clone(), session.config.clone())
+        };
+        self.start_session(workspace_id, config)
+    }
+
+    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession> {
+        self.inner
+            .lock()
+            .unwrap()
+            .sessions
+            .iter()
+            .find(|session| &session.id == session_id)
+            .cloned()
+    }
+
+    fn list_sessions(&self) -> Vec<IndexingSession> {
+        self.inner.lock().unwrap().sessions.clone()
+    }
+
+    fn list_active_sessions(&self) -> Vec<IndexingSession> {
+        self.inner
+            .lock()
+            .unwrap()
+            .sessions
+            .iter()
+            .filter(|session| !session.is_terminal())
+            .cloned()
+            .collect()
+    }
+
+    /// Record the run and leave the session non-terminal: the fake has no pipeline,
+    /// so "the work is running" is represented by the session's status, which is what
+    /// the disconnect test observes after the client goes away.
+    fn run_indexing(&self, session_id: &SessionId) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter_mut()
+            .find(|session| &session.id == session_id)
+            .ok_or_else(|| PortError::new("session not found"))?;
+        session.progress.status = IndexingStatus::Hashing;
+        state.runs.push(session_id.clone());
+        Ok(())
+    }
+
+    /// Open a watch over the scripted log.
+    ///
+    /// The replay follows the contract the port documents, in the shape the bus
+    /// implements it (log entry L33 (h)1): `0` answers with the current snapshot and
+    /// no replay, a position in range answers with the snapshot labelled
+    /// `from_sequence - 1` followed by the contiguous events, `last + 1` attaches with
+    /// no snapshot, and anything beyond is [`WatchError::SequenceOutOfRange`].
+    fn watch_session(
+        &self,
+        session_id: &SessionId,
+        from_sequence: u64,
+    ) -> Result<Box<dyn SessionWatch>, WatchError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter()
+            .find(|session| &session.id == session_id)
+            .cloned()
+            .ok_or_else(|| WatchError::SessionNotFound {
+                session_id: session_id.clone(),
+            })?;
+        let script = state.scripts.get(session_id).cloned().unwrap_or_default();
+        let last_sequence = script.last().map(|event| event.sequence).unwrap_or(0);
+        if from_sequence > last_sequence + 1 {
+            return Err(WatchError::SequenceOutOfRange {
+                requested: from_sequence,
+                last_sequence,
+            });
+        }
+        state.watched.push((session_id.clone(), from_sequence));
+
+        let lagged = state.lagged.contains(session_id);
+        let mut queue = VecDeque::new();
+        if last_sequence > 0 && from_sequence <= last_sequence {
+            // The base snapshot is the fixture's session state relabelled with the
+            // replay base: the fake keeps no per-sequence state.
+            let base = if from_sequence == 0 {
+                last_sequence
+            } else {
+                from_sequence.saturating_sub(1).max(1)
+            };
+            queue.push_back(WatchPoll::Event(SessionEvent::new(
+                base,
+                Timestamp::from_millis(1_700_000_000_000),
+                SessionEventPayload::Snapshot(SessionSnapshot::capture(&session)),
+            )));
+            if from_sequence > 0 {
+                for event in script
+                    .iter()
+                    .filter(|event| event.sequence > base && event.sequence <= last_sequence)
+                {
+                    queue.push_back(WatchPoll::Event(event.clone()));
+                }
+            }
+        }
+
+        Ok(Box::new(ScriptedWatch {
+            queue,
+            end: if lagged {
+                WatchEnd::Lagged
+            } else {
+                WatchEnd::Terminal
+            },
+        }))
+    }
+}
+
+/// The watch a [`ScriptedCoordinator`] hands out: its script, then its end.
+struct ScriptedWatch {
+    queue: VecDeque<WatchPoll>,
+    end: WatchEnd,
+}
+
+impl SessionWatch for ScriptedWatch {
+    fn pull(&mut self) -> WatchPoll {
+        self.queue
+            .pop_front()
+            .unwrap_or(WatchPoll::Finished(self.end))
+    }
+}
+
+/// Build a session for a scripted fixture, with an identity, a workspace and a
+/// status; a terminal status also records a completion instant.
+pub fn session(id: &str, workspace: &str, status: IndexingStatus) -> IndexingSession {
+    let mut session = IndexingSession::new(
+        SessionId::from_string(id.to_string()),
+        WorkspaceId::new(workspace.to_string()),
+        IndexingConfig::default(),
+        Timestamp::from_millis(1_700_000_000_000),
+    );
+    session.progress = IndexingProgress {
+        status,
+        ..IndexingProgress::default()
+    };
+    if status.is_terminal() {
+        session.completed_at = Some(Timestamp::from_millis(1_700_000_001_000));
+    }
+    session
+}
+
+/// Set the file counts of a fixture session's progress.
+pub fn with_progress(
+    mut session: IndexingSession,
+    processed_files: usize,
+    total_files: usize,
+) -> IndexingSession {
+    session.progress.processed_files = processed_files;
+    session.progress.total_files = total_files;
+    session
+}
+
+/// A creation snapshot event for a scripted stream.
+pub fn snapshot_event(sequence: u64, session: &IndexingSession) -> SessionEvent {
+    SessionEvent::new(
+        sequence,
+        Timestamp::from_millis(1_700_000_000_000 + sequence),
+        SessionEventPayload::Snapshot(SessionSnapshot::capture(session)),
+    )
+}
+
+/// A progress delta event for a scripted stream.
+pub fn delta_event(
+    sequence: u64,
+    status: Option<IndexingStatus>,
+    processed_files: usize,
+    total_files: usize,
+) -> SessionEvent {
+    let progress = IndexingProgress {
+        status: status.unwrap_or(IndexingStatus::Hashing),
+        processed_files,
+        total_files,
+        ..IndexingProgress::default()
+    };
+    SessionEvent::new(
+        sequence,
+        Timestamp::from_millis(1_700_000_000_000 + sequence),
+        SessionEventPayload::Delta(SessionDelta {
+            status,
+            progress,
+            snapshot_id: None,
+        }),
+    )
+}
+
+/// A terminal event for a scripted stream.
+pub fn terminal_event(
+    sequence: u64,
+    status: IndexingStatus,
+    snapshot_id: Option<SnapshotId>,
+) -> SessionEvent {
+    SessionEvent::new(
+        sequence,
+        Timestamp::from_millis(1_700_000_000_000 + sequence),
+        SessionEventPayload::Terminal(SessionTerminal {
+            status,
+            snapshot_id,
+        }),
+    )
+}
+
+/// Wait, with a bounded deadline, until `probe` answers.
+///
+/// The transport starts a run on a detached blocking task, so a test that asserts the
+/// work started must not race it — and must not hang if it never starts.
+pub async fn wait_for<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out after five seconds waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 /// A server on an ephemeral loopback port plus a real client connected to it.
@@ -253,6 +641,8 @@ pub struct Harness {
     /// The `authorization` metadata value, `Bearer <credential>`.
     pub authorization: String,
     pub client: WorkspaceServiceClient<Channel>,
+    /// The `IndexingService` client on the same channel: one listener, one token.
+    pub indexing: IndexingServiceClient<Channel>,
     pub token: ServerToken,
     pub fixture: Fixture,
     shutdown: architecture_transport_grpc::server::ShutdownHandle,
@@ -267,9 +657,14 @@ impl Harness {
 
     /// Start with `settings`. The listener binds first; the client is connected
     /// after `prepare` returns the actual address and the credential.
+    ///
+    /// Both services are registered over **one** `AppState`, the way the host
+    /// composes them: two states would be two workspace registries in one process.
     pub async fn start_with(settings: ServerSettings, fixture: Fixture) -> Self {
+        let state = fixture.state();
         let prepared = GrpcServer::new(settings)
-            .with_workspace_service(fixture.state())
+            .with_workspace_service(state.clone())
+            .with_indexing_service(state)
             .prepare()
             .await
             .expect("the loopback listener binds");
@@ -296,7 +691,8 @@ impl Harness {
             address,
             credential,
             authorization,
-            client: WorkspaceServiceClient::new(channel),
+            client: WorkspaceServiceClient::new(channel.clone()),
+            indexing: IndexingServiceClient::new(channel),
             token,
             fixture,
             shutdown,
@@ -308,6 +704,7 @@ impl Harness {
     /// what a host does on window close: no connection is left to drain.
     pub async fn shutdown(self) -> Result<(), ServerError> {
         drop(self.client);
+        drop(self.indexing);
         self.shutdown.shutdown();
         let joined = tokio::time::timeout(Duration::from_secs(5), self.task)
             .await

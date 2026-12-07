@@ -20,14 +20,17 @@
 //! the real indexer: the test-only `testing` module holds them, so application
 //! tests construct no infrastructure at all.
 //!
-//! Each port declares only what [`application`] calls. A capability that the
-//! services do not use — `run_indexing`, the manifest registry, the shared thread
-//! pool — stays with the concrete the composition root wires, because declaring it
-//! here would create an abstraction with no real consumer. The one method whose
-//! consumer is outside this crate is [`ports::SessionCoordinator::watch_session`]:
-//! the streaming transport serves `WatchIndexingSession` from it, and
-//! [`session_event`] exists to give that method a vocabulary the layers below can
-//! speak without a runtime and a wire format.
+//! Each port declares only what [`application`] calls. A capability that nothing
+//! calls — the manifest registry, the shared thread pool — stays with the concrete
+//! the composition root wires, because declaring it here would create an abstraction
+//! with no real consumer. Two methods have a consumer outside this crate.
+//! [`ports::SessionCoordinator::run_indexing`] is a blocking operation: the transport
+//! calls it inside `spawn_blocking`, so the async runtime is never blocked, and the
+//! desktop host calls it on the same engine, so there is one behaviour and two
+//! callers. [`ports::SessionCoordinator::watch_session`] is the other: the streaming
+//! transport serves `WatchIndexingSession` from it, and [`session_event`] exists to
+//! give that method a vocabulary the layers below can speak without a runtime and a
+//! wire format.
 //!
 //! The layer was one 523-line `src-tauri/src/application/mod.rs` in the host before
 //! F1 slice 1.6. It moved here with its item names unchanged, and the crate root

@@ -772,6 +772,13 @@ impl SessionCoordinator for IndexingCoordinator {
     ) -> Result<Box<dyn SessionWatch>, WatchError> {
         self.bus.watch(session_id, from_sequence)
     }
+
+    /// The streaming transport's entry point for starting the work a session was
+    /// created for. It delegates to the coordinator's own method, so the host's
+    /// background command and the transport run one engine and cannot drift apart.
+    fn run_indexing(&self, session_id: &SessionId) -> Result<(), PortError> {
+        Self::run_indexing(self, session_id).map_err(port_error)
+    }
 }
 
 /// Turn a layer error into the port's error, keeping its message verbatim.

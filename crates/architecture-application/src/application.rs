@@ -162,6 +162,27 @@ pub mod indexing_service {
         state.coordinator.list_sessions()
     }
 
+    /// List every session of one workspace, terminal and active alike.
+    ///
+    /// `ListIndexingSessions` is workspace-scoped (RFC-001 §7.2) while the
+    /// coordinator port lists every session in the process, so the selection is made
+    /// here: "which sessions belong to this workspace" is a business rule, and the
+    /// transport's job is encoding. The coordinator's order is preserved, and a
+    /// workspace with no session answers with an empty list rather than an error —
+    /// the workspace identifier is not a session identifier and its absence is not a
+    /// failure of this query.
+    pub fn list_sessions_for_workspace(
+        state: &AppState,
+        workspace_id: &WorkspaceId,
+    ) -> Vec<IndexingSession> {
+        state
+            .coordinator
+            .list_sessions()
+            .into_iter()
+            .filter(|session| &session.workspace_id == workspace_id)
+            .collect()
+    }
+
     /// Get active (non-terminal) sessions.
     #[allow(dead_code)]
     pub fn list_active_sessions(state: &AppState) -> Vec<IndexingSession> {
@@ -612,6 +633,89 @@ mod tests {
             indexing_service::list_active_sessions(&state).len(),
             1,
             "only the retried session is active"
+        );
+    }
+
+    /// The workspace-scoped listing selects one workspace's sessions and keeps the
+    /// coordinator's order; the unscoped listing is untouched.
+    #[test]
+    fn test_list_sessions_for_workspace_selects_one_workspace() {
+        let (state, _, discovery, _) = fake_state();
+        discovery.set_workspace(workspace("/fake/alpha", Vec::new()));
+        let alpha =
+            workspace_service::open_workspace(&state, PathBuf::from("/fake/alpha")).unwrap();
+        discovery.set_workspace(workspace("/fake/beta", Vec::new()));
+        let beta = workspace_service::open_workspace(&state, PathBuf::from("/fake/beta")).unwrap();
+
+        let first_alpha =
+            indexing_service::start_indexing(&state, alpha.id.clone(), IndexingConfig::default())
+                .unwrap();
+        let first_beta =
+            indexing_service::start_indexing(&state, beta.id.clone(), IndexingConfig::default())
+                .unwrap();
+        // A retry adds a second session to the same workspace.
+        indexing_service::cancel_session(&state, &first_alpha).unwrap();
+        let second_alpha = indexing_service::retry_session(&state, &first_alpha).unwrap();
+
+        let alpha_sessions = indexing_service::list_sessions_for_workspace(&state, &alpha.id);
+        let alpha_ids: Vec<SessionId> = alpha_sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect();
+        assert_eq!(alpha_ids, vec![first_alpha, second_alpha]);
+        assert!(
+            alpha_sessions
+                .iter()
+                .all(|session| session.workspace_id == alpha.id),
+            "a workspace-scoped listing must not leak another workspace's sessions"
+        );
+        assert_eq!(
+            indexing_service::list_sessions_for_workspace(&state, &beta.id)
+                .iter()
+                .map(|session| session.id.clone())
+                .collect::<Vec<_>>(),
+            vec![first_beta]
+        );
+        assert_eq!(
+            indexing_service::list_sessions(&state).len(),
+            3,
+            "the unscoped listing still answers every session"
+        );
+        assert!(
+            indexing_service::list_sessions_for_workspace(
+                &state,
+                &WorkspaceId::new("/fake/none".to_string())
+            )
+            .is_empty(),
+            "a workspace with no session answers with an empty listing"
+        );
+    }
+
+    /// The run operation reaches the injected coordinator, and its refusal for an
+    /// unknown session arrives as a port error rather than as a panic or a silent
+    /// success.
+    #[test]
+    fn test_run_indexing_reaches_the_coordinator_port() {
+        let (state, coordinator, _, _) = fake_state();
+        let opened = open_default_workspace(&state);
+        let session_id =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap();
+
+        state.coordinator.run_indexing(&session_id).unwrap();
+        assert_eq!(
+            coordinator.ran(),
+            vec![session_id.clone()],
+            "running a session must reach the injected coordinator port"
+        );
+
+        let unknown = SessionId::from_string("sess-unknown".to_string());
+        let error = state.coordinator.run_indexing(&unknown).unwrap_err();
+        assert_eq!(error.message(), "session not found");
+        assert_eq!(
+            coordinator.ran(),
+            vec![session_id],
+            "a refused run must not be recorded as a run"
         );
     }
 }

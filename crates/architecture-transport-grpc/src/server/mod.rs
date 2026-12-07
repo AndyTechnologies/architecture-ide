@@ -56,6 +56,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use architecture_application::AppState;
 
 use crate::middleware::{RequestTimeoutLayer, SecurityLayer, StatusMappingLayer, cors_layer};
+use crate::services::indexing::server as indexing_server;
 use crate::services::workspace::server as workspace_server;
 
 /// A server that could not be prepared or that stopped with an error.
@@ -106,6 +107,7 @@ impl std::error::Error for ServerError {
 pub struct GrpcServer {
     settings: ServerSettings,
     workspace_state: Option<AppState>,
+    indexing_state: Option<AppState>,
 }
 
 impl GrpcServer {
@@ -114,14 +116,24 @@ impl GrpcServer {
         Self {
             settings,
             workspace_state: None,
+            indexing_state: None,
         }
     }
 
     /// Register `WorkspaceService` over the application state the host built.
-    ///
-    /// F6a registers one service; F6b/F6c register theirs here in the same way.
     pub fn with_workspace_service(mut self, state: AppState) -> Self {
         self.workspace_state = Some(state);
+        self
+    }
+
+    /// Register `IndexingService` over the application state the host built.
+    ///
+    /// The same call shape as [`Self::with_workspace_service`], and in the host the
+    /// same state: one process has one workspace registry and one coordinator, so two
+    /// `AppState`s would be two of each. A server with neither service registered is
+    /// still refused at [`Self::prepare`].
+    pub fn with_indexing_service(mut self, state: AppState) -> Self {
+        self.indexing_state = Some(state);
         self
     }
 
@@ -132,7 +144,7 @@ impl GrpcServer {
     /// token is generated here too, so a caller that never serves never publishes a
     /// credential.
     pub async fn prepare(self) -> Result<PreparedServer, ServerError> {
-        if self.workspace_state.is_none() {
+        if self.workspace_state.is_none() && self.indexing_state.is_none() {
             return Err(ServerError::NoServiceRegistered);
         }
 
@@ -152,6 +164,7 @@ impl GrpcServer {
             shutdown,
             shutdown_receiver,
             workspace_state: self.workspace_state,
+            indexing_state: self.indexing_state,
         })
     }
 }
@@ -196,6 +209,7 @@ pub struct PreparedServer {
     shutdown: ShutdownHandle,
     shutdown_receiver: tokio::sync::watch::Receiver<bool>,
     workspace_state: Option<AppState>,
+    indexing_state: Option<AppState>,
 }
 
 impl PreparedServer {
@@ -235,19 +249,21 @@ impl PreparedServer {
             shutdown: _shutdown,
             shutdown_receiver,
             workspace_state,
+            indexing_state,
         } = self;
 
-        let state = workspace_state.ok_or(ServerError::NoServiceRegistered)?;
-        let workspace_service =
-            workspace_server(state).max_decoding_message_size(settings.max_decoding_message_size());
+        if workspace_state.is_none() && indexing_state.is_none() {
+            return Err(ServerError::NoServiceRegistered);
+        }
 
         let security = SecurityLayer::new(
             address.to_string(),
             settings.allowed_origins().to_vec(),
             token,
         );
+        let decode_limit = settings.max_decoding_message_size();
 
-        tonic::transport::Server::builder()
+        let mut builder = tonic::transport::Server::builder()
             // Required: without it the HTTP/1.1 gRPC-Web path fails at the protocol
             // level while HTTP/2 keeps working (measured, `GRPC-WEB-COMPATIBILITY.md`
             // §5 caveat 1).
@@ -256,8 +272,29 @@ impl PreparedServer {
             .layer(cors_layer(settings.allowed_origins()))
             .layer(security)
             .layer(tonic_web::GrpcWebLayer::new())
-            .layer(StatusMappingLayer::new())
-            .add_service(workspace_service)
+            .layer(StatusMappingLayer::new());
+
+        // Each registered service gets the same decode cap: the limit is a property of
+        // the listener's policy, not of one service. The router is built in one place
+        // so the number of registered services stays a runtime fact.
+        let router = match (workspace_state, indexing_state) {
+            (Some(workspace), indexing) => {
+                let router = builder.add_service(
+                    workspace_server(workspace).max_decoding_message_size(decode_limit),
+                );
+                match indexing {
+                    Some(indexing) => router.add_service(
+                        indexing_server(indexing).max_decoding_message_size(decode_limit),
+                    ),
+                    None => router,
+                }
+            }
+            (None, Some(indexing)) => builder
+                .add_service(indexing_server(indexing).max_decoding_message_size(decode_limit)),
+            (None, None) => return Err(ServerError::NoServiceRegistered),
+        };
+
+        router
             .serve_with_incoming_shutdown(
                 TcpListenerStream::new(listener),
                 shutdown::requested(shutdown_receiver),

@@ -75,6 +75,7 @@ struct CoordinatorState {
     cancelled: Vec<SessionId>,
     retried: Vec<SessionId>,
     watched: Vec<(SessionId, u64)>,
+    ran: Vec<SessionId>,
 }
 
 impl FakeSessionCoordinator {
@@ -101,6 +102,11 @@ impl FakeSessionCoordinator {
     /// position it asked for.
     pub fn watched(&self) -> Vec<(SessionId, u64)> {
         self.inner.lock().unwrap().watched.clone()
+    }
+
+    /// Every `run_indexing` call that was accepted, in call order.
+    pub fn ran(&self) -> Vec<SessionId> {
+        self.inner.lock().unwrap().ran.clone()
     }
 }
 
@@ -194,6 +200,23 @@ impl SessionCoordinator for FakeSessionCoordinator {
             .filter(|session| !session.is_terminal())
             .cloned()
             .collect()
+    }
+
+    /// Record that the run was started. The fake has no pipeline, so running is a
+    /// recorded fact and the session state is left as it is: a test asserts that the
+    /// work was started, not how a run that does not exist progressed. An unknown
+    /// session is refused with the same message the real coordinator uses.
+    fn run_indexing(&self, session_id: &SessionId) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        let known = state
+            .sessions
+            .iter()
+            .any(|session| &session.id == session_id);
+        if !known {
+            return Err(PortError::new("session not found"));
+        }
+        state.ran.push(session_id.clone());
+        Ok(())
     }
 
     fn watch_session(

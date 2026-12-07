@@ -4702,3 +4702,201 @@ afterwards agree on the final state while the terminal stays its own last payloa
    already decided here.
 
 Nothing was staged, no commit, no push, no branch change.
+
+### L34 — F6b-2 executed: `IndexingService` and the streaming adapter on a real listener
+
+F6b-2 projects the F6b-1 bus onto the wire. It adds **no** protocol logic: the
+sequence, replay, lagged-resync and terminal rules stay behind
+`SessionCoordinator::watch_session`, and `architecture-application::session_event`
+remains the only session event model in the workspace. No `.proto` file was touched,
+no TypeScript was generated, `architecture-transport-grpc` acquired no dependency, and
+`architecture-application` gained none. Branch: unchanged. Nothing staged.
+
+**(a) The port method, and its two callers.**
+
+| Item | Shape |
+| --- | --- |
+| port method | `SessionCoordinator::run_indexing(&self, &SessionId) -> Result<(), PortError>` — blocking, documented as such |
+| caller 1 | `services::indexing` (`StartIndexing`, `RetryIndexing`), which calls it inside `tokio::task::spawn_blocking` so a synchronous engine never occupies an async worker |
+| caller 2 | the desktop host's background command, unchanged: it still calls `IndexingCoordinator::run_indexing` on the concrete coordinator, and the port impl delegates to that same method, so there is one engine and one behaviour |
+
+The method is on the port because the transport may not name
+`architecture-infrastructure` (S1) and, before this slice, only the host could start a
+run. `ports.rs` and the port's module doc record both callers; `IndexingCoordinator`
+implements it as `Self::run_indexing(self, id).map_err(port_error)`, the same
+translation its other six methods use.
+
+One application service was added for the workspace-scoped listing:
+`indexing_service::list_sessions_for_workspace(&AppState, &WorkspaceId)` selects one
+workspace's sessions in the coordinator's order. The RPC is workspace-scoped
+(RFC-001 §7.2) while the port lists every session, and "which sessions belong to this
+workspace" is a business rule, so it lives in the use case and not in the encoder.
+
+**(b) The adapter shape.**
+
+`WatchIndexingSession` is five steps and no state:
+
+1. validate `session_id`, convert `from_sequence` verbatim;
+2. `state.coordinator.watch_session(&id, from_sequence)` — the two rejections are
+   answered **here**, so the RPC fails and no stream exists;
+3. `mpsc::channel(1)`: the one hand-off between a blocking puller and an async stream;
+4. `spawn_blocking(move || forward(watch, sender))` — `forward` pulls in a loop and
+   `blocking_send`s each mapped event;
+5. the response stream is a three-line `tokio_stream::Stream` over the channel
+   (`WatchStream`), so no adapter type from a stream crate is named.
+
+`forward` ends on three conditions: the port's `Finished(Terminal)` (drop the sender →
+clean close), a failed `blocking_send` (the client disconnected → drop the watch, which
+removes the subscription and nothing else), and `Finished(Lagged)` (send the one status
+that is a failure, then close). The channel capacity is 1 on purpose: a client that
+stops reading must fall behind in the bus's bounded subscriber queue — where the
+documented resync lives — not in a second queue the transport invented.
+
+**(c) The oneof mapping table.**
+
+| Application payload | Proto oneof member | Fields taken from the payload |
+| --- | --- | --- |
+| `SessionEventPayload::Snapshot` | `snapshot` | `session_id`, `status`, `progress`, `warnings`, `snapshot_id` (hex), `terminal`; `sequence` from the envelope |
+| `SessionEventPayload::Delta` | `delta` | `status` (only when changed), `progress`, `snapshot_id`; `sequence` from the envelope |
+| `SessionEventPayload::Warnings` | `warnings` | `added` (each warning), `removed` (each `WarningId.0`); `sequence` from the envelope |
+| `SessionEventPayload::Terminal` | `terminal` | `status`, `snapshot_id`; `sequence` from the envelope |
+
+`IndexingEvent.sequence` and `emitted_at` come from the envelope and nowhere else, and
+every payload's own `sequence` is copied from it, so the number on the wire and the
+number the bus assigned cannot disagree. `SessionSnapshot`/`SessionDelta`/
+`SessionTerminal` in `architecture-application` deliberately carry no sequence of their
+own (L33 (a)); this is the projection that fills it.
+
+Unary conversions, all in `conversion::indexing`: session (id, workspace, config,
+progress, warnings, `started_at`, `completed_at`, `snapshot_id`), configuration
+(`language_config` as the ordered `MetadataMap`/`MetadataValue` entries), progress
+(including `eta_millis` as explicit presence, so `0` and "unknown" stay distinct),
+warnings (id, code, severity, workspace, project, file, adapter). `IndexingStatus` maps
+1:1 for the seven reachable values; `Parsing`, `Extracting`, `Resolving` and
+`BuildingGraph` map to `INDEXING_STATUS_UNSPECIFIED` because the wire enum has no
+member for them and no production path constructs them (F5 gate, RFC-002 G-07). A
+`NaN`/infinite `language_config` float is `INVALID_ARGUMENT`: the domain's floats are
+finite by construction, so the value cannot be represented and is not silently replaced.
+
+**(d) The end-condition table.**
+
+| Port outcome | Wire result | Cancellation token |
+| --- | --- | --- |
+| `WatchError::SessionNotFound` | `NOT_FOUND` + `error-code: not_found`, before any message | untouched |
+| `WatchError::SequenceOutOfRange` | `INVALID_ARGUMENT` + `error-code: invalid_argument`, before any message | untouched |
+| `WatchPoll::Finished(WatchEnd::Terminal)` | the stream closes cleanly (`OK`) | untouched |
+| `WatchPoll::Finished(WatchEnd::Lagged)` | `RESOURCE_EXHAUSTED` + `error-code: resource_exhausted` | untouched |
+
+The existing table in `error_mapping.rs` was **extended**, not duplicated:
+`session_not_found`, `session_not_readable`, `watch_status` (exhaustive on `WatchError`)
+and `watch_lagged`. No `ErrorCode` variant was added — `NOT_FOUND`,
+`INVALID_ARGUMENT` and `RESOURCE_EXHAUSTED` were already there — and no second place in
+the crate builds a `Status`. Messages are constants: neither the identifier the client
+sent nor the session's newest sequence is echoed.
+
+**(e) The live-stream fixture.**
+
+`tests/support/mod.rs` keeps `FakeCoordinator` exactly as it was — every method
+refuses, every watch is `SessionNotFound` — and adds `ScriptedCoordinator` beside it:
+sessions, one scripted event log per session, a `runs`/`cancelled`/`watched` record and
+a `lag` switch. Its `watch_session` follows the port's replay contract in the shape the
+bus implements it (L33 (h)1): `0` → the current snapshot and no replay; in range → the
+snapshot labelled `from_sequence - 1` then the contiguous events; `last + 1` → attach
+with nothing; beyond → `SequenceOutOfRange`. The fixture holds **no producer and no
+per-sequence state**, and says so in its doc: the protocol's concurrency contract is
+tested against the real bus, and what these tests pin is the projection and the
+adapter's behaviour around a disconnect, a reconnect and a lagged close.
+`Fixture::scripted` and `Harness`'s `indexing` client register both services over **one**
+`AppState`, the way the host composes them.
+
+**(f) Tests: 20 new, each with what it proves.**
+
+Unit (8, in-crate):
+
+| Test | Proves |
+| --- | --- |
+| `conversion::indexing::every_field_of_a_session_is_presented` | every session field crosses, including `eta_millis: Some(0)` and the hex snapshot id |
+| `conversion::indexing::the_envelope_copies_its_sequence_into_every_payload` | all four oneof members carry the envelope's sequence and no payload invents one |
+| `conversion::indexing::the_reachable_statuses_map_one_to_one` | seven statuses 1:1, four unreachable stages have no wire value |
+| `conversion::indexing::the_ordered_metadata_round_trips_through_the_entries` | typed metadata survives in the domain map's key order, nesting and null included |
+| `conversion::indexing::a_non_finite_metadata_float_is_refused` | a client `NaN` is `INVALID_ARGUMENT`, not a silent default |
+| `conversion::indexing::an_absent_configuration_is_the_defaults` | absent config = defaults; a present one is taken as given |
+| `conversion::indexing::request_validation_rejects_a_blank_or_nul_session_id` | only non-identifiers are refused at the transport |
+| `error_mapping::the_streaming_table_is_mapped_and_sanitised` | the four rows above, with no path, identifier or sequence in any message |
+
+Integration (12, real listener on an ephemeral loopback port, real tonic clients):
+
+| Test | Proves |
+| --- | --- |
+| `indexing_service::start_indexing_creates_the_session_and_starts_the_work` | the response carries the created session and the run reaches the coordinator port |
+| `indexing_service::get_indexing_session_presents_the_session_and_unknown_is_not_found` | field-by-field read; unknown → `NOT_FOUND`; blank → `INVALID_ARGUMENT`; no identifier echoed |
+| `indexing_service::list_indexing_sessions_is_scoped_to_the_workspace` | one workspace's terminal and active sessions, in order; empty listing is not an error |
+| `indexing_service::cancel_indexing_marks_the_session_cancelled` | cancel reaches the port and the session reads back terminal |
+| `indexing_service::retry_indexing_creates_a_new_session_and_starts_the_work` | a new identity and its own run; the retried session keeps its state |
+| `indexing_stream::a_watch_delivers_the_snapshot_the_deltas_and_the_terminal_then_closes` | opening snapshot, deltas with strictly increasing gap-free sequences, terminal, clean close; `from_sequence` forwarded verbatim |
+| `indexing_stream::a_first_watch_receives_the_current_state_and_no_replay` | `0` is the current state only, and a finished session's snapshot is `terminal` |
+| `indexing_stream::a_reconnect_with_from_sequence_resumes_without_duplicating` | replay base, no event before it resent, `last + 1` attaches with no snapshot |
+| `indexing_stream::two_concurrent_watchers_see_the_same_sequences` | two open watches, identical streams, no cross-delivery |
+| `indexing_stream::a_client_that_disconnects_leaves_the_indexing_running_and_the_session_queryable` | dropping the stream leaves the run in progress, the session queryable and nothing cancelled |
+| `indexing_stream::the_two_rejections_arrive_before_any_message` | `NOT_FOUND` / `INVALID_ARGUMENT` on the call itself, and no subscriber registered |
+| `indexing_stream::a_lagged_watch_ends_with_resource_exhausted` | queued events delivered, then `RESOURCE_EXHAUSTED`, with no cancellation |
+
+**RED observed as the intended failure:** the two integration binaries were written
+first and `cargo test -p architecture-transport-grpc --test indexing_service --test
+indexing_stream` failed with `error[E0599]: no method named with_indexing_service found
+for struct GrpcServer` (exit 101) — the service, its conversions and its registration
+were absent. **GREEN:** 66 passed, 0 failed. The two application-level tests were also
+observed RED first (`cannot find function list_sessions_for_workspace`, `no method named
+ran`, exit 101) and GREEN after the implementation. No test was weakened to pass: two
+test-code borrow errors (`progress` behind a shared reference) were fixed with
+`.as_ref()`, which is a correction to the test, not a relaxation of the check.
+
+**(g) Counts and gate.**
+
+| Package | Tests before | Tests now |
+| --- | --- | --- |
+| `architecture-application` | 16 | **18** (+2: the scoped listing, the run through the port) |
+| `architecture-infrastructure` (lib) | 135 | 135 (the port impl adds no behaviour of its own) |
+| `architecture-infrastructure` (integration) | 4 | 4 |
+| `architecture-transport-grpc` | 46 | **66** (+7 conversion, +1 error table, +5 unary RPCs, +7 stream) |
+
+| Command | Result |
+| --- | --- |
+| `cargo check -p architecture-application -p architecture-infrastructure -p architecture-transport-grpc --all-targets` | exit 0 |
+| `cargo test -p architecture-transport-grpc` | exit 0 — 66 passed, 0 failed (41 unit, 5 indexing, 7 stream, 2 lifecycle, 7 security, 4 workspace; 0 doc-tests) |
+| `cargo test -p architecture-application -p architecture-infrastructure` | exit 0 — 18 + 135 + 4 |
+| `cargo clippy -p architecture-application -p architecture-infrastructure -p architecture-transport-grpc --all-targets -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `bun run test` | exit 0 — 4 files, 28 tests |
+| `bun run typecheck` | exit 0 |
+| `bun run lint` | exit 0 |
+
+`cargo check --workspace --all-targets`, `cargo clippy --workspace` and `cargo test
+--workspace` were **not** run: the parent owns the workspace gate. The only implementors
+of `SessionCoordinator` in the tree are the infrastructure coordinator and the two test
+fakes, so the new required method cannot break a host implementor (there is none since
+F6b-1 deleted `CoordinatorAdapter`); the host's background command still resolves to the
+concrete `run_indexing`.
+
+**(h) Carried forward, recorded not hidden.**
+
+1. `architecture-application/src/lib.rs` (module doc, "a capability that the services do
+   not use — `run_indexing` …") still says `run_indexing` stays with the concrete. It is
+   now a port method. That file is outside this slice's allowed edit surfaces; the
+   sentence must be corrected where the surfaces permit it.
+2. `CancelIndexing` on an unknown identifier arrives as `INTERNAL`: the application's
+   cancel forwards the coordinator's failure as a `PortError` message, and the transport
+   may not parse a message to recover a `NOT_FOUND`. The proto specifies `NOT_FOUND`
+   only for `GetIndexingSession`, so this is left as it is rather than pre-checking the
+   session (which would be a read-then-cancel race for a status the contract does not
+   require).
+3. The stream's hand-off channel is capacity 1 and its backpressure is intentional. A
+   client that reads slowly is throttled by the bus's subscriber queue, not by the
+   transport; the end-to-end timing of a real, slow indexing run is still the host's
+   (F7) to observe.
+4. `run_indexing`'s failure on the transport path is not a wire result: it is already
+   reflected in the session state the coordinator publishes. A run started by
+   `StartIndexing` that fails reports `INDEXING_STATUS_FAILED` on the stream and in
+   `GetIndexingSession`, which is what a client observes.
+
+Nothing was staged, no commit, no push, no branch change.
