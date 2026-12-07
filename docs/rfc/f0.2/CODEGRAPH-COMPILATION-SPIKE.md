@@ -11,8 +11,31 @@
 - **Spike executed:** 2026-12-07, Linux 7.3.6 x86_64, 20 cores, 15 GB RAM,
   `CARGO_BUILD_JOBS=4` on every invocation, no command over 48 s.
 - **Status:** all three questions answered with observed output; the RocksDB claim
-  is **corrected as written**; the subset is **viable** with a mandatory build
-  recipe. Nothing committed, pushed or installed.
+  is **corrected as written**; the subset is viable with a mandatory build
+  recipe but **not adopted**: see "Decision status" below. Nothing committed,
+  pushed or installed.
+
+## Decision status — deferred, not pursued
+
+**Not pursued.** On 2026-12-07 the owner and the collaborator decided to keep the
+canonical pipeline as the only extraction path for now, and not to vendor CodeGraph.
+
+This is a product decision taken *after* this spike, not a finding of it. It does not
+contradict §2.3, which remains the build contract for the subset; it means the subset is
+not being built. The report stays as the record of what pursuing it would cost and what it
+would require, so that a later decision to revisit starts from evidence instead of from a
+fresh study.
+
+What pursuing it would cost, in this report own numbers: the §2.3 recipe becomes a build
+contract invisible in the manifest, since only a `cargo tree` check distinguishes the safe
+build from the one that compiles the vendored RocksDB C++ tree; §3 shows the minimal-subset
+framing collapsing at `parser_registry`, 32 unconditional parsers; and §4 measures the
+resolver at 0.397 s and 17 MiB over 107 files while leaving resolution quality on a
+polyglot tree unverified.
+
+The reasons specific to the decision are deliberately not recorded here. This document
+reports the evidence; the rationale behind the deferral belongs to the people who made it.
+
 ## 1. What was executed and what was only read
 
 Executed (out of tree, `CARGO_BUILD_JOBS=4`):
