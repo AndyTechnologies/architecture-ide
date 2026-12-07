@@ -4238,3 +4238,245 @@ the first: all six generated files byte-identical (`sha256sum -c` → six `OK`),
 literal `git diff --exit-code` check becomes available and correct.
 
 No commit, no push, no branch change; nothing was staged.
+
+### L32 — F6a executed: the reusable server, the security model and `WorkspaceService` end to end
+
+F6a delivers the reusable gRPC server, its security model and **one** service:
+`WorkspaceService` with its three unary RPCs. That is enough to prove the whole path —
+bind, token, origin, conversion, error mapping, shutdown — against a real listener.
+`IndexingService`, `WatchIndexingSession` and `ConfigService` are **not** implemented
+(F6b/F6c), no `.proto` file was touched, and no TypeScript was generated. Nothing
+staged, no commit, no push, no branch change. Branch: `feat/grpc-server`.
+
+**(a) The server API surface — caller-owned runtime, caller-owned shutdown.**
+
+| Item | Shape | Why it is shaped this way |
+| --- | --- | --- |
+| `server::ServerSettings` | `for_desktop()`, `with_bind_address(SocketAddr) -> Result`, `with_allowed_origins(I) -> Result`, `with_max_decoding_message_size(usize) -> Result`, `with_request_timeout(Duration) -> Result`, plus accessors | one infallible desktop constructor; every other setter validates and reports `SettingsError` instead of correcting silently. No `Default`, no public field, so an unvalidated address/origin/limit cannot exist |
+| `server::GrpcServer` | `new(settings)`, `with_workspace_service(AppState)`, `async prepare() -> Result<PreparedServer, ServerError>` | the composition point: settings plus the registered service set. F6b/F6c register theirs with the same call |
+| `server::PreparedServer` | `endpoint() -> ServerEndpoint`, `shutdown_handle() -> ShutdownHandle`, `async serve() -> Result<(), ServerError>` | `prepare` **binds the listener first** and reads back the OS-assigned port, so the endpoint and credential can be handed to a frontend before serving. `serve` is a plain future: the caller provides the runtime, so this crate owns no `tokio::Runtime` |
+| `server::ServerEndpoint` | `address()`, `uri()` (`http://127.0.0.1:<port>`), `token()` | the two facts a host publishes to its own WebView |
+| `server::ShutdownHandle` | `shutdown()` (idempotent, any thread) | a `watch` edge; dropping the handle is **not** a shutdown request, and a request already made is observed by a late waiter |
+| `server::ServerToken` | `generate()`, `credential() -> Option<&str>`, `bearer() -> Option<String>`, `verify_bearer(Option<&str>)`, `verify_credential(&str)`, `is_valid()`, `invalidate()` | cloning shares one validity flag, so the server invalidating its copy invalidates every clone an endpoint handed out. `Debug` is `ServerToken(<redacted>)`; there is no `Display` and no serde impl |
+| `server::ServerError` | `NoServiceRegistered`, `Bind(io::Error)`, `Token(TokenError)`, `Transport(tonic::transport::Error)` | a server with no service is refused at `prepare`, not served as an `UNIMPLEMENTED` endpoint |
+
+Layer order inside `serve`, outermost first, each with its measurement in (b):
+request timeout → CORS → explicit Host/Origin/token guard → `GrpcWebLayer` → status
+mapper (`OutOfRange` → `RESOURCE_EXHAUSTED`) → registered services.
+
+**(b) Each security control, tied to the measurement that justifies it.**
+
+| Control | Implementation | Measurement it answers |
+| --- | --- | --- |
+| loopback + ephemeral port | `ServerSettings::for_desktop` binds `127.0.0.1:0`; `with_bind_address` refuses `0.0.0.0`, any non-loopback address and any fixed port with `NonLoopbackAddress`/`FixedPort` | `S-1`, threats `T1`/`T2`; a fixed port is scannable and squattable, a public bind is reachable from the network (`LOCAL-SERVER-SECURITY.md` §2) |
+| bearer token | 32 bytes from `getrandom` (OS CSPRNG), lower-case hex (64 chars, URL-safe, no padding), compared with a non-early-exiting XOR/OR fold through `std::hint::black_box`, invalidated on stop | `S-2`/`S-3`; the spike observed `code=16` for a missing and a wrong token. Hex avoids a base64 dependency and keeps a fixed length for the comparison |
+| explicit Host check | `Host` header (HTTP/1.1) **or** URI authority (HTTP/2) must equal the bound `127.0.0.1:<port>`; otherwise `PERMISSION_DENIED` | `S-4`, threats `T3`/`T6`: rebinding and virtual-host tricks. Checked in a middleware that sees the URI, because an h2 request has no `Host` header and an interceptor could not read `:authority` |
+| explicit Origin check | a present `Origin` must be in the explicit allowlist; otherwise `PERMISSION_DENIED`. Absence is allowed: it is the native gRPC path the spike exercised, and the token still applies | the measured fact that CORS does **not** reject server-side: with `origin: http://evil.example` the preflight and the POST both returned `200`, only without an allow header (`GRPC-WEB-COMPATIBILITY.md` §2 G-6, §6). This check is the rejection control; the CORS layer is not |
+| CORS | `tower_http` `CorsLayer` outside `GrpcWebLayer`: exact origin echo, `POST,OPTIONS`, `content-type,authorization,x-grpc-web,x-user-agent,grpc-timeout`, exposes `grpc-status,grpc-message,grpc-status-details-bin`, **no wildcard, no credentials** | without the layer preflight returned `HTTP/1.1 400` and every WebView fetch failed with `TypeError Load failed` (G-6); the header/method/expose lists are the ones that worked |
+| `accept_http1(true)` | set on the builder | removing it made HTTP/1.1 gRPC-Web fail at the protocol level while HTTP/2 kept working (§5 caveat 1); both transports were re-proved on one port by `native_grpc_and_grpc_web_share_one_listener` |
+| decoded message cap | `max_decoding_message_size` (default and ceiling 4 MiB, lowered in tests); the overrun `OutOfRange` (11) is rewritten to `RESOURCE_EXHAUSTED` (8) + `error-code: resource_exhausted` by the status-mapping layer | `S-10` and the spike's `request_bytes=4194304 … code=OutOfRange code_num=11`; the observed code was **not** `RESOURCE_EXHAUSTED`, so the mapping had to be explicit |
+| request timeout | a hand-written layer returning `DEADLINE_EXCEEDED` (4) + `error-code: deadline_exceeded`, rather than tonic's bare `TimeoutExpired` whose client-visible rendering was never measured | `ERROR-BOUNDARIES.md` §3.1 `Timeout → DEADLINE_EXCEEDED / deadline_exceeded` |
+| sanitised errors | one conversion point (`error_mapping.rs`); every message is a constant | `S-11`, `ERROR-BOUNDARIES.md` §4: no path, no RON, no source chain, no backtrace |
+| token invalidation on stop | a `TokenLifecycle` guard invalidates on any exit of `serve` (clean, error, or dropped future); `Drop` of `PreparedServer` covers prepare-without-serve | `S-12`/`S-13`: a captured endpoint must expire; the test asserts the credential stops verifying in process memory, not merely that the socket closed |
+
+**Not a control:** CORS is not authorization or authentication, the token is not user
+authentication (§3.1), and CSP is a WebView restriction (F7 owns `csp`/`devCsp`). A
+same-user process with memory-read access is out of scope, as §3.2 records.
+
+**(c) The error mapping table, as implemented.**
+
+| Source | gRPC status | `error-code` | Message |
+| --- | --- | --- | --- |
+| `ApplicationError::NotFound` | `NOT_FOUND` | `not_found` | `resource not found` |
+| `ApplicationError::InvalidState` | `FAILED_PRECONDITION` | `failed_precondition` | `invalid state` |
+| `ApplicationError::Port` (adapter failure) | `INTERNAL` | `internal` | `internal error` |
+| transport validation (blank/NUL path, empty id) | `INVALID_ARGUMENT` | `invalid_argument` | `invalid argument: <field>` |
+| missing/malformed/wrong credential | `UNAUTHENTICATED` | `unauthenticated` | `invalid or missing bearer token` |
+| foreign `Origin` / foreign `Host` | `PERMISSION_DENIED` | `permission_denied` | `origin not allowed` / `host not allowed` |
+| decoded message above the cap | `RESOURCE_EXHAUSTED` | `resource_exhausted` | `request message exceeds the configured size limit` |
+| request timeout | `DEADLINE_EXCEEDED` | `deadline_exceeded` | `deadline exceeded` |
+
+The application match is exhaustive, so a new `ApplicationError` variant cannot compile
+without a mapping decision; there is no "unknown becomes INTERNAL" fallback to hide
+one. `CANCELLED`, `UNAVAILABLE` and the rest of the proto `ErrorCode` vocabulary are
+deliberately **not** in the Rust enum yet: no operation in this slice produces them,
+and a code is added with its producer (F6b/F6c), never in advance.
+
+**(d) Dependencies added, each justified by what it does that nothing else does.**
+
+| Crate | Version (resolved) | What it does here |
+| --- | --- | --- |
+| `tonic-web` | 0.14.9 | translates gRPC-Web on the same listener; the spike proved the WebView path does not exist without it |
+| `tower-http` (`cors`) | 0.7.1 | the CORS layer the spike proved mandatory; its `cors` feature is the only part used |
+| `tower` | 0.5.3 | `Layer`/`Service`, which the two hand-written middleware layers implement; tonic's builder consumes tower layers, so the traits are the extension point |
+| `tokio` | 1.54.1 | the bound `TcpListener`, the `watch` shutdown edge and `time::timeout` in the timeout layer. The **runtime** is still the caller's: no `Runtime::new`, no `#[tokio::main]` in the crate |
+| `tokio-stream` (`net`) | 0.1.19 | adapts the already-bound listener into the incoming stream `serve_with_incoming_shutdown` consumes, which is what lets `prepare` bind first |
+| `http` | 1.6.0 | the middleware signatures are `http::Request`/`Response`/`HeaderValue`, so the crate must name the types it implements against |
+| `getrandom` | 0.3.4 | 32 bytes from the OS CSPRNG; nothing else in the workspace produces unpredictable bytes, and a userspace PRNG is not a credential |
+| `architecture-domain` | path | the recorded amendment (e) |
+
+Rejected: `base64` (hex is URL-safe and dependency-free), `subtle` (the fold is three
+lines and is documented at the point of use; adding a crate for it would not change the
+comparison), `axum`/`hyper` directly (tonic's transport owns the HTTP server),
+`rand` (it would pull a userspace PRNG in front of the OS CSPRNG for no gain).
+
+`cargo tree -p architecture-transport-grpc --depth 1 -e normal`:
+
+```text
+architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
+├── architecture-application v0.1.0
+├── architecture-domain v0.1.0          # the amendment in (e)
+├── architecture-models v0.1.0
+├── getrandom v0.3.4
+├── http v1.6.0
+├── prost v0.14.6
+├── prost-types v0.14.6
+├── tokio v1.54.1
+├── tokio-stream v0.1.19
+├── tonic v0.14.9
+├── tonic-prost v0.14.9
+├── tonic-web v0.14.9
+├── tower v0.5.3
+└── tower-http v0.7.1
+```
+
+**Absent, verified by the command above:** `architecture-infrastructure` (absolute
+prohibition, unchanged), `tauri` (absolute prohibition, unchanged), `petgraph`, `ron`,
+`rayon`, and any parser. Domain is present by the amendment below and for no other
+reason. Note recorded rather than hidden: `architecture-models` remains a declared
+edge because the RFC-001 §6.2 table names it, but F6a's conversions go proto ↔ domain
+directly and no `models` DTO is consumed by this crate yet; it becomes real when the
+graph/streaming DTO surface is used (F6b+), or it is removed with a recorded reason if
+that never happens.
+
+**(e) The domain-edge amendment, recorded not hidden.**
+
+The RFC edge table lists only application and models for this crate, and S1/S8 say
+"never domain". F6a cannot honour that: `architecture-application`'s public surface is
+domain typed (`workspace_service::open_workspace` returns
+`architecture_domain::Workspace`, takes a `PathBuf`, and `close_workspace` takes a
+`&WorkspaceId`), so the conversion module must name `Workspace`, `WorkspaceId`,
+`ProjectId`, `IgnoreConfig` and `Timestamp`. The alternative — re-exporting domain
+types through `architecture-models` — was rejected because it would keep the import
+path looking clean while the dependency stayed real, which is the opposite of what the
+gates are for.
+
+Recorded in `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 (target table row, forbidden-edge
+bullet superseded in place, new amendment table) and §4 command 2 (expected output).
+The prohibitions that **do not** change: no `architecture-infrastructure`, no `tauri`,
+no repository/file/clock access from this crate.
+
+**(f) Tests: 46, each with what it proves.**
+
+Unit (33, in-crate):
+
+| Test | Proves |
+| --- | --- |
+| `server::settings::for_desktop_binds_loopback_on_an_ephemeral_port` | the desktop constructor is `127.0.0.1:0` with the measured default limit/timeout and an explicit origin list |
+| `server::settings::a_public_or_fixed_bind_address_is_refused` | `0.0.0.0`, two private/lab addresses and `127.0.0.1:50051` are refused with typed errors; loopback v6 is still loopback |
+| `server::settings::the_origin_allowlist_must_be_explicit` | `*`, an empty list and five non-origin strings are refused; duplicates collapse |
+| `server::settings::the_decode_limit_is_capped_at_the_measured_value` | 1 KiB and 4 MiB accepted, 0 and 4 MiB+1 refused |
+| `server::settings::a_zero_timeout_is_refused` | zero refused, positive accepted |
+| `server::token::a_token_is_64_hex_characters_and_unique_per_instance` | 32 CSPRNG bytes → 64 lower-case hex chars, two instances differ |
+| `server::token::only_the_exact_bearer_credential_verifies` | exact bearer accepted (scheme case-insensitive); missing, empty, scheme-less, other scheme, one byte different and one byte short all rejected |
+| `server::token::the_credential_never_appears_in_debug_output` | `Debug` is `<redacted>` and contains neither the credential nor its prefix |
+| `server::token::invalidation_is_shared_and_final` | invalidating one clone invalidates all; no credential, no bearer, no verification afterwards |
+| `server::shutdown::{a_shutdown_request_completes_the_wait, a_late_waiter_observes_the_request, dropping_the_handle_does_not_stop_the_server}` | the shutdown edge is idempotent, not racy, and a dropped handle is not a request |
+| `error_mapping::the_application_error_table_is_mapped_and_sanitised` | the three application variants map to the table's status/token and their own messages (which contain paths) never appear |
+| `error_mapping::transport_rejections_carry_their_allowlisted_code` | every transport-level rejection carries the allowlisted token |
+| `error_mapping::every_code_token_is_lowercase_ascii` | the tokens are the proto enum's lower-cased names |
+| `middleware::security::{only_the_bound_authority_is_an_acceptable_host, an_unexpected_origin_is_refused_and_absence_is_the_native_path, the_token_is_required_in_bearer_form, the_host_is_checked_before_the_token}` | the guard's three checks and their order, in both host-carrying forms |
+| `middleware::status_mapping::{an_out_of_range_failure_becomes_resource_exhausted, every_other_status_is_preserved, a_successful_response_is_untouched}` | the rewrite is narrow: only `OutOfRange` changes, the limit is not echoed, metadata survives |
+| `middleware::timeout::an_expired_request_becomes_deadline_exceeded` | a request that never answers becomes `DEADLINE_EXCEEDED` (4) + `deadline_exceeded`, using a never-completing inner service |
+| `middleware::cors::the_layer_is_built_from_an_explicit_origin_list` | the layer consumes the validated list, never a wildcard |
+| `conversion::{a_domain_instant_becomes_seconds_and_nanos, an_absent_instant_stays_absent}` | millisecond → `Timestamp` is exact, including 999 ms; absence stays absence |
+| `conversion::workspace::{a_workspace_is_presented_field_by_field, a_listing_preserves_the_application_order, request_validation_rejects_blank_and_nul_but_not_a_real_path}` | every proto field is filled from the domain value, ordering is preserved, and only non-values are rejected |
+| `generated::*` (4, from F5) | the generated surface is still intact |
+
+Integration (13, real listener on an ephemeral loopback port, real tonic client):
+
+| Test | Proves |
+| --- | --- |
+| `workspace_service::the_three_workspace_rpcs_round_trip_against_fakes` | `OpenWorkspace`, `ListWorkspaces`, `CloseWorkspace` end to end: ids, paths, projects, ignore rules, `created_at`/`last_indexed_at` presence, idempotent close, close empties the listing, clean shutdown |
+| `workspace_service::reopening_the_same_root_returns_the_registered_workspace` | the reopen path works over the wire and discovers once |
+| `workspace_service::transport_level_validation_rejects_before_the_use_case_runs` | a blank root and an empty id are `INVALID_ARGUMENT` **and** the application is never called |
+| `workspace_service::an_application_failure_is_sanitised_before_it_crosses_the_boundary` | an adapter message containing `/secret/workspace/config.ron` reaches the client as `INTERNAL` / `internal` / `internal error` |
+| `security::a_missing_token_is_unauthenticated` | `UNAUTHENTICATED` + `unauthenticated` |
+| `security::a_wrong_token_is_unauthenticated` | wrong 64-byte value, one-byte mutation and a non-bearer scheme all `UNAUTHENTICATED` |
+| `security::a_foreign_origin_is_permission_denied_by_an_explicit_check` | a foreign origin is `PERMISSION_DENIED` **before the service runs** (no root resolved), while the allowed origin reaches it |
+| `security::a_foreign_host_is_permission_denied` | HTTP/1.1 with `Host: evil.example` → `grpc-status: 7`; the bound host passes on the same listener |
+| `security::a_grpc_web_call_over_http1_succeeds_with_the_cors_layer` | preflight echoes the exact origin, names POST/OPTIONS and the gRPC-Web headers, allows no credentials; a foreign-origin preflight still returns 200 with no allow header (the measured CORS behaviour); the actual POST returns 200 with `access-control-allow-origin` echoed and `grpc-status:0` in the trailer frame |
+| `security::a_foreign_origin_over_http1_is_refused_before_the_service` | the same refusal on the gRPC-Web path, so the explicit check is not native-only |
+| `security::native_grpc_and_grpc_web_share_one_listener` | native HTTP/2 and gRPC-Web HTTP/1.1 on one port, one process |
+| `lifecycle::an_oversized_request_is_mapped_to_resource_exhausted` | a request above a lowered cap is `RESOURCE_EXHAUSTED` + `resource_exhausted`, never `OutOfRange`, and never reaches the application |
+| `lifecycle::shutdown_releases_the_port_invalidates_the_token_and_leaves_no_task` | after shutdown: `serve` returned `Ok`, the credential no longer verifies in process memory, the socket refuses, the port can be bound again, and live task count returns to the pre-server baseline |
+
+**RED observed as the intended failure:** the integration tests were written first and
+`cargo test -p architecture-transport-grpc` failed to compile with
+`error[E0432]: unresolved import architecture_transport_grpc::server` (exit 101) —
+the whole server/service/middleware surface was absent. GREEN after implementation: 46
+passed, 0 failed (33 + 2 + 7 + 4). No test was weakened to pass: the gRPC-Web body
+assertion was corrected from `grpc-status: 0` to the wire's `grpc-status:0` (the trailer
+frame's exact bytes, observed in the raw response), which is a fix to the expectation,
+not a relaxation of the check.
+
+**Three mutation observations, so the controls are proven load-bearing rather than
+merely present.** Each was applied, the focused tests run, and the code restored:
+
+1. `check_origin` changed to always `Ok`: both origin tests fail — the foreign-origin
+   request is served with `grpc-status: 0`, exactly the measured CORS behaviour.
+2. `accept_http1(false)`: the gRPC-Web test fails with
+   `ConnectionReset` on the HTTP/1.1 request, while the native tests keep passing.
+3. The configured CORS layer replaced with a bare `CorsLayer::new()`: the preflight
+   test fails on the missing exact-origin echo.
+
+**(g) Gate.**
+
+| Command | Result |
+| --- | --- |
+| `cargo check --workspace --all-targets` | exit 0 |
+| `cargo test -p architecture-transport-grpc` | exit 0 — **46 passed**, 0 failed (33 unit, 2 lifecycle, 7 security, 4 workspace; 0 doc-tests) |
+| `cargo test -p architecture-domain -p architecture-ir -p architecture-models -p architecture-application -p architecture-infrastructure` | exit 0 — 204 passed, 0 failed (14 + 40 + 119 + 4 + 14 + 13 across the binaries) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `bun run test` | exit 0 — 4 files, 28 tests |
+| `bun run typecheck` | exit 0 |
+| `bun run lint` | exit 0 |
+| `cargo tree -p architecture-transport-grpc --depth 1 -e normal` | as printed in (d); no `architecture-infrastructure`, no `tauri`, no `petgraph`, no `ron` |
+
+`cargo test --workspace` was deliberately **not** run: the parent owns it.
+
+**(h) Deliberately absent.**
+
+* **No health service.** Nothing in this workspace consumes one, so adding
+  `tonic-health` would be an unused endpoint and a dependency with no consumer. F7 adds
+  it when the host has a real readiness check.
+* **No `IndexingService`, no `WatchIndexingSession`, no `ConfigService`.** F6b/F6c. The
+  proto declares them and the server accepts their registration; answering
+  `UNIMPLEMENTED` today is honest, and no stub service was written.
+* **No nested runtime, no signal handling, no environment reads.** The host supplies
+  the runtime and the shutdown trigger (F7 wires window-close/`SIGTERM`).
+* **No TLS, no second listener.** The spike proved one listener serves both transports;
+  a second listener would be a second policy (`LOCAL-SERVER-SECURITY.md` §6).
+
+**(i) Risks and open items carried forward.**
+
+1. **The request timeout is unit-tested against a never-completing inner service, not
+   against the listener.** No operation in F6a can be made slow without inventing a
+   delay, and a blocking application call would not yield to a timer inside the same
+   task. The layer's mapping is proven; the end-to-end timing is F6b's, with a real
+   streaming/indexing operation.
+2. **`architecture-models` is declared but not consumed by F6a** (see (d)). It is
+   kept because the edge table names it; removed with a recorded reason if it never
+   gains a consumer.
+3. **The `Host` check accepts loopback by exact bound authority only.** `localhost:<port>`
+   is refused. That is the strict reading of S-4; if F7's WebView is observed to send
+   `localhost`, the allowlist is extended there with that observation.
+4. **No token rotation while the process lives** (§6 of the security document). A new
+   token per server instance in tests shows the per-instance property; rotation is
+   deferred and must keep S-2/S-3.
+5. **Token stack hygiene**: the raw 32 bytes are cleared after hex encoding, but the
+   hex string is never zeroized (no `zeroize` dependency was added). The threat is a
+   same-user memory reader, which is out of scope per §3.2.
+
+No commit, no push, no branch change; nothing was staged.

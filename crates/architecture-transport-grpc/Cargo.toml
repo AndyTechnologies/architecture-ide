@@ -6,6 +6,15 @@ edition.workspace = true
 [dependencies]
 architecture-application = { path = "../architecture-application" }
 architecture-models = { path = "../architecture-models" }
+# **Amended edge (F6, log entry L32).** The RFC-001 §6.2 edge table lists only
+# `architecture-application` and `architecture-models` for this crate. The conversion
+# module must name the domain vocabulary because application's public surface is
+# domain typed: `workspace_service::open_workspace` returns
+# `architecture_domain::Workspace`, and a proto request cannot become a
+# `PathBuf`/`WorkspaceId` without naming those types. The edge is recorded in
+# `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 and in the task log (L32). The absolute
+# prohibitions stand: no infrastructure, no `tauri`.
+architecture-domain = { path = "../architecture-domain" }
 # The runtime side of the protobuf family. The versions are the ones ADR-032 records
 # as observed in the F0.2 spike and the ones this workspace resolves (F5 log entry
 # L29); kept identical to `tonic-prost-build` below, because generated code compiled
@@ -14,6 +23,27 @@ prost.workspace = true
 prost-types.workspace = true
 tonic.workspace = true
 tonic-prost.workspace = true
+# The gRPC-Web half of the same listener. The spike proved one listener serves native
+# gRPC over HTTP/2 and gRPC-Web over HTTP/1.1 only with this layer present.
+tonic-web.workspace = true
+# Server runtime: the bound listener, the graceful-shutdown signal and the incoming
+# stream tonic serves. No nested runtime: the caller runs `PreparedServer::serve`.
+tokio.workspace = true
+tokio-stream.workspace = true
+# The middleware layers' three trait dependencies: `Layer`/`Service` (tonic's builder
+# consumes tower layers), the CORS layer (mandatory — see `middleware/cors.rs`) and
+# the HTTP request/header types the guard inspects.
+tower.workspace = true
+tower-http.workspace = true
+http.workspace = true
+# The bearer token's only entropy source.
+getrandom.workspace = true
+
+[dev-dependencies]
+# The integration tests start the server on an ephemeral loopback port and connect a
+# real tonic client, so they need the runtime the host would supply plus raw socket
+# I/O for the HTTP/1.1 gRPC-Web cases.
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "io-util"] }
 
 [build-dependencies]
 # Compiles `proto/architecture/v1/*.proto` into `OUT_DIR` (see `build.rs`). `protoc`
