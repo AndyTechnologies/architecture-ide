@@ -17,6 +17,9 @@ blake3 = { workspace = true }
 chrono = { workspace = true }
 directories = { workspace = true }
 ignore = { workspace = true }
+# The graph backend the product decided on (`docs/rfc/f0.2/PETGRAPH-EVALUATION.md`
+# §6): `StableGraph`, because `Graph` silently re-points stored handles on removal.
+petgraph = { workspace = true }
 rayon = { workspace = true }
 ron = { workspace = true }
 serde = { workspace = true }

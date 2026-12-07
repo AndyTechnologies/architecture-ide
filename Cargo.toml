@@ -26,6 +26,13 @@ rayon = "1.10"
 toml = "0.8"
 serde_yaml = "0.9"
 tempfile = "3.8"
+# The graph backend is a product decision, not a convenience crate: the F0.2
+# evaluation compared `Graph` and `StableGraph` against this repository contract and
+# chose `StableGraph` on observed behaviour (`docs/rfc/f0.2/PETGRAPH-EVALUATION.md`
+# §3.2/§3.3, verdict in §6). It was resolved as 0.8.3 by that out-of-tree spike and
+# 0.8.3 is what this workspace resolves too (F3 log entry L26). Only
+# `architecture-infrastructure` may name it.
+petgraph = "0.8.3"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 # Moved from the host manifest (`apps/desktop/src-tauri/Cargo.toml` since slice 1.7):

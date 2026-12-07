@@ -3225,3 +3225,171 @@ correctness for that backend, the real-fixture corpus, index-space compaction po
 and any projection API (RFC-005). Nothing in F2 pre-empts them; the only F2 surface F3
 must honour is that `snapshot` stays the single encoding point and the suite stays
 backend-agnostic.
+
+### L26 — F3 executed: the Petgraph backend over `StableGraph`, proved by the same 18-function suite and by Legacy/Petgraph equivalence
+
+F3 adds the second `ArchitectureGraphRepository` backend and the comparison that makes
+the abstraction real: the same Level A suite proves both, and a new integration test
+proves the two hold identical logical content and encode byte-identically. Legacy, the
+domain contract and the suite's assertions were **not** modified, and no backend
+selector was added — choosing between the two belongs to the composition root (a later
+slice). Nothing staged, no commit, no push.
+
+**(a) The dependency, and why it earns its place.**
+
+`petgraph` is the first third-party dependency added since the refactor started, and it
+is added because the product decided on this backend, not because it is convenient.
+`docs/rfc/f0.2/PETGRAPH-EVALUATION.md` §6 is that decision and §3.2/§3.3 are the
+evidence: with `petgraph::Graph`, one node removal swap-removed a survivor and silently
+re-pointed 3 of 6 stored edge handles at *different* edges, and `remove_edge` through a
+stale handle removed an edge nobody requested (it returned `Some(1004)`); with
+`StableGraph` the same call returned `None` and changed nothing. The dependency is
+declared once in `[workspace.dependencies]` in the root `Cargo.toml` and referenced by
+`crates/architecture-infrastructure/Cargo.toml`; no other member may name it (S1).
+
+**Resolved version: `petgraph 0.8.3`** — read from the workspace `Cargo.lock` after the
+resolution, not copied from the spike, and it happens to agree with the spike's
+`0.8.3`. Features are the crate defaults, which is what the spike observed:
+`graphmap`, `matrix_graph`, `stable_graph`, `std` enabled; `serde`, `serde-1`,
+`serde_derive`, `rayon`, `quickcheck`, `dot_parser`, `generate`, `unstable`, `all`
+disabled. No feature is enabled by this workspace, so the backend uses `stable_graph`
+from the default set (`cargo add --dry-run --package architecture-infrastructure
+petgraph`: "Adding petgraph v0.8.3", exit 0).
+
+**(b) File layout.**
+
+| Path | Role |
+| --- | --- |
+| `graph/petgraph/mod.rs` | crate-private module, doc comment only; no item is exported |
+| `graph/petgraph/index_mapping.rs` | `IndexMapping`: `BTreeMap<NodeId, NodeIndex>` + `BTreeMap<EdgeId, EdgeIndex>` |
+| `graph/petgraph/petgraph_graph.rs` | `PetgraphGraph`: `StableGraph<ArchitectureNode, ArchitectureEdge>` + `IndexMapping` + workspace |
+| `graph/repositories/petgraph_repository.rs` | `PetgraphGraphRepository`: the trait, one `RwLock`, 20 tests |
+| `tests/petgraph_equivalence.rs` | the cross-backend comparison and permutation test (4 tests) |
+
+`graph/mod.rs` now declares `pub(crate) mod petgraph` beside `pub(crate) mod legacy`;
+`graph/repositories/mod.rs` re-exports `PetgraphGraphRepository` beside
+`LegacyGraphRepository` with **no default**. `graph/petgraph` is crate-private for the
+reason S3 gives: `NodeIndex`/`EdgeIndex` are an implementation detail and appear in no
+public signature.
+
+**(c) How `index_mapping` maintains itself.**
+
+Insert on add, delete on removal, nothing else — and the evaluation is the recorded
+justification, cited in the module comment rather than re-litigated. Two rules are
+enforced in code:
+
+1. **Insert on add**: `upsert_node`/`insert_edge` call `insert_node`/`insert_edge` only
+   after `StableGraph::add_node`/`add_edge` returned the index.
+2. **Delete on removal**: `remove_node` deletes the node entry and one edge entry per
+   incident edge it collected; `remove_edge` deletes the edge entry; both fire before
+   the graph call that vacates the slot, so no entry ever outlives its element.
+3. **Reinsertion**: `StableGraph` reuses the freed slot (§3.4), so an identifier that is
+   removed and re-added maps to the reused index. Because the old entry was deleted, the
+   new insertion simply overwrites nothing and no stale index can survive; the
+   `upsert_node`/`insert_edge` paths also check liveness (`node_weight`/`edge_weight`)
+   before trusting a stored index, which is the belt-and-braces rule §7 asks for.
+4. **No rebuild path exists.** There is no `rebuild_indices`, no O(V+E) repair and no
+   `REPAIR B`; the backend keeps its own adjacency end to end. That is the difference
+   the evaluation measured (local patch: 0 of 8 inconsistent on `StableGraph`, O(V+E)
+   rebuild required on `Graph`) and the reason the Legacy shape was not copied.
+
+`replace_with` builds the replacement natively in one pass: `from_batch` adds nodes to a
+fresh `StableGraph` in batch order while filling the mapping, then resolves edges
+against that mapping. No `ArchitectureGraph` is materialised and no `BTreeMap` of
+content is filled, so the batch path does not round-trip through the Legacy shape. On
+rejection the half-built `StableGraph` is dropped, so a rejected batch writes nothing.
+
+**(d) The same 18 suite functions, unchanged, against both backends.**
+
+`contract_suite.rs` was not touched. All 18 functions —
+`empty_graph`, `lifecycle`, `unknown_handles_are_rejected`,
+`handles_are_repository_scoped`, `isolated_nodes`,
+`upsert_node_is_insert_then_update`, `edge_lifecycle`, `cycles_and_parallel_edges`,
+`every_edge_kind`, `orphan_endpoint_is_rejected`,
+`remove_node_returns_removed_incident_edges`, `replace_with_reports_the_diff`,
+`replace_with_is_atomic`, `batch_validation`,
+`snapshot_is_insertion_order_independent`, `reads_are_owned_values`,
+`verify_reports_inconsistent_content`, `index_consistency_after_many_operations` — ran
+unchanged against `PetgraphGraphRepository`, one `#[test]` each, exactly as they run
+against `LegacyGraphRepository`. None of them needed a change, so the Petgraph backend
+required no contract defect to report. The two rules a suite cannot express are pinned
+beside the backend again, the same way as for Legacy:
+`petgraph_repository_is_an_object_safe_send_sync_contract` and
+`poisoned_lock_maps_to_typed_error` (writer panics holding the lock; a later read, an
+operation, a `create` and a `drop_graph` each report `Poisoned`).
+
+Lock discipline is identical to Legacy: reads clone under a read lock,
+`replace_with` builds off-lock and swaps under a write lock, and both lock helpers map
+poison to `GraphRepositoryError::Poisoned` with no `unwrap`. Handle tokens are minted
+from a process-wide `AtomicU64` that starts at `1 << 32`; the Legacy backend's counter
+starts at 1, so the two backends' token ranges are disjoint by construction and a handle
+is still refused by every repository that did not issue it, including the other backend
+(`a_handle_from_one_backend_is_rejected_by_the_other` asserts both directions).
+
+**(e) Equivalence and permutation results (`tests/petgraph_equivalence.rs`, 4 tests).**
+
+| Test | What it proves |
+| --- | --- |
+| `identical_content_encodes_byte_identically_in_both_backends` | 8 nodes / 12 edges (all six kinds, a parallel pair, a cycle, a self-referential `Contains`) encode to identical `ron` bytes through both backends |
+| `insertion_order_permutations_produce_one_snapshot_on_both_backends` | four build orders — forward, reversed, and two deterministic xorshift permutations — give one identical snapshot per backend and the same snapshot across backends |
+| `churn_produces_the_same_trace_in_both_backends` | the same scripted sequence (inserts, counts, snapshot, `remove_node` returning incident edges, per-edge reads, reinsertion into the freed slot, endpoint change, `edges_of_kind` for every kind, `verify`, a `replace_with` batch and its unchanged repeat, `remove_edge`, the two `NotFound`s, final snapshot) produces an identical 36-entry trace in both backends: same returned values, same counts, same `verify`, same snapshot bytes after every step |
+| `a_handle_from_one_backend_is_rejected_by_the_other` | each backend refuses the other's handle with `InvalidHandle` and still opens its own |
+
+The permutation test is the one that matters: the evaluation observed raw
+`edges_directed` order and `algo::toposort` order changing with insertion order (§3.7),
+so a backend that let library order reach the encoding would fail it. Neither does.
+
+**(f) Index containment, by grep, quoted.**
+
+```text
+$ grep -rn "NodeIndex\|EdgeIndex" --include="*.rs" crates apps | grep -v "^crates/architecture-infrastructure/"
+(no output; grep exit 1)
+$ grep -rln "NodeIndex\|EdgeIndex" --include="*.rs" crates/architecture-infrastructure
+crates/architecture-infrastructure/src/graph/petgraph/index_mapping.rs
+crates/architecture-infrastructure/src/graph/petgraph/mod.rs
+crates/architecture-infrastructure/src/graph/petgraph/petgraph_graph.rs
+crates/architecture-infrastructure/src/lib.rs
+```
+
+Every hit is inside `crates/architecture-infrastructure`, and every one is in a
+crate-private module or a doc comment (`lib.rs` names them in prose only). No
+`NodeIndex`/`EdgeIndex` appears in a public signature: `PetgraphGraph` and
+`IndexMapping` are `pub(crate)`, and `PetgraphGraphRepository` speaks only in domain
+identifiers.
+
+**(g) Tests, per crate.**
+
+| Crate | Before | After | New |
+| --- | --- | --- | --- |
+| `architecture-domain` | 40 | **40** | 0 (the contract was not touched) |
+| `architecture-infrastructure` | 96 | **123** (119 lib + 4 integration) | 27: the 18 suite functions, the object-safety/Send/Sync check, the poison test, 3 `index_mapping` unit tests, 4 equivalence tests |
+| Workspace total | 191 | **218** (parent owns the full run) | 27 |
+
+Test-first: the 27 tests were written before the implementation, against an
+`IndexMapping`/`PetgraphGraph` skeleton whose methods were `todo!()`. Observed RED:
+`cargo test -p architecture-infrastructure petgraph` → "21 failed; 2 passed" over the
+lib tests (the two that passed never reach storage) and
+`cargo test -p architecture-infrastructure --test petgraph_equivalence` → "0 passed; 4
+failed", every failure `not yet implemented` in `index_mapping.rs:44`. The
+implementation then turned all 27 green.
+
+**(h) Gate, every command from the repository root, each run against the final tree.**
+
+| Command | Result |
+| --- | --- |
+| `cargo check --workspace --all-targets` | exit 0, `Finished dev profile` |
+| `cargo test -p architecture-infrastructure` | exit 0: lib **119 passed**, integration **4 passed**, 0 failed |
+| `cargo test -p architecture-domain` | exit 0: **40 passed**, 0 failed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0, no warnings |
+| `cargo fmt --all -- --check` | exit 0 |
+
+`cargo test --workspace` was deliberately not run: it belongs to the parent. No
+dependency mutation beyond adding `petgraph`, no installer and no destructive command was
+run; the only lockfile change is the one `cargo` made for `petgraph 0.8.3`.
+
+**(i) Left for the following slices.** Backend selection (composition root), the real
+fixture corpus for equivalence (S11's `tests/fixtures/` note: the 11 trees have no Rust
+consumer yet and building graphs from them needs an analyzer that does not exist),
+`GraphDiff` consumption by the application layer, index-space compaction policy
+(tombstones are unbounded by design; §9.2 of the evaluation still stands), and any
+projection API (RFC-005).

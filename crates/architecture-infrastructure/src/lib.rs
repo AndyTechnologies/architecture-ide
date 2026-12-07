@@ -6,8 +6,11 @@
 //! implements contracts defined above it and is selected by the host.
 //!
 //! Permitted dependency direction: `architecture-domain` and `architecture-ir`, and
-//! the third-party crates the adapters genuinely need (`ignore`, `blake3`, `rayon`,
-//! `ron`, `toml`, `serde_json`, `serde_yaml`, `directories`, `chrono`, `thiserror`).
+//! the third-party crates the adapters genuinely need (`ignore`, `blake3`, `petgraph`,
+//! `rayon`, `ron`, `toml`, `serde_json`, `serde_yaml`, `directories`, `chrono`,
+//! `thiserror`). `petgraph` is the graph backend the product decided on, not a
+//! convenience crate (`docs/rfc/f0.2/PETGRAPH-EVALUATION.md` §6); it is named only by
+//! `graph::petgraph`, so no `NodeIndex`/`EdgeIndex` reaches a public signature.
 //! `architecture-models` is deliberately not declared: no module here names a DTO
 //! type, so the edge was removed as unused (L20) instead of being carried as a
 //! dependency-graph defect. It does **not** depend on
@@ -24,8 +27,11 @@
 //! where the modules they test now live.
 //!
 //! `graph` is the first adapter of the `ArchitectureGraphRepository` business
-//! contract that `architecture-domain` declares. `graph::legacy` is crate-private
-//! ordered storage; `graph::repositories` is the public adapter surface; and
+//! contract that `architecture-domain` declares. `graph::legacy` and
+//! `graph::petgraph` are crate-private storage (ordered `BTreeMap` content and
+//! `StableGraph`); `graph::repositories` is the public adapter surface, exposing both
+//! `LegacyGraphRepository` and `PetgraphGraphRepository` with no default, because
+//! selecting a backend is the composition root's decision; and
 //! `graph::contract_suite` is the reusable Level A suite every backend must satisfy,
 //! which is why it names the trait and never a storage type.
 
