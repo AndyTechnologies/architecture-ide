@@ -23,7 +23,11 @@
 //! Each port declares only what [`application`] calls. A capability that the
 //! services do not use — `run_indexing`, the manifest registry, the shared thread
 //! pool — stays with the concrete the composition root wires, because declaring it
-//! here would create an abstraction with no real consumer.
+//! here would create an abstraction with no real consumer. The one method whose
+//! consumer is outside this crate is [`ports::SessionCoordinator::watch_session`]:
+//! the streaming transport serves `WatchIndexingSession` from it, and
+//! [`session_event`] exists to give that method a vocabulary the layers below can
+//! speak without a runtime and a wire format.
 //!
 //! The layer was one 523-line `src-tauri/src/application/mod.rs` in the host before
 //! F1 slice 1.6. It moved here with its item names unchanged, and the crate root
@@ -36,8 +40,13 @@ mod testing;
 pub mod application;
 pub mod error;
 pub mod ports;
+pub mod session_event;
 
 pub use application::{
     AppState, config_service, graph_service, indexing_service, workspace_service,
 };
 pub use error::ApplicationError;
+pub use session_event::{
+    SessionDelta, SessionEvent, SessionEventPayload, SessionSnapshot, SessionTerminal,
+    SessionWatch, WarningBatch, WatchEnd, WatchError, WatchPoll,
+};

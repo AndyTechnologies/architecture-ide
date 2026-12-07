@@ -4,7 +4,10 @@ use crate::error::AppError;
 use crate::filesystem;
 use crate::hashing;
 use crate::ignore::WorkspaceIgnore;
+use crate::session_bus::SessionBus;
 use crate::walker::{self, ClassifiedFile, DiscoveryDiagnostic};
+use architecture_application::ports::{PortError, SessionCoordinator};
+use architecture_application::session_event::{SessionWatch, WatchError};
 use architecture_domain::{
     AnalysisWarning, CancellationToken, IndexingConfig, IndexingProgress, IndexingSession,
     IndexingStatus, ManifestRegistry, SessionId, Severity, SnapshotId, SourceSnapshot, Timestamp,
@@ -244,6 +247,12 @@ pub struct IndexingCoordinator {
     sessions: Arc<RwLock<HashMap<SessionId, IndexingSession>>>,
     /// Per-session cooperative cancellation tokens
     tokens: Arc<RwLock<HashMap<SessionId, CancellationToken>>>,
+    /// The event bus every session transition is published into, so a watcher sees
+    /// the run as it happens instead of only its final snapshot. It is deliberately
+    /// separate from `sessions`: the bus owns sequencing, replay and fan-out, and
+    /// holds its own copy of the state every event describes, so a watch never has
+    /// to read the session map to build a snapshot.
+    bus: SessionBus,
     /// Shared Rayon thread pool
     thread_pool: &'static rayon::ThreadPool,
     /// Manifest registry shared with workspace discovery
@@ -276,9 +285,19 @@ impl IndexingCoordinator {
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             tokens: Arc::new(RwLock::new(HashMap::new())),
+            bus: SessionBus::new(),
             thread_pool: &GLOBAL_THREAD_POOL,
             manifest_registry,
         }
+    }
+
+    /// The event bus this coordinator publishes into.
+    ///
+    /// Exposed so a watcher can be opened against the same bus the run writes to,
+    /// and so a composition root can hand the bus to the transport without going
+    /// through the coordinator's own API.
+    pub fn session_bus(&self) -> &SessionBus {
+        &self.bus
     }
 
     /// Start a new indexing session for a workspace.
@@ -311,6 +330,10 @@ impl IndexingCoordinator {
             IndexingSession::new(new_session_id(started_at), workspace_id, config, started_at);
         let session_id = session.id.clone();
 
+        // Register before the map insertion is observable to anyone else: the bus's
+        // creation snapshot is the session's sequence 1, so a watch opened as soon
+        // as this call returns already has a complete state and a position.
+        self.bus.register(&session, started_at);
         sessions.insert(session_id.clone(), session);
         self.tokens
             .write()
@@ -340,6 +363,11 @@ impl IndexingCoordinator {
         }
         if !session.is_terminal() {
             session.cancel(current_timestamp());
+            // The cancellation is a state transition like any other, so it is
+            // published: a watcher must be able to observe the cancelled terminal
+            // even when nobody is watching (§9).
+            let published = session.clone();
+            self.bus.publish(&published, current_timestamp());
         }
 
         Ok(())
@@ -353,6 +381,10 @@ impl IndexingCoordinator {
     pub fn remove_session(&self, session_id: &SessionId) -> bool {
         let removed = self.sessions.write().unwrap().remove(session_id).is_some();
         self.tokens.write().unwrap().remove(session_id);
+        // The event record goes with the session, and any watch on it ends. The
+        // cancellation token is untouched: removing a record is bookkeeping, not
+        // cancellation (§9).
+        self.bus.remove(session_id);
         removed
     }
 
@@ -614,7 +646,8 @@ impl IndexingCoordinator {
     /// Update session status and message.
     ///
     /// A terminal status is never overwritten, so cancelling a running session
-    /// cannot be undone by a late progress update.
+    /// cannot be undone by a late progress update. The resulting state is published
+    /// into the bus, which is where a watcher observes it.
     pub(crate) fn update_session_status(
         &self,
         session_id: &SessionId,
@@ -628,6 +661,8 @@ impl IndexingCoordinator {
             }
             session.progress.status = status;
             session.progress.message = message;
+            let published = session.clone();
+            self.bus.publish(&published, current_timestamp());
         }
         Ok(())
     }
@@ -644,11 +679,17 @@ impl IndexingCoordinator {
                 return Ok(());
             }
             session.progress = progress;
+            let published = session.clone();
+            self.bus.publish(&published, current_timestamp());
         }
         Ok(())
     }
 
     /// Update entire session, preserving a terminal status.
+    ///
+    /// The state that is published is the one the map now holds, not the argument: a
+    /// caller that passes a stale clone cannot make the event stream disagree with
+    /// `get_session`.
     fn update_session(
         &self,
         session_id: &SessionId,
@@ -662,6 +703,9 @@ impl IndexingCoordinator {
             return Ok(());
         }
         sessions.insert(session_id.clone(), session);
+        if let Some(published) = sessions.get(session_id).cloned() {
+            self.bus.publish(&published, current_timestamp());
+        }
         Ok(())
     }
 
@@ -682,4 +726,55 @@ impl IndexingCoordinator {
     pub fn manifest_registry(&self) -> &ManifestRegistry {
         &self.manifest_registry
     }
+}
+
+/// The indexing coordinator as the application's [`SessionCoordinator`] port.
+///
+/// The coordinator implements the port directly instead of the desktop host
+/// wrapping it in a pass-through adapter: a second type whose every method forwards
+/// one call adds an indirection with no behaviour, and the F6b-1 brief removed the
+/// host's `CoordinatorAdapter` for exactly that reason. The only thing the port
+/// shape changes is the error type, which is translated here with the message kept
+/// verbatim so no behaviour or wording drifts.
+impl SessionCoordinator for IndexingCoordinator {
+    fn start_session(
+        &self,
+        workspace_id: WorkspaceId,
+        config: IndexingConfig,
+    ) -> Result<SessionId, PortError> {
+        Self::start_session(self, workspace_id, config).map_err(port_error)
+    }
+
+    fn cancel_session(&self, session_id: &SessionId) -> Result<(), PortError> {
+        Self::cancel_session(self, session_id).map_err(port_error)
+    }
+
+    fn retry_session(&self, session_id: &SessionId) -> Result<SessionId, PortError> {
+        Self::retry_session(self, session_id).map_err(port_error)
+    }
+
+    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession> {
+        Self::get_session(self, session_id)
+    }
+
+    fn list_sessions(&self) -> Vec<IndexingSession> {
+        Self::list_sessions(self)
+    }
+
+    fn list_active_sessions(&self) -> Vec<IndexingSession> {
+        Self::list_active_sessions(self)
+    }
+
+    fn watch_session(
+        &self,
+        session_id: &SessionId,
+        from_sequence: u64,
+    ) -> Result<Box<dyn SessionWatch>, WatchError> {
+        self.bus.watch(session_id, from_sequence)
+    }
+}
+
+/// Turn a layer error into the port's error, keeping its message verbatim.
+fn port_error(error: AppError) -> PortError {
+    PortError::new(error.to_string())
 }

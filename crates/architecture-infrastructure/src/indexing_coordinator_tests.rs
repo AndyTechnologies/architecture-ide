@@ -13,7 +13,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
-    fn setup_test_workspace() -> (TempDir, PathBuf) {
+    pub(super) fn setup_test_workspace() -> (TempDir, PathBuf) {
         let temp_dir = TempDir::new().unwrap();
         let root = temp_dir.path().to_path_buf();
 
@@ -452,7 +452,7 @@ mod tests {
         assert!(session.progress.total_files > 512);
     }
 
-    fn setup_large_workspace(file_count: usize) -> (TempDir, PathBuf) {
+    pub(super) fn setup_large_workspace(file_count: usize) -> (TempDir, PathBuf) {
         let temp_dir = TempDir::new().unwrap();
         let root = temp_dir.path().to_path_buf();
 
@@ -646,7 +646,7 @@ mod tests {
         (temp_dir, root)
     }
 
-    fn quick_config() -> IndexingConfig {
+    pub(super) fn quick_config() -> IndexingConfig {
         IndexingConfig {
             max_file_size: 8,
             ..IndexingConfig::default()
@@ -1011,5 +1011,224 @@ mod tests {
 
         // Should be different
         assert_ne!(session1, session2);
+    }
+}
+
+#[cfg(test)]
+mod session_stream_tests {
+    use super::tests::{quick_config, setup_large_workspace, setup_test_workspace};
+    use crate::indexing_coordinator::IndexingCoordinator;
+    use architecture_application::ports::SessionCoordinator;
+    use architecture_application::session_event::{
+        SessionEvent, SessionEventPayload, SessionWatch, WatchEnd, WatchPoll,
+    };
+    use architecture_domain::IndexingConfig;
+    use std::path::PathBuf;
+    use tempfile::TempDir;
+
+    fn workspace_id(root: &std::path::Path) -> architecture_domain::WorkspaceId {
+        architecture_domain::WorkspaceId::from_path(root)
+    }
+
+    fn pull_one(watch: &mut dyn SessionWatch) -> SessionEvent {
+        match watch.pull() {
+            WatchPoll::Event(event) => event,
+            other => panic!("expected an event, got {other:?}"),
+        }
+    }
+
+    /// Drain a watch that has already ended.
+    fn drain_ended(watch: &mut dyn SessionWatch) -> (Vec<SessionEvent>, WatchEnd) {
+        let mut events = Vec::new();
+        loop {
+            match watch.pull() {
+                WatchPoll::Event(event) => events.push(event),
+                WatchPoll::Finished(end) => return (events, end),
+            }
+        }
+    }
+
+    /// The coordinator emits into the bus: a run is observable while it happens, its
+    /// sequences are contiguous, it ends with one terminal payload, and the newest
+    /// event describes exactly the state `get_session` holds.
+    #[test]
+    fn test_run_indexing_publishes_the_whole_run_into_the_bus() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root): (TempDir, PathBuf) = setup_test_workspace();
+        let session_id = coordinator
+            .start_session(workspace_id(&root), IndexingConfig::default())
+            .unwrap();
+
+        // Open the watch before the run starts: the stream must carry the run, not
+        // only its final snapshot.
+        let mut watch = coordinator
+            .watch_session(&session_id, 0)
+            .expect("a started session is watchable");
+        let opening = pull_one(&mut *watch);
+        assert!(matches!(opening.payload, SessionEventPayload::Snapshot(_)));
+
+        coordinator.run_indexing(&session_id).unwrap();
+
+        let (events, end) = drain_ended(&mut *watch);
+        assert_eq!(end, WatchEnd::Terminal, "a completed run closes the stream");
+        assert!(
+            !events.is_empty(),
+            "the run must publish its progress, not only its final state"
+        );
+
+        // Gap-free and strictly increasing from the opening snapshot onwards.
+        let mut expected = opening.sequence;
+        for event in &events {
+            expected += 1;
+            assert_eq!(
+                event.sequence, expected,
+                "every published event advances the sequence by exactly one"
+            );
+        }
+
+        // A status change travelled as a delta, never as a snapshot that would
+        // replace the watcher's state mid-run.
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, SessionEventPayload::Delta(_)))
+        );
+
+        let session = coordinator.get_session(&session_id).unwrap();
+        let terminal = events.last().unwrap();
+        assert!(terminal.payload.is_terminal());
+        match &terminal.payload {
+            SessionEventPayload::Terminal(terminal) => {
+                assert_eq!(
+                    terminal.status,
+                    architecture_domain::IndexingStatus::Completed
+                );
+                assert_eq!(terminal.snapshot_id, session.snapshot_id);
+            }
+            other => panic!("the last event must be the terminal payload, got {other:?}"),
+        }
+
+        // The bus's own state and the coordinator's session map must not drift: the
+        // newest snapshot is the session.
+        let mut current = coordinator.watch_session(&session_id, 0).unwrap();
+        let snapshot = pull_one(&mut *current);
+        assert_eq!(
+            snapshot.sequence, terminal.sequence,
+            "nothing may be published after the terminal payload"
+        );
+        match &snapshot.payload {
+            SessionEventPayload::Snapshot(state) => {
+                assert!(state.terminal);
+                assert_eq!(state.status, session.progress.status);
+                assert_eq!(state.progress, session.progress);
+                assert_eq!(state.warnings, session.warnings);
+                assert_eq!(state.snapshot_id, session.snapshot_id);
+            }
+            other => panic!("expected the newest snapshot, got {other:?}"),
+        }
+    }
+
+    /// §9 (a) and ST-9: disconnecting the observer is not cancelling the work.
+    #[test]
+    fn test_dropping_a_watch_does_not_cancel_the_indexing() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root): (TempDir, PathBuf) = setup_test_workspace();
+        let session_id = coordinator
+            .start_session(workspace_id(&root), IndexingConfig::default())
+            .unwrap();
+
+        let watch = coordinator.watch_session(&session_id, 0).unwrap();
+        drop(watch);
+        assert_eq!(coordinator.session_bus().subscriber_count(&session_id), 0);
+
+        // The run still finishes, publishes its snapshot and reports the same state it
+        // always did.
+        coordinator.run_indexing(&session_id).unwrap();
+
+        let session = coordinator.get_session(&session_id).unwrap();
+        assert!(session.is_terminal());
+        assert_eq!(
+            session.progress.status,
+            architecture_domain::IndexingStatus::Completed
+        );
+        assert!(
+            session.snapshot_id.is_some(),
+            "a run nobody watched still publishes its snapshot"
+        );
+        assert_eq!(coordinator.session_bus().subscriber_count(&session_id), 0);
+    }
+
+    /// §9 (b) and ST-9: `CancelIndexing` reaches the cancelled terminal state with
+    /// zero observers attached, and reconnecting shows it without reopening it.
+    #[test]
+    fn test_cancelling_with_no_observers_reaches_the_terminal_state() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root): (TempDir, PathBuf) = setup_test_workspace();
+        let session_id = coordinator
+            .start_session(workspace_id(&root), IndexingConfig::default())
+            .unwrap();
+        assert_eq!(coordinator.session_bus().subscriber_count(&session_id), 0);
+
+        coordinator.cancel_session(&session_id).unwrap();
+
+        let mut watch = coordinator.watch_session(&session_id, 0).unwrap();
+        let (events, end) = drain_ended(&mut *watch);
+        assert_eq!(end, WatchEnd::Terminal);
+        assert_eq!(events.len(), 1, "a finished session replays its state once");
+        match &events[0].payload {
+            SessionEventPayload::Snapshot(state) => {
+                assert!(state.terminal);
+                assert_eq!(state.status, architecture_domain::IndexingStatus::Cancelled);
+                assert_eq!(
+                    state.snapshot_id, None,
+                    "a cancelled run publishes no snapshot id"
+                );
+            }
+            other => panic!("expected the terminal snapshot, got {other:?}"),
+        }
+
+        // Reconnecting does not reopen the cancelled session.
+        let mut again = coordinator.watch_session(&session_id, 0).unwrap();
+        let (replayed, end) = drain_ended(&mut *again);
+        assert_eq!(end, WatchEnd::Terminal);
+        assert_eq!(replayed.len(), 1);
+    }
+
+    /// §7 rule 5 and ST-7 at the coordinator level: a run over many files finishes
+    /// while a watcher that never pulls is attached, and that watcher is closed as
+    /// lagged instead of stalling the pipeline.
+    #[test]
+    fn test_the_run_completes_while_a_watcher_never_pulls() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root): (TempDir, PathBuf) = setup_large_workspace(400);
+        let session_id = coordinator
+            .start_session(workspace_id(&root), quick_config())
+            .unwrap();
+
+        // The watcher never pulls: every publish must land in a bounded queue and be
+        // dropped, resynced or closed, never awaited.
+        let mut watch = coordinator.watch_session(&session_id, 0).unwrap();
+        coordinator.run_indexing(&session_id).unwrap();
+
+        let session = coordinator.get_session(&session_id).unwrap();
+        assert_eq!(
+            session.progress.status,
+            architecture_domain::IndexingStatus::Completed,
+            "a stalled observer must not stop the run"
+        );
+
+        let (events, end) = drain_ended(&mut *watch);
+        assert_eq!(
+            end,
+            WatchEnd::Lagged,
+            "the stalled watcher is closed with the lagged end the transport reports as \
+             RESOURCE_EXHAUSTED"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, SessionEventPayload::Snapshot(_))),
+            "the stalled watcher still receives its one resync snapshot"
+        );
     }
 }

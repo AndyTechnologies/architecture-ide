@@ -30,6 +30,7 @@ use architecture_application::AppState;
 use architecture_application::ports::{
     PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
 };
+use architecture_application::session_event::{SessionWatch, WatchError};
 use architecture_domain::{
     IgnoreConfig, IndexingConfig, IndexingSession, ProjectId, ProjectRef, SessionId, Timestamp,
     Workspace, WorkspaceId,
@@ -226,6 +227,21 @@ impl SessionCoordinator for FakeCoordinator {
 
     fn list_active_sessions(&self) -> Vec<IndexingSession> {
         Vec::new()
+    }
+
+    /// Every session this fake knows about is missing, because it owns none — the
+    /// same reason `get_session` answers `None`. A watch fake that yielded an
+    /// opening snapshot would be asserting a session state the fake never holds, so
+    /// the honest answer here is the rejection the real bus reports for an unknown
+    /// id; the bus itself is tested in `architecture-infrastructure`.
+    fn watch_session(
+        &self,
+        session_id: &SessionId,
+        _from_sequence: u64,
+    ) -> Result<Box<dyn SessionWatch>, WatchError> {
+        Err(WatchError::SessionNotFound {
+            session_id: session_id.clone(),
+        })
     }
 }
 
