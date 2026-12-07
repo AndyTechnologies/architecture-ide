@@ -32,6 +32,7 @@ use architecture_infrastructure::error::AppError;
 use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
 use architecture_infrastructure::manifest::register_default_adapters;
 use architecture_infrastructure::workspace_discovery::WorkspaceDiscoveryService;
+use architecture_transport_grpc::server::{GrpcServer, ServerSettings};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -88,6 +89,33 @@ pub fn build() -> AppComposition {
         state,
         coordinator,
         manifest_registry,
+    }
+}
+
+/// The transport settings the desktop host serves with.
+///
+/// Loopback, an OS-assigned ephemeral port, the explicit desktop origin allowlist, the
+/// measured decode cap and the request timeout — all of it validated by the transport's
+/// own constructor (`S7`/`S12`). The host never builds a `ServerSettings` by hand, so a
+/// public bind or a fixed port cannot reach the listener from here.
+pub fn transport_settings() -> ServerSettings {
+    ServerSettings::for_desktop()
+}
+
+impl AppComposition {
+    /// The gRPC server over this composition's one application state.
+    ///
+    /// This is the only place that assembles the transport: the server takes the
+    /// services, the host takes the server (F7). The three services share one
+    /// `AppState`, because a process has one workspace registry, one coordinator and one
+    /// pair of configuration stores; a second state would be a second of each, and the
+    /// application's cross-scope and session tests are written against exactly that one
+    /// state.
+    pub fn grpc_server(&self, settings: ServerSettings) -> GrpcServer {
+        GrpcServer::new(settings)
+            .with_workspace_service(self.state.clone())
+            .with_indexing_service(self.state.clone())
+            .with_config_service(self.state.clone())
     }
 }
 

@@ -3,13 +3,15 @@
 //! (`core::`), the DTOs (`architecture_models`), the application services and the
 //! managed state the commands take (`architecture_application`), the layer error
 //! the commands return (`error::`), the object graph the application ports are
-//! satisfied by (`composition::`) and the host-side statistics scaffold
-//! (`legacy_statistics::`).
+//! satisfied by (`composition::`), the host bootstrap that starts the local server and
+//! publishes its endpoint to the WebView (`bootstrap::`) and the host-side statistics
+//! scaffold (`legacy_statistics::`).
 //!
 //! > **Nota:** Los comandos Tauri actúan como adaptadores entre la comunicación IPC
 //! > y la lógica de Rust. No contienen los algoritmos principales; estos residen en
 //! > `core::summarize` y son testeables independentemente de Tauri.
 
+pub mod bootstrap;
 mod commands;
 pub mod composition;
 mod core;
@@ -53,9 +55,17 @@ pub fn run() {
     // background indexing task drives.
     let composition = composition::build();
 
-    tauri::Builder::default()
-        .manage(composition.state)
-        .manage(composition.coordinator)
+    let app = tauri::Builder::default()
+        .manage(composition.state.clone())
+        .manage(composition.coordinator.clone())
+        // The host side of F7: start the loopback server, publish its endpoint to this
+        // process's own WebView, and register the window with the guards that keep the
+        // credential out of any other page. `composition` is moved in because setup
+        // runs once and is the only place that may build the server.
+        .setup(move |app| {
+            bootstrap::install(app, &composition)?;
+            Ok(())
+        })
         .invoke_handler(generate_handler![
             calculate_statistics,
             open_workspace,
@@ -71,8 +81,17 @@ pub fn run() {
             get_project_config,
             save_project_config
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running tauri application");
+
+    app.run(|app_handle, event| {
+        // The one exit edge: stop the server, drain it within a bounded deadline and
+        // leave no task behind. The handle lives in managed state, so it is still
+        // reachable here and is not dropped with a local scope.
+        if let tauri::RunEvent::Exit = event {
+            bootstrap::shutdown(app_handle);
+        }
+    });
 }
 
 // Tests unitarios de integración del handler (compilan pero no se ejecutan
