@@ -33,6 +33,13 @@ This register summarizes the product decisions approved for architecture-ide v1.
 | ADR-027 | One process-global Rayon pool is shared by every indexing session | Accepted (Phase 1) | `once_cell::sync::Lazy` + `num_cpus::get()`; sessions never create their own pool, so worker use stays bounded and `IndexingCoordinator` instances are interchangeable. |
 | ADR-028 | The backend crate has no direct Tokio dependency | Accepted (Phase 1) | Removed `tokio`; shared state uses `std::sync::RwLock`, CPU work uses Rayon, and Tauri's `async_runtime` is used only at the command boundary. Tokio remains a transitive Tauri dependency. |
 | ADR-029 | Snapshot identity covers the full snapshot manifest | Accepted (Phase 1) | `SnapshotId::from_manifest` hashes workspace, normalised paths, content hashes, classification, admission, config hash, analyzer version, adapter versions and schema version; timestamps/sizes/modified times stay metadata only. |
+| ADR-030 | ArchitectureGraph is a domain value object and ArchitectureGraphRepository is the single polymorphic contract; no trait for the graph itself | Proposed | Legacy and Petgraph repositories are interchangeable; petgraph indices never leave infrastructure. |
+| ADR-031 | Layered Cargo workspace with a domain that cannot depend on Tauri or gRPC; adapters depend on ports | Proposed | Five library crates plus a desktop host; dependency direction is verified by cargo tree gates. |
+| ADR-032 | gRPC over Protocol Buffers as the business transport, with protobuf generated from a single proto source for Rust and TypeScript | Proposed | Tauri IPC stops carrying business operations; protoc is an external build requirement. |
+| ADR-033 | gRPC-Web as the WebView transport, served by the same single listener as native gRPC | Proposed | One listener serves both transports; accept_http1 and a CORS layer are both mandatory, and CORS is not authorization. |
+| ADR-034 | Local gRPC server binds loopback only with an ephemeral port and a per-process token, validating Origin and Host explicitly | Proposed | The embedded core is not reachable from the network or from a foreign origin; shutdown invalidates the credential. |
+
+**Register convention:** this register owns the ADR sequence. From ADR-030 onward a tracked ADR file and its register row share the same identifier one to one, while the older file-backed ADRs 001..007 each cover several register rows.
 
 ## Deferred or provisional implementation decisions
 
