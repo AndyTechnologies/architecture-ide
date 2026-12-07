@@ -11,31 +11,37 @@
 //! `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3). It must never depend on
 //! `architecture-infrastructure` or on `tauri`, nor on `petgraph` or a parser.
 //!
-//! # What F6a delivers
+//! # What F6a and F6b deliver
 //!
 //! | Module | Contents |
 //! | --- | --- |
 //! | [`server`] | [`server::ServerSettings`], [`server::GrpcServer::prepare`], [`server::PreparedServer::serve`], [`server::ShutdownHandle`], [`server::ServerToken`] |
 //! | [`generated`] | the messages and service stubs compiled from `proto/architecture/v1/` |
-//! | [`services`] | [`services::workspace`], the `WorkspaceService` implementation |
-//! | [`conversion`] | protobuf ↔ application values, and the transport-level validators |
+//! | [`services`] | [`services::workspace`] (`WorkspaceService`) and [`services::indexing`] (`IndexingService`, including the one server stream) |
+//! | [`conversion`] | protobuf ↔ application values, the streaming envelope projection, and the transport-level validators |
 //! | [`error_mapping`] | the one place a `tonic::Status` is built, with its `error-code` metadata |
 //!
 //! # The whole path, proved on a real listener
 //!
 //! The integration tests start the server on an ephemeral loopback port and connect
-//! a real tonic client. They cover the three `WorkspaceService` RPCs round-tripping
-//! against in-process fakes, a missing and a wrong token (`UNAUTHENTICATED`), a
-//! foreign `Origin` and a foreign `Host` (`PERMISSION_DENIED`), gRPC-Web over
-//! HTTP/1.1 including its preflight on the same listener as native HTTP/2, the
-//! message-size cap mapped to `RESOURCE_EXHAUSTED`, and a shutdown that releases the
-//! port, invalidates the token and leaves no task behind.
+//! a real tonic client. They cover the three `WorkspaceService` RPCs and the five
+//! unary `IndexingService` RPCs round-tripping against in-process fakes, a
+//! `WatchIndexingSession` stream carrying an opening snapshot, its deltas and its
+//! terminal, its two rejections arriving before any message, a reconnect resuming
+//! without duplicating, two concurrent watchers, a client that disconnects without
+//! cancelling the run, a lagged close ending in `RESOURCE_EXHAUSTED`, a missing and a
+//! wrong token (`UNAUTHENTICATED`), a foreign `Origin` and a foreign `Host`
+//! (`PERMISSION_DENIED`), gRPC-Web over HTTP/1.1 including its preflight on the same
+//! listener as native HTTP/2, the message-size cap mapped to `RESOURCE_EXHAUSTED`, and
+//! a shutdown that releases the port, invalidates the token and leaves no task behind.
 //!
 //! # What it does not deliver, on purpose
 //!
-//! * No `IndexingService`, no `WatchIndexingSession` and no `ConfigService`: F6b and
-//!   F6c. The proto already declares them; a server that answers `UNIMPLEMENTED` for
-//!   them is honest, and their registration is one call away.
+//! * No `ConfigService`: F6c. The proto already declares it; a server that answers
+//!   `UNIMPLEMENTED` for it is honest, and its registration is one call away.
+//! * No streaming protocol of its own: `WatchIndexingSession` adapts the application's
+//!   watch port onto the wire and owns no sequence, no replay, no buffer and no lag
+//!   policy. Those live behind the port, where the state is.
 //! * No health service: nothing in this workspace consumes one, and an unused
 //!   endpoint is the abstraction the project forbids (`S12`, RFC-001 §2).
 //! * No runtime and no signal handling: the host supplies both, which is what lets a

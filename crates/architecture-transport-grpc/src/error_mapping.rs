@@ -17,6 +17,7 @@
 //! the wire.
 
 use architecture_application::ApplicationError;
+use architecture_application::session_event::WatchError;
 use tonic::metadata::{MetadataMap, MetadataValue};
 use tonic::{Code, Status};
 
@@ -157,9 +158,57 @@ pub fn deadline_exceeded() -> Status {
     status(ErrorCode::DeadlineExceeded, "deadline exceeded")
 }
 
+/// The session identifier names no session the server holds.
+///
+/// The message is a constant: the identifier the client sent is not echoed, because
+/// a failure message is not a place to reflect client input back at it.
+pub fn session_not_found() -> Status {
+    status(ErrorCode::NotFound, "indexing session not found")
+}
+
+/// A session the use case just created could not be read back.
+///
+/// This is a server inconsistency, not a client error: the only way to reach it is a
+/// coordinator that loses a session between creating it and reading it.
+pub fn session_not_readable() -> Status {
+    status(ErrorCode::Internal, "internal error")
+}
+
+/// The two conditions `WatchIndexingSession` reports **before** the first message
+/// (`docs/rfc/f0.2/STREAMING-PROTOCOL.md` §6, §11).
+///
+/// The mapping is exhaustive on the watch error on purpose: a third condition cannot
+/// compile without a decision here, the same way [`application_status`] handles a new
+/// application variant. The message for an out-of-range position is a constant and
+/// does not echo the session's newest sequence: a client that asked for a position it
+/// cannot have learns the rule, not the server's state.
+pub fn watch_status(error: &WatchError) -> Status {
+    match error {
+        WatchError::SessionNotFound { .. } => session_not_found(),
+        WatchError::SequenceOutOfRange { .. } => status(
+            ErrorCode::InvalidArgument,
+            "from_sequence is beyond the session's last sequence",
+        ),
+    }
+}
+
+/// The watch was closed because the subscriber did not drain its queue (§7).
+///
+/// This is the one end of a stream that is a failure: an orderly terminal end closes
+/// the stream with `OK`, while a lagged close is `RESOURCE_EXHAUSTED`. Neither touches
+/// the session's cancellation token — disconnecting an observer is not cancelling the
+/// work (§9).
+pub fn watch_lagged() -> Status {
+    status(
+        ErrorCode::ResourceExhausted,
+        "the subscription fell behind and was closed",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use architecture_application::session_event::WatchError;
 
     fn code_of(status: &Status) -> Option<String> {
         status
@@ -252,6 +301,55 @@ mod tests {
             assert_eq!(status.code(), expected_code);
             assert_eq!(code_of(&status).as_deref(), Some(expected_token));
         }
+    }
+
+    /// The streaming table's rows: the two rejections that arrive before the first
+    /// message, and the one end that is a failure.
+    #[test]
+    fn the_streaming_table_is_mapped_and_sanitised() {
+        let missing = WatchError::SessionNotFound {
+            session_id: architecture_domain::SessionId::from_string("sess-1".to_string()),
+        };
+        let out_of_range = WatchError::SequenceOutOfRange {
+            requested: 9,
+            last_sequence: 3,
+        };
+
+        let cases = [
+            (watch_status(&missing), Code::NotFound, "not_found"),
+            (
+                watch_status(&out_of_range),
+                Code::InvalidArgument,
+                "invalid_argument",
+            ),
+            (session_not_found(), Code::NotFound, "not_found"),
+            (session_not_readable(), Code::Internal, "internal"),
+            (
+                watch_lagged(),
+                Code::ResourceExhausted,
+                "resource_exhausted",
+            ),
+        ];
+
+        for (status, expected_code, expected_token) in cases {
+            assert_eq!(status.code(), expected_code);
+            assert_eq!(code_of(&status).as_deref(), Some(expected_token));
+            assert!(
+                !status.message().contains('/'),
+                "no path may cross the boundary: {}",
+                status.message()
+            );
+        }
+
+        assert!(
+            !watch_status(&out_of_range).message().contains('9')
+                && !watch_status(&out_of_range).message().contains('3'),
+            "the message states the rule and does not echo the server's position"
+        );
+        assert!(
+            !watch_status(&missing).message().contains("sess-1"),
+            "the message is a constant, not the identifier the client sent"
+        );
     }
 
     /// The code strings are the proto enum names lower-cased: that identity is what

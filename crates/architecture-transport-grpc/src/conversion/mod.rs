@@ -23,6 +23,7 @@
 //! canonicalised is the application's decision — the transport must not duplicate
 //! it, and the tests prove a refused request never reaches the use case.
 
+pub mod indexing;
 pub mod workspace;
 
 use architecture_domain::Timestamp;
