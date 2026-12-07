@@ -272,7 +272,7 @@ architecture-ide/
 - [`docs/rfc/RFC-002-canonical-ir.md`](docs/rfc/RFC-002-canonical-ir.md) — IR canónico, identidad y procedencia. Estado: Proposed.
 - [`docs/rfc/RFC-SERIES-MAP.md`](docs/rfc/RFC-SERIES-MAP.md) — mapa de la serie de RFCs, dependencias y propiedad de cada tema.
 - [`docs/bible/decisions/`](docs/bible/decisions/) — ADRs, incluidos ADR-030 a ADR-034 del refactor actual.
-- [`docs/ENGRAM.md`](docs/ENGRAM.md) — memoria del proyecto con Engram: el workflow, la regla de sincronización obligatoria, el checklist de PR y las reglas de privacidad.
+- [`docs/ENGRAM.md`](docs/ENGRAM.md) — memoria del proyecto con Engram: el workflow de sincronización, el checklist de PR y las reglas de privacidad. El store (`.engram/`) no se versiona.
 - [`docs/codegraph-vendored-subset.md`](docs/codegraph-vendored-subset.md) — estudio de diseño sobre vendorizar un subconjunto de CodeGraph en lugar de forkearlo; atañe al trabajo de frontends de lenguaje y todavía no está adoptado.
 
 ---
@@ -285,7 +285,7 @@ El split del workspace en capas está hecho: seis crates, un solo lockfile en la
 
 ## Contribuir
 
-Abrí un issue o un pull request con un caso concreto y su evidencia: un workspace, una entrada, el resultado observado y el esperado. Los RFC están en estado Proposed, así que una crítica al diseño que nombre el documento y la sección es más útil que una opinión general. No hay CLA ni gobernanza formal: la revisión es técnica y se apoya en los tests. Si cambiás comportamiento, agregá el test que lo cubre y actualizá la documentación que lo describe. La memoria del proyecto se versiona en `.engram/` y se mantiene sincronizada: un pull request sin el sync al día llega a revisión sin el contexto en el que se tomó la decisión. El workflow exacto, el checklist de PR y las reglas de privacidad están en [`docs/ENGRAM.md`](docs/ENGRAM.md).
+Abrí un issue o un pull request con un caso concreto y su evidencia: un workspace, una entrada, el resultado observado y el esperado. Los RFC están en estado Proposed, así que una crítica al diseño que nombre el documento y la sección es más útil que una opinión general. No hay CLA ni gobernanza formal: la revisión es técnica y se apoya en los tests. Si cambiás comportamiento, agregá el test que lo cubre y actualizá la documentación que lo describe. La memoria del proyecto se sincroniza con Engram antes de abrir un pull request, y el store (`.engram/`) no se versiona: un PR sin el sync al día llega a revisión sin el contexto en el que se tomó la decisión. El workflow exacto, el checklist de PR y las reglas de privacidad están en [`docs/ENGRAM.md`](docs/ENGRAM.md).
 
 ---
 
