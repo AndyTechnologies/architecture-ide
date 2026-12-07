@@ -32,7 +32,7 @@
 
 use crate::session_event::{SessionWatch, WatchError};
 use architecture_domain::{
-    IgnoreConfig, IndexingConfig, IndexingSession, SessionId, Workspace, WorkspaceId,
+    GlobalConfig, IgnoreConfig, IndexingConfig, IndexingSession, SessionId, Workspace, WorkspaceId,
 };
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -213,4 +213,25 @@ pub trait ProjectConfigStore: Send + Sync {
     /// Write the ignore rules, preserving the rest of the stored configuration.
     /// Called by [`crate::application::config_service::save_project_config`].
     fn save(&self, workspace_root: &Path, config: IgnoreConfig) -> Result<(), PortError>;
+}
+
+/// Reads and writes the per-user application configuration.
+///
+/// The other half of the same contract [`ProjectConfigStore`] provides for a project:
+/// `config_service` serves two scopes and both go through a port, so neither the
+/// service nor the transport names where a document is stored. The two methods carry
+/// the [domain value](architecture_domain::GlobalConfig) whole — all four fields —
+/// because the application reads and writes all four; unlike the project document,
+/// nothing here is the adapter's to preserve.
+///
+/// A missing document is not an error: it means the defaults, the same rule the
+/// project scope follows.
+pub trait GlobalConfigStore: Send + Sync {
+    /// Load the per-user configuration; a missing document means defaults. Called by
+    /// [`crate::application::config_service::get_global_config`].
+    fn load(&self) -> Result<GlobalConfig, PortError>;
+
+    /// Write the per-user configuration. Called by
+    /// [`crate::application::config_service::save_global_config`].
+    fn save(&self, config: GlobalConfig) -> Result<(), PortError>;
 }

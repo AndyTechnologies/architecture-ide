@@ -56,6 +56,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use architecture_application::AppState;
 
 use crate::middleware::{RequestTimeoutLayer, SecurityLayer, StatusMappingLayer, cors_layer};
+use crate::services::config::server as config_server;
 use crate::services::indexing::server as indexing_server;
 use crate::services::workspace::server as workspace_server;
 
@@ -108,6 +109,7 @@ pub struct GrpcServer {
     settings: ServerSettings,
     workspace_state: Option<AppState>,
     indexing_state: Option<AppState>,
+    config_state: Option<AppState>,
 }
 
 impl GrpcServer {
@@ -117,6 +119,7 @@ impl GrpcServer {
             settings,
             workspace_state: None,
             indexing_state: None,
+            config_state: None,
         }
     }
 
@@ -137,6 +140,18 @@ impl GrpcServer {
         self
     }
 
+    /// Register `ConfigService` over the application state the host built.
+    ///
+    /// The third registration with the same call shape, and in the host the same state
+    /// as the other two: one process has one workspace registry and one pair of
+    /// configuration stores, so a second `AppState` would be a second of each — and the
+    /// cross-scope rule (`UpdateConfig` for one scope must not disturb the other) is
+    /// proved over exactly this single state.
+    pub fn with_config_service(mut self, state: AppState) -> Self {
+        self.config_state = Some(state);
+        self
+    }
+
     /// Bind the listener and produce the endpoint a frontend can be handed.
     ///
     /// The listener is bound here, before any serving, and the actual address is read
@@ -144,7 +159,10 @@ impl GrpcServer {
     /// token is generated here too, so a caller that never serves never publishes a
     /// credential.
     pub async fn prepare(self) -> Result<PreparedServer, ServerError> {
-        if self.workspace_state.is_none() && self.indexing_state.is_none() {
+        if self.workspace_state.is_none()
+            && self.indexing_state.is_none()
+            && self.config_state.is_none()
+        {
             return Err(ServerError::NoServiceRegistered);
         }
 
@@ -165,6 +183,7 @@ impl GrpcServer {
             shutdown_receiver,
             workspace_state: self.workspace_state,
             indexing_state: self.indexing_state,
+            config_state: self.config_state,
         })
     }
 }
@@ -210,6 +229,7 @@ pub struct PreparedServer {
     shutdown_receiver: tokio::sync::watch::Receiver<bool>,
     workspace_state: Option<AppState>,
     indexing_state: Option<AppState>,
+    config_state: Option<AppState>,
 }
 
 impl PreparedServer {
@@ -250,9 +270,10 @@ impl PreparedServer {
             shutdown_receiver,
             workspace_state,
             indexing_state,
+            config_state,
         } = self;
 
-        if workspace_state.is_none() && indexing_state.is_none() {
+        if workspace_state.is_none() && indexing_state.is_none() && config_state.is_none() {
             return Err(ServerError::NoServiceRegistered);
         }
 
@@ -275,26 +296,22 @@ impl PreparedServer {
             .layer(StatusMappingLayer::new());
 
         // Each registered service gets the same decode cap: the limit is a property of
-        // the listener's policy, not of one service. The router is built in one place
-        // so the number of registered services stays a runtime fact.
-        let router = match (workspace_state, indexing_state) {
-            (Some(workspace), indexing) => {
-                let router = builder.add_service(
-                    workspace_server(workspace).max_decoding_message_size(decode_limit),
-                );
-                match indexing {
-                    Some(indexing) => router.add_service(
-                        indexing_server(indexing).max_decoding_message_size(decode_limit),
-                    ),
-                    None => router,
-                }
-            }
-            (None, Some(indexing)) => builder
-                .add_service(indexing_server(indexing).max_decoding_message_size(decode_limit)),
-            (None, None) => return Err(ServerError::NoServiceRegistered),
-        };
+        // the listener's policy, not of one service. The services are collected in a
+        // `Routes` builder, so the number of registered services stays a runtime fact
+        // and registering one more does not re-shape a tuple match.
+        let mut routes = tonic::service::Routes::builder();
+        if let Some(workspace) = workspace_state {
+            routes.add_service(workspace_server(workspace).max_decoding_message_size(decode_limit));
+        }
+        if let Some(indexing) = indexing_state {
+            routes.add_service(indexing_server(indexing).max_decoding_message_size(decode_limit));
+        }
+        if let Some(config) = config_state {
+            routes.add_service(config_server(config).max_decoding_message_size(decode_limit));
+        }
 
-        router
+        builder
+            .add_routes(routes.routes())
             .serve_with_incoming_shutdown(
                 TcpListenerStream::new(listener),
                 shutdown::requested(shutdown_receiver),

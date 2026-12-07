@@ -14,14 +14,13 @@
 
 use std::path::PathBuf;
 
-use architecture_domain::{IgnoreConfig, ProjectRef, Workspace, WorkspaceId};
+use architecture_domain::{ProjectRef, Workspace, WorkspaceId};
 use tonic::Status;
 
-use crate::conversion::{optional_timestamp_to_proto, timestamp_to_proto};
+use crate::conversion::{ignore_config_to_proto, optional_timestamp_to_proto, timestamp_to_proto};
 use crate::error_mapping;
 use crate::generated::{
-    IgnoreConfiguration, ListWorkspacesResponse, OpenWorkspaceResponse, ProjectReference,
-    Workspace as ProtoWorkspace,
+    ListWorkspacesResponse, OpenWorkspaceResponse, ProjectReference, Workspace as ProtoWorkspace,
 };
 
 /// Validate an `OpenWorkspace` request and turn it into the root the application
@@ -89,20 +88,11 @@ fn project_to_proto(project: &ProjectRef) -> ProjectReference {
     }
 }
 
-fn ignore_config_to_proto(config: &IgnoreConfig) -> IgnoreConfiguration {
-    IgnoreConfiguration {
-        use_gitignore: config.use_gitignore,
-        use_ignore: config.use_ignore,
-        use_archide_ignore: config.use_archide_ignore,
-        custom_patterns: config.custom_patterns.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::generated::OpenWorkspaceRequest;
-    use architecture_domain::{ProjectId, Timestamp};
+    use architecture_domain::{IgnoreConfig, ProjectId, Timestamp};
 
     fn workspace() -> Workspace {
         let root = PathBuf::from("/fake/root");

@@ -54,7 +54,7 @@ pub use architecture::{
 
 #[allow(unused_imports, reason = "public API exports for downstream consumers")]
 pub use workspace::{
-    DEFAULT_ARCHIDE_IGNORE, FileClassification, IgnoreConfig, ProjectRef, Workspace,
+    DEFAULT_ARCHIDE_IGNORE, FileClassification, GlobalConfig, IgnoreConfig, ProjectRef, Workspace,
 };
 
 #[allow(unused_imports, reason = "public API exports for downstream consumers")]

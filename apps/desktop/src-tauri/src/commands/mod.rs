@@ -138,21 +138,25 @@ pub async fn retry_indexing(
 }
 
 /// Configuration commands
+///
+/// Both scopes delegate to `config_service`, exactly as the project pair below does: the
+/// transport serves the same two use cases, and the host reaching into an adapter would
+/// be the layering F6c removes. The IPC payload is unchanged — the per-user configuration
+/// is now `architecture_domain::GlobalConfig`, which serialises to the same four fields
+/// the frontend already sends and receives.
 #[tauri::command]
 pub async fn get_global_config(
-    _state: tauri::State<'_, architecture_application::AppState>,
-) -> Result<architecture_infrastructure::config::GlobalConfig, AppErrorIpc> {
-    let config =
-        architecture_infrastructure::config::GlobalConfig::load().map_err(|e| e.to_ipc())?;
-    Ok(config)
+    state: tauri::State<'_, architecture_application::AppState>,
+) -> Result<architecture_domain::GlobalConfig, AppErrorIpc> {
+    config_service::get_global_config(&state).map_err(to_ipc)
 }
 
 #[tauri::command]
 pub async fn save_global_config(
-    _state: tauri::State<'_, architecture_application::AppState>,
-    config: architecture_infrastructure::config::GlobalConfig,
+    state: tauri::State<'_, architecture_application::AppState>,
+    config: architecture_domain::GlobalConfig,
 ) -> Result<(), AppErrorIpc> {
-    config.save().map_err(|e| e.to_ipc())
+    config_service::save_global_config(&state, config).map_err(to_ipc)
 }
 
 #[tauri::command]

@@ -551,7 +551,8 @@ impl IndexingCoordinator {
             Some("Building source snapshot".into()),
         )?;
 
-        let config_hash = crate::config::GlobalConfig::default().hash();
+        let config_hash =
+            crate::config::hash_global_config(&crate::config::GlobalConfig::default());
         let adapter_versions = vec![
             ("cargo".to_string(), "0.1.0".to_string()),
             ("npm".to_string(), "0.1.0".to_string()),

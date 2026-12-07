@@ -11,21 +11,23 @@
 //! `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3). It must never depend on
 //! `architecture-infrastructure` or on `tauri`, nor on `petgraph` or a parser.
 //!
-//! # What F6a and F6b deliver
+//! # What F6 delivers
 //!
 //! | Module | Contents |
 //! | --- | --- |
 //! | [`server`] | [`server::ServerSettings`], [`server::GrpcServer::prepare`], [`server::PreparedServer::serve`], [`server::ShutdownHandle`], [`server::ServerToken`] |
 //! | [`generated`] | the messages and service stubs compiled from `proto/architecture/v1/` |
-//! | [`services`] | [`services::workspace`] (`WorkspaceService`) and [`services::indexing`] (`IndexingService`, including the one server stream) |
-//! | [`conversion`] | protobuf ↔ application values, the streaming envelope projection, and the transport-level validators |
+//! | [`services`] | [`services::workspace`] (`WorkspaceService`), [`services::indexing`] (`IndexingService`, including the one server stream) and [`services::config`] (`ConfigService`, one RPC pair over two scopes) |
+//! | [`conversion`] | protobuf ↔ application values, the configuration scope dispatch, the streaming envelope projection, and the transport-level validators |
 //! | [`error_mapping`] | the one place a `tonic::Status` is built, with its `error-code` metadata |
 //!
 //! # The whole path, proved on a real listener
 //!
 //! The integration tests start the server on an ephemeral loopback port and connect
-//! a real tonic client. They cover the three `WorkspaceService` RPCs and the five
-//! unary `IndexingService` RPCs round-tripping against in-process fakes, a
+//! a real tonic client. They cover the three `WorkspaceService` RPCs, the five
+//! unary `IndexingService` RPCs and the two `ConfigService` RPCs over both scopes
+//! round-tripping against in-process fakes (including the cross-scope rule that one
+//! scope's update leaves the other untouched), a
 //! `WatchIndexingSession` stream carrying an opening snapshot, its deltas and its
 //! terminal, its two rejections arriving before any message, a reconnect resuming
 //! without duplicating, two concurrent watchers, a client that disconnects without
@@ -37,8 +39,9 @@
 //!
 //! # What it does not deliver, on purpose
 //!
-//! * No `ConfigService`: F6c. The proto already declares it; a server that answers
-//!   `UNIMPLEMENTED` for it is honest, and its registration is one call away.
+//! * No configuration logic of its own: `ConfigService` validates the scope and the
+//!   oneof, then calls one of two use cases. Where a document is stored, and what a
+//!   missing one means, is the adapter's and the domain's.
 //! * No streaming protocol of its own: `WatchIndexingSession` adapts the application's
 //!   watch port onto the wire and owns no sequence, no replay, no buffer and no lag
 //!   policy. Those live behind the port, where the state is.

@@ -3,7 +3,7 @@
 //! Three things live here, and each exists because the slice's tests must talk to a
 //! real listener rather than a mock:
 //!
-//! 1. [`Fixture`] — a tiny in-process application fixture: the three ports an
+//! 1. [`Fixture`] — a tiny in-process application fixture: the four ports an
 //!    [`AppState`] needs, implemented in memory. The transport crate must not start
 //!    the desktop host, and `architecture-application`'s own fakes are
 //!    `#[cfg(test)]`-private, so the fixture is built here from the ports the
@@ -28,16 +28,17 @@ use std::time::{Duration, Instant};
 
 use architecture_application::AppState;
 use architecture_application::ports::{
-    PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
+    GlobalConfigStore, PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
 };
 use architecture_application::session_event::{
     SessionDelta, SessionEvent, SessionEventPayload, SessionSnapshot, SessionTerminal,
     SessionWatch, WatchEnd, WatchError, WatchPoll,
 };
 use architecture_domain::{
-    IgnoreConfig, IndexingConfig, IndexingProgress, IndexingSession, IndexingStatus, ProjectId,
-    ProjectRef, SessionId, SnapshotId, Timestamp, Workspace, WorkspaceId,
+    GlobalConfig, IgnoreConfig, IndexingConfig, IndexingProgress, IndexingSession, IndexingStatus,
+    ProjectId, ProjectRef, SessionId, SnapshotId, Timestamp, Workspace, WorkspaceId,
 };
+use architecture_transport_grpc::generated::config_service_client::ConfigServiceClient;
 use architecture_transport_grpc::generated::indexing_service_client::IndexingServiceClient;
 use architecture_transport_grpc::generated::workspace_service_client::WorkspaceServiceClient;
 use architecture_transport_grpc::server::{GrpcServer, ServerError, ServerSettings, ServerToken};
@@ -77,10 +78,11 @@ pub fn project(workspace: &Workspace, manifest_path: &str, name: &str) -> Projec
     }
 }
 
-/// The in-memory application fixture: three ports and no adapter.
+/// The in-memory application fixture: four ports and no adapter.
 pub struct Fixture {
     pub discovery: Arc<FakeDiscovery>,
     pub config_store: Arc<FakeConfigStore>,
+    pub global_config_store: Arc<FakeGlobalConfigStore>,
     pub coordinator: Arc<dyn SessionCoordinator>,
 }
 
@@ -104,6 +106,7 @@ impl Fixture {
         Self {
             discovery: Arc::new(FakeDiscovery::new(workspaces)),
             config_store: Arc::new(FakeConfigStore::default()),
+            global_config_store: Arc::new(FakeGlobalConfigStore::default()),
             coordinator,
         }
     }
@@ -121,6 +124,7 @@ impl Fixture {
             Arc::clone(&self.coordinator),
             self.discovery.clone(),
             self.config_store.clone(),
+            self.global_config_store.clone(),
         )
     }
 }
@@ -187,15 +191,36 @@ impl WorkspaceDiscovery for FakeDiscovery {
     }
 }
 
-/// A `ProjectConfigStore` backed by memory. `WorkspaceService` never calls it, but
-/// `AppState` requires one.
+/// A `ProjectConfigStore` backed by memory, keyed by workspace root.
+///
+/// It records every call as well as every value, so a test can prove that a request the
+/// transport rejected never reached a store — the "before any use case runs" claim is an
+/// assertion about this list, not about a status code alone.
 #[derive(Default)]
 pub struct FakeConfigStore {
     stored: Mutex<HashMap<PathBuf, IgnoreConfig>>,
+    loads: Mutex<Vec<PathBuf>>,
+    saves: Mutex<Vec<(PathBuf, IgnoreConfig)>>,
+}
+
+impl FakeConfigStore {
+    /// Every root a load was asked for, in call order.
+    pub fn loads(&self) -> Vec<PathBuf> {
+        self.loads.lock().unwrap().clone()
+    }
+
+    /// Every save that succeeded, in call order.
+    pub fn saves(&self) -> Vec<(PathBuf, IgnoreConfig)> {
+        self.saves.lock().unwrap().clone()
+    }
 }
 
 impl ProjectConfigStore for FakeConfigStore {
     fn load(&self, workspace_root: &Path) -> Result<IgnoreConfig, PortError> {
+        self.loads
+            .lock()
+            .unwrap()
+            .push(workspace_root.to_path_buf());
         Ok(self
             .stored
             .lock()
@@ -209,7 +234,59 @@ impl ProjectConfigStore for FakeConfigStore {
         self.stored
             .lock()
             .unwrap()
-            .insert(workspace_root.to_path_buf(), config);
+            .insert(workspace_root.to_path_buf(), config.clone());
+        self.saves
+            .lock()
+            .unwrap()
+            .push((workspace_root.to_path_buf(), config));
+        Ok(())
+    }
+}
+
+/// A `GlobalConfigStore` backed by memory, with the recorders the cross-scope test needs.
+///
+/// `None` means "no document yet", which is what the real adapter reports as defaults, so
+/// the defaults test runs against the same state a first launch has.
+#[derive(Default)]
+pub struct FakeGlobalConfigStore {
+    inner: Mutex<GlobalConfigState>,
+}
+
+#[derive(Default)]
+struct GlobalConfigState {
+    stored: Option<GlobalConfig>,
+    loads: usize,
+    saves: Vec<GlobalConfig>,
+}
+
+impl FakeGlobalConfigStore {
+    /// Store `config` as if it had been written before the server started.
+    pub fn seed(&self, config: GlobalConfig) {
+        self.inner.lock().unwrap().stored = Some(config);
+    }
+
+    /// How many loads this store answered.
+    pub fn loads(&self) -> usize {
+        self.inner.lock().unwrap().loads
+    }
+
+    /// Every save that succeeded, in call order.
+    pub fn saves(&self) -> Vec<GlobalConfig> {
+        self.inner.lock().unwrap().saves.clone()
+    }
+}
+
+impl GlobalConfigStore for FakeGlobalConfigStore {
+    fn load(&self) -> Result<GlobalConfig, PortError> {
+        let mut state = self.inner.lock().unwrap();
+        state.loads += 1;
+        Ok(state.stored.clone().unwrap_or_default())
+    }
+
+    fn save(&self, config: GlobalConfig) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        state.stored = Some(config.clone());
+        state.saves.push(config);
         Ok(())
     }
 }
@@ -643,6 +720,8 @@ pub struct Harness {
     pub client: WorkspaceServiceClient<Channel>,
     /// The `IndexingService` client on the same channel: one listener, one token.
     pub indexing: IndexingServiceClient<Channel>,
+    /// The `ConfigService` client on the same channel, over the same state.
+    pub config: ConfigServiceClient<Channel>,
     pub token: ServerToken,
     pub fixture: Fixture,
     shutdown: architecture_transport_grpc::server::ShutdownHandle,
@@ -658,13 +737,16 @@ impl Harness {
     /// Start with `settings`. The listener binds first; the client is connected
     /// after `prepare` returns the actual address and the credential.
     ///
-    /// Both services are registered over **one** `AppState`, the way the host
-    /// composes them: two states would be two workspace registries in one process.
+    /// All three services are registered over **one** `AppState`, the way the host
+    /// composes them: two states would be two workspace registries and two pairs of
+    /// configuration stores in one process, and the cross-scope test would then prove
+    /// nothing.
     pub async fn start_with(settings: ServerSettings, fixture: Fixture) -> Self {
         let state = fixture.state();
         let prepared = GrpcServer::new(settings)
             .with_workspace_service(state.clone())
-            .with_indexing_service(state)
+            .with_indexing_service(state.clone())
+            .with_config_service(state)
             .prepare()
             .await
             .expect("the loopback listener binds");
@@ -692,7 +774,8 @@ impl Harness {
             credential,
             authorization,
             client: WorkspaceServiceClient::new(channel.clone()),
-            indexing: IndexingServiceClient::new(channel),
+            indexing: IndexingServiceClient::new(channel.clone()),
+            config: ConfigServiceClient::new(channel),
             token,
             fixture,
             shutdown,
@@ -705,6 +788,7 @@ impl Harness {
     pub async fn shutdown(self) -> Result<(), ServerError> {
         drop(self.client);
         drop(self.indexing);
+        drop(self.config);
         self.shutdown.shutdown();
         let joined = tokio::time::timeout(Duration::from_secs(5), self.task)
             .await

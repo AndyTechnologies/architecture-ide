@@ -4900,3 +4900,257 @@ concrete `run_indexing`.
    `GetIndexingSession`, which is what a client observes.
 
 Nothing was staged, no commit, no push, no branch change.
+
+### L35 — F6c executed: `ConfigService` over both scopes, and the per-user configuration becomes a domain value
+
+F6c serves the last of F6's three services. `config.proto` promised two scopes while the
+application could serve only one: `config_service::get_global_config()` was a
+`#[allow(dead_code)]` stub returning `IgnoreConfig::default()`, there was no save, and the
+real per-user configuration lived in `architecture-infrastructure` as a type application
+could not name. The slice closes that gap by moving the value into the domain and putting
+persistence behind a port, exactly as the project scope already works. No `.proto` file was
+touched, `architecture-transport-grpc` acquired no dependency and
+`architecture-application` gained none. Branch unchanged, nothing staged, no commit, no
+push.
+
+**(a) The domain type, and where it lives.**
+
+`GlobalConfig` is defined once, in `crates/architecture-domain/src/workspace/mod.rs`
+beside `IgnoreConfig` and the workspace concepts, and re-exported from the crate root next
+to them. Four fields, unchanged from the infrastructure struct it replaces:
+`max_file_size: usize`, `default_worker_threads: usize`,
+`enable_incremental_parsing: bool`, `cache_directory: Option<PathBuf>`. `Default` is part
+of the contract rather than a convenience — a missing document and a default document mean
+the same fact — and it is `10 * 1024 * 1024`, `0`, `false`, `None`, with a domain test
+pinning those four values. The crate keeps its S1 purity: the type carries `serde` derives
+and nothing else, so no `ron`, no `io`, no `blake3` and no `directories` reached the domain.
+
+**(b) What infrastructure does with it: the type *became* the domain type.**
+
+Of the two shapes the brief allowed, this slice implements the first: there is **one**
+`GlobalConfig` in the workspace. `crates/architecture-infrastructure/src/config.rs`
+re-exports the domain type (`pub use architecture_domain::GlobalConfig;`) and defines no
+struct of its own, so a second definition cannot drift from it. What the module keeps is
+everything that is genuinely infrastructure:
+
+| Item | Role |
+| --- | --- |
+| `GlobalConfigStore` | the adapter for the application's port: `platform()` (the platform configuration directory), `at(path)` (an explicit document, which is what tests use), read = "missing document means defaults", write = create the directory and encode |
+| `hash_global_config(&GlobalConfig) -> [u8; 32]` | the RON + `blake3` content hash the indexing pipeline stamps into a snapshot |
+| `ProjectConfig` | unchanged; the project document is out of this slice's scope |
+
+The document did **not** change. RON of the default configuration is still
+`(max_file_size:10485760,default_worker_threads:0,enable_incremental_parsing:false,cache_directory:None)`
+and `hash_global_config(&GlobalConfig::default())` is still
+`2e6911b24385271e9bbff954c9c877344d149f98599e67e8dbcd80f60808899f`. Both were captured
+from the pre-move implementation (`GlobalConfig::default().hash()`) **before** the type
+moved and are pinned by tests, because that digest feeds snapshot identity: a change there
+would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554`
+is the one call site that changed, from `.hash()` to
+`config::hash_global_config(&GlobalConfig::default())`.
+
+Two adapter behaviours are worth naming because they are decisions, not translations. A
+corrupt document is an error and never a silent default (pinned by a test). A platform that
+reports **no** configuration directory answers defaults on read and now fails the write:
+the pre-F6c adapter returned `Ok` for a save that stored nothing, which would make the new
+wire contract's "save then read returns what was saved" false; the change is deliberate and
+pinned by a test.
+
+**(c) The port and its callers.**
+
+`architecture_application::ports::GlobalConfigStore` mirrors `ProjectConfigStore` — `load`,
+`save` — and carries the domain value whole, because unlike the project document nothing in
+it is the adapter's to preserve. Two callers, both real, both in the application:
+
+| Port method | Caller |
+| --- | --- |
+| `load()` | `config_service::get_global_config(&AppState)` |
+| `save(config)` | `config_service::save_global_config(&AppState, config)` |
+
+`AppState` gained the fourth `Arc<dyn GlobalConfigStore>`; `AppState::new` gained the
+argument and its only three construction sites are the application tests, the transport's
+integration fixture and the desktop composition root. `config_service` lost the
+`allow(dead_code)` module attribute and the stub: both scopes are now one port call, and
+the project scope keeps its workspace resolution. A missing document means defaults in both
+scopes, and the application tests prove the two scopes are two stores — a per-user write
+does not touch the project store and a project write does not touch the per-user one.
+
+**(d) The two host lines, and the IPC payload.**
+
+`apps/desktop/src-tauri/src/commands/mod.rs`: `get_global_config` and `save_global_config`
+stopped calling `GlobalConfig::load()` / `config.save()` on an infrastructure type and now
+delegate to `config_service`, exactly as the two project-config commands already did — so the
+deprecated Tauri channel and the gRPC transport reach the same use case. The command
+signatures keep their IPC shape; the only visible difference is the type's path
+(`architecture_domain::GlobalConfig`), which serialises to the same four fields the
+frontend already sends and receives. `apps/desktop/src-tauri/src/composition.rs` builds the
+adapter (`GlobalConfigStore::platform()`) and passes it to `AppState::new`, which is the one
+place allowed to name it.
+
+The delegated gate cannot see the host, so it was checked separately and bounded:
+`cargo check -p architecture-ide --all-targets` exited **0** in 54.87 s with the two edits in
+place. That command is outside the brief's gate list and is reported as extra evidence, not
+as a delegated gate.
+
+**(e) Scope dispatch, and one recorded divergence.**
+
+`ConfigService` (`services::config`) is the same five steps as the other services —
+validate, convert, call the use case, convert the answer, map the failure — plus the
+dispatch, which `conversion::config` decides before any use case runs:
+
+| `target` | Result |
+| --- | --- |
+| `CONFIG_SCOPE_GLOBAL`, any `workspace_id` | `config_service::get_global_config` / `save_global_config`; the identifier is ignored |
+| `CONFIG_SCOPE_PROJECT` + non-blank identifier | `config_service::get_project_config` / `save_project_config`; resolved through the workspace registry, so an unknown workspace is `NOT_FOUND` |
+| `CONFIG_SCOPE_PROJECT` + blank identifier | `INVALID_ARGUMENT: workspace_id` |
+| `CONFIG_SCOPE_UNSPECIFIED`, no target, or an integer the enum does not define | `INVALID_ARGUMENT: scope` |
+| a `Configuration` whose oneof does not match the scope, no oneof, or a `ProjectConfiguration` without `ignore` | `INVALID_ARGUMENT: config` |
+
+The global row **diverges from the comment in `config.proto`**, which says a global target
+must carry an empty `workspace_id` and that either mismatch is `INVALID_ARGUMENT`. F6c's
+brief fixes the rule as "GLOBAL ignores `workspace_id`", the proto is not this slice's to
+change, and refusing an identifier the answer does not depend on would invent a client
+error the brief does not ask for. The divergence is recorded here, asserted positively by a
+test (a global target carrying an identifier is answered), and flagged for the proto's next
+revision — it is a documentation-vs-implementation mismatch, not a silent one.
+
+The error table was **extended, not duplicated**: every row above is
+`error_mapping::invalid_argument(field)`, and an application failure goes through the
+existing `application_status`. No `ErrorCode` variant was added — `NOT_FOUND` and
+`INVALID_ARGUMENT` already existed — and `error_mapping.rs` did not change.
+
+**(f) The conversion table.**
+
+| Wire | Domain | Notes |
+| --- | --- | --- |
+| `GlobalConfiguration.max_file_size` (`uint64`) | `GlobalConfig.max_file_size` (`usize`) | `try_from`; a count the domain cannot hold is `INVALID_ARGUMENT` (unreachable on a 64-bit target, asserted only where `usize` is narrower) |
+| `default_worker_threads` | same | `0` keeps meaning "decide automatically" |
+| `enable_incremental_parsing` | same | verbatim |
+| `cache_directory` (explicit presence) | `Option<PathBuf>` | absence stays absence; a blank string is `INVALID_ARGUMENT: cache_directory`, because absence is how the proto says "none" |
+| `ProjectConfiguration.ignore` | `IgnoreConfig` | field for field; `custom_patterns` order preserved |
+| `Configuration` oneof | `Value::Global` / `Value::Project` | the response's member is chosen by the value's own type, so it always matches the request's scope |
+
+`GlobalConfig` carries no instant, so no `Timestamp` conversion is involved; the module doc
+says so rather than leaving the absence unexplained. Conversions live in
+`conversion::config`; `conversion::workspace` keeps its own private `ignore_config_to_proto`
+because that file is outside this slice's edit surfaces, so the five-field mapping exists
+twice. It is field-identical and both directions are covered by tests, but it is a
+duplication to remove when `conversion/workspace.rs` is in scope (see (i)).
+
+**(g) Tests: 27 new, each with what it proves.**
+
+Domain (1): `workspace::test_global_config_defaults_are_the_documented_ones` — the four
+defaults, and equality by value.
+
+Infrastructure (6): `config::test_the_default_configuration_hash_is_unchanged_by_the_move`
+— the pinned digest; `…test_the_stored_encoding_of_the_default_configuration_is_unchanged`
+— the pinned RON bytes; `…test_a_missing_document_is_the_defaults` — absence is defaults and
+a read creates nothing; `…test_a_saved_document_reads_back` — a write creates its directory,
+round-trips every field and keeps "no cache directory" as absence; `…test_a_corrupt_document_is_an_error`
+— a corrupt file is an error, never a default; `…test_a_platform_without_a_configuration_directory_cannot_store`
+— defaults on read, a refusal on write.
+
+Application (5): `test_global_config_round_trip` — the save reaches the port and the read
+answers it; `test_global_config_missing_document_returns_defaults`;
+`test_global_config_unreadable_document_is_error`; `test_the_two_config_scopes_do_not_share_state`
+— the application-level cross-scope rule; `testing::test_fake_global_config_store_behaves_like_the_adapter`
+— the fake honours the port's contract.
+
+Transport, unit (8, `conversion::config`): `a_global_target_ignores_the_workspace_identifier`
+(the divergence, asserted positively), `a_project_target_requires_an_identifier`,
+`an_unspecified_or_unknown_scope_is_refused`, `a_global_configuration_round_trips_field_by_field`,
+`an_unrepresentable_global_value_is_refused`, `a_configuration_whose_member_does_not_match_the_target_is_refused`,
+`a_response_is_tagged_by_the_scope_of_its_value`, `a_rejection_message_carries_no_client_data`.
+
+Transport, integration (7, `tests/config_service.rs`, real listener, real tonic client):
+`no_configuration_document_answers_the_defaults_in_both_scopes` — defaults in both scopes and
+no store written by a read; `a_global_configuration_round_trips_over_the_wire` — update then
+read is what was saved, and clearing the cache directory clears it;
+`a_project_configuration_round_trips_over_the_wire` — the same for the project scope, written
+at the root the application resolved; `an_unknown_workspace_on_a_project_target_is_not_found`
+— `NOT_FOUND` for read and write, no identifier echoed, no store reached;
+`a_malformed_target_is_rejected_before_any_use_case_runs` — the four `INVALID_ARGUMENT` target
+rows with both stores proved untouched, and the global-ignores-identifier row answered;
+`a_mismatched_configuration_is_rejected_before_any_write` — the four oneof rows, with the
+stored values verified unchanged afterwards;
+`a_global_update_does_not_disturb_the_project_configuration` — the cross-scope test, in both
+directions, with each store's write count asserted.
+
+**RED observed as the intended failure:** with `.with_config_service(state)` removed from the
+fixture's server, `cargo test -p architecture-transport-grpc --test config_service` failed
+7 of 7 with `Status { code: Unimplemented }` (exit 101), and passed 7 of 7 once restored. The
+unit conversions and their tests landed in the same edit, so their RED would have been the
+compile-level failure the previous slices record (`cannot find function config_target`); that
+exact run was not observed and is not claimed.
+
+**(h) Counts and gate.**
+
+| Package | Tests before | Tests now |
+| --- | --- | --- |
+| `architecture-domain` | 40 | **41** (+1) |
+| `architecture-application` | 18 | **23** (+5) |
+| `architecture-infrastructure` (lib) | 135 | **141** (+6) |
+| `architecture-infrastructure` (integration) | 4 | 4 |
+| `architecture-transport-grpc` | 66 | **81** (+8 unit, +7 integration) |
+
+That is +27 on the Rust side, 337 with the 28 frontend tests, derived from F6b-2's recorded
+310.
+
+| Command | Result |
+| --- | --- |
+| `cargo check -p architecture-domain -p architecture-application -p architecture-infrastructure -p architecture-transport-grpc --all-targets` | exit 0 |
+| `cargo test -p architecture-transport-grpc` | exit 0 — 81 passed, 0 failed (49 unit, 7 config, 5 indexing, 7 stream, 2 lifecycle, 7 security, 4 workspace) |
+| `cargo test -p architecture-domain -p architecture-application -p architecture-infrastructure` | exit 0 — 41 + 23 + 141 + 4 |
+| `cargo clippy -p architecture-domain -p architecture-application -p architecture-infrastructure -p architecture-transport-grpc --all-targets -- -D warnings` | exit 0 |
+| `cargo fmt --all -- --check` | exit 0 |
+| `bun run test` | exit 0 — 4 files, 28 tests |
+| `bun run typecheck` | exit 0 |
+| `bun run lint` | exit 0 |
+| `cargo check -p architecture-ide --all-targets` (outside the delegated gate, host-only) | exit 0 — 54.87 s |
+
+`cargo check --workspace`, `cargo clippy --workspace` and `cargo test --workspace` were **not**
+run. The scoped gate cannot see `apps/desktop`; the host was checked with the bounded
+package-scoped command above and the parent still owns the workspace gate.
+
+**(i) Carried forward, recorded not hidden.**
+
+1. `conversion/workspace.rs` keeps a private `ignore_config_to_proto` that
+   `conversion/config.rs` now duplicates for `ProjectConfiguration`. The file was outside this
+   slice's edit surfaces; when it is inside them, the shared helpers belong in one place and
+   `config.rs` should call them. **Closed by (j) below.**
+2. The GLOBAL row of (e) diverges from `config.proto`'s `ConfigTarget.workspace_id` comment.
+   Either the comment drops the "must be empty when GLOBAL" sentence in the proto's next
+   revision, or a later slice adopts the stricter rule — a contract decision, not a code one.
+   **Closed by (j) below: the comment was corrected, the rule kept.**
+3. F6 is complete as scoped: `WorkspaceService`, `IndexingService` (with
+   `WatchIndexingSession`) and `ConfigService` all run on the real listener.
+   `GraphService` remains deferred beyond F6 (RFC-001 D6, RFC-002), the frontend client for
+   `ConfigService` is F8's, and the deprecated Tauri business commands stay until F9.
+4. `GlobalConfigStore::platform()` points at the real per-user configuration directory, so no
+   test may exercise it: the transport fixture and the application fakes are all in memory,
+   and the infrastructure tests use `GlobalConfigStore::at` inside a `TempDir`. The composition
+   root's own tests still do not round-trip the per-user document for that reason.
+
+**(j) F6c-b — the two carried-forward debt items closed, no behaviour change.**
+`config.proto`'s `ConfigTarget.workspace_id` comment now states the rule the server
+actually implements: required by `CONFIG_SCOPE_PROJECT` (a project target without an
+identifier is `INVALID_ARGUMENT`, an unknown workspace is `NOT_FOUND`) and **ignored** by
+`CONFIG_SCOPE_GLOBAL`, where any value including an empty one is accepted; the previous
+sentence — "must be empty when `scope` is `CONFIG_SCOPE_GLOBAL`, either mismatch is
+`INVALID_ARGUMENT`" — described a rejection the server never performs and was the false
+half of the contract. Comments only: no field, number, type or message changed, proto3
+rules intact. `bun run proto:gen` regenerated
+`src/lib/grpc/generated/architecture/v1/config.ts` (comment text only, 6 insertions,
+4 deletions) because ts-proto embeds field comments, and the reproducibility proof is
+re-running the generator over its own output and getting an empty diff. Item (i)1 is
+closed too: the five-field `IgnoreConfiguration` mapping exists **once**, in
+`conversion/mod.rs` beside `timestamp_to_proto`, because `IgnoreConfiguration` is a
+`common.proto` vocabulary type with two consumers and `conversion/workspace.rs` already
+imported from that parent module; `conversion/workspace.rs` and `conversion/config.rs`
+both call it, same fields in the same order and the same proto message. Gate, all exit 0:
+`cargo check -p architecture-transport-grpc --all-targets`,
+`cargo test -p architecture-transport-grpc` (81 passed, 0 failed — 49 unit, 7 config,
+5 indexing, 7 stream, 2 lifecycle, 7 security, 4 workspace, the pre-change counts
+unchanged), `cargo clippy -p architecture-transport-grpc --all-targets -- -D warnings`,
+`cargo fmt --all -- --check`, `bun run proto:gen` twice, `bun run test`,
+`bun run typecheck`, `bun run lint`. Nothing was staged, no commit, no push.
