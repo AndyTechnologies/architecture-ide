@@ -1,0 +1,100 @@
+// Workspace lifecycle over the transport.
+//
+// One service per file. Every request and every response is a message, never a
+// bare primitive and never a bare repeated field, so a request can gain a field
+// without breaking a caller.
+//
+// There is no `GetWorkspace` RPC because no such operation exists: a workspace is
+// returned by `OpenWorkspace` and enumerated by `ListWorkspaces`, and the
+// application layer has no read-by-id use case on the transport surface.
+//
+// Numbering policy: a field number is never reused and never renumbered; a
+// removed field has its number and name reserved. Nothing has been removed yet.
+
+syntax = "proto3";
+
+package architecture.v1;
+
+import "architecture/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// The workspace lifecycle operations that exist today, and nothing more.
+service WorkspaceService {
+  // Open a workspace rooted at a directory.
+  //
+  // The transport delegates to the application, which canonicalises the root and
+  // de-duplicates: opening a root that is already open returns the open workspace
+  // instead of a second one. A path that cannot be canonicalised is
+  // `INVALID_ARGUMENT`; a path that is not a directory is `INVALID_ARGUMENT`.
+  rpc OpenWorkspace(OpenWorkspaceRequest) returns (OpenWorkspaceResponse);
+
+  // Close an open workspace by identifier.
+  //
+  // Idempotent: closing a workspace that is not open is not an error. Today's IPC
+  // command reports a boolean that says whether anything was closed; the RPC
+  // deliberately does not carry it, because the target contract defines this
+  // operation as idempotent and an empty response is the whole answer
+  // (RFC-001 §7.2).
+  rpc CloseWorkspace(CloseWorkspaceRequest) returns (CloseWorkspaceResponse);
+
+  // List the open workspaces.
+  //
+  // Deterministic order: identifier order, which is the order the application
+  // layer's ordered registry already produces. The listing is not paginated
+  // because no operation paginates today; a `PageRequest`/`PageResponse` pair is
+  // added, not pre-declared, when a list operation needs one.
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse);
+}
+
+// A workspace as the transport presents it.
+message Workspace {
+  string id = 1;
+  // Canonical filesystem root, as resolved by the application layer.
+  string root_path = 2;
+  // Display name; defaults to the directory name.
+  string name = 3;
+  // Whether the workspace is currently open.
+  bool is_active = 4;
+  // Projects discovered under the root, in discovery order.
+  repeated ProjectReference projects = 5;
+  IgnoreConfiguration ignore_config = 6;
+  // Creation instant, as a well-known `Timestamp`.
+  //
+  // The domain stores milliseconds in `architecture_domain::Timestamp`; the
+  // conversion in both directions happens at the transport boundary in F6, so no
+  // millisecond count and no pre-formatted string crosses this contract.
+  google.protobuf.Timestamp created_at = 7;
+  // Absent until the workspace has been indexed at least once. Presence, not a
+  // zero instant, distinguishes "never indexed" from "indexed at the epoch".
+  google.protobuf.Timestamp last_indexed_at = 8;
+}
+
+// A project discovered inside a workspace: a declaration, not an expansion.
+message ProjectReference {
+  string id = 1;
+  string name = 2;
+  // Workspace-relative manifest path, verbatim.
+  string manifest_path = 3;
+}
+
+message OpenWorkspaceRequest {
+  // Filesystem path of the directory to open.
+  string root_path = 1;
+}
+
+message OpenWorkspaceResponse {
+  Workspace workspace = 1;
+}
+
+message CloseWorkspaceRequest {
+  string workspace_id = 1;
+}
+
+// Empty by design: the operation is idempotent and has nothing to report.
+message CloseWorkspaceResponse {}
+
+message ListWorkspacesRequest {}
+
+message ListWorkspacesResponse {
+  repeated Workspace workspaces = 1;
+}

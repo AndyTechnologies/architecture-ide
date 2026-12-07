@@ -25,5 +25,15 @@ coverage
 *.sln
 *.sw?
 
+# Rust build output. Profiles live in the workspace root manifest, so Cargo writes
+# its build directory to the repository root instead of the host's `target/`.
+/target/
+
+# The desktop host kept its own `.gitignore` through the F1.7 move, so its relative
+# `/target/` and `/gen/schemas` entries now resolve under `apps/desktop/src-tauri/`.
+# These two entries repeat them at the root so the paths stay greppable from here.
+/apps/desktop/src-tauri/target/
+/apps/desktop/src-tauri/gen/schemas/
+
 # Local tooling cache (CodeGraph DB, daemon sockets/logs)
 .codegraph/

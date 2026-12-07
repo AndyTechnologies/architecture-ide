@@ -2,22 +2,27 @@
   "name": "architecture-ide",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "proto:gen": "test -x ./node_modules/.bin/protoc-gen-ts_proto || { echo \"proto:gen: ./node_modules/.bin/protoc-gen-ts_proto is missing; run bun install\" >&2; exit 1; }; command -v \"${PROTOC:-protoc}\" >/dev/null 2>&1 || { echo \"proto:gen: protoc not found; install protobuf-compiler (Debian/Ubuntu: apt-get install protobuf-compiler) or set PROTOC to its path\" >&2; exit 1; }; \"${PROTOC:-protoc}\" -I proto --plugin=protoc-gen-ts_proto=./node_modules/.bin/protoc-gen-ts_proto --ts_proto_out=src/lib/grpc/generated --ts_proto_opt=outputServices=generic-definitions,esModuleInterop=true,useExactTypes=false,env=browser proto/architecture/v1/common.proto proto/architecture/v1/config.proto proto/architecture/v1/indexing.proto proto/architecture/v1/workspace.proto",
     "tauri": "tauri",
+    "tauri:dev": "tauri dev --config apps/desktop/src-tauri/tauri.conf.json",
+    "tauri:build": "tauri build --config apps/desktop/src-tauri/tauri.conf.json",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
+    "@bufbuild/protobuf": "2.17.0",
     "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2"
+    "@tauri-apps/plugin-opener": "^2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -35,6 +40,8 @@
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.15.0",
     "jsdom": "^31.0.1",
+    "nice-grpc-web": "3.3.13",
+    "ts-proto": "2.23.13",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^8.0.16",

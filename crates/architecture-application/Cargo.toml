@@ -1,0 +1,14 @@
+[package]
+name = "architecture-application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+architecture-domain = { path = "../architecture-domain" }
+architecture-models = { path = "../architecture-models" }
+# `architecture-infrastructure` is deliberately absent: application declares the
+# ports and the host's composition root (`apps/desktop/src-tauri/src/composition.rs`)
+# selects the adapters. The temporary edge F1.6 introduced so the move of the
+# application layer could stay mechanical was removed in F4 (log entry L27), which is
+# what the S1 gate `cargo tree -p architecture-application --depth 1 -e normal`
+# verifies.

@@ -1,0 +1,145 @@
+# F0.2 — Error boundaries
+
+- **Phase:** F0.2 (design review; documentation only)
+- **Refactor baseline:** `main` = `origin/main` = `33bb4eb`, Phase 1 **merged**;
+  branch `refactor/layered-grpc`. Rust content is byte-identical to the old branch
+  tip `59be556`.
+- **Worktree:** tracked files clean; only the F0.2 documents are untracked
+- **Status:** Proposed. No error type was added or changed.
+- **Related:** RFC-001 §5 and §7.4, ADR-031 (layered architecture), ADR-032 (gRPC transport), `LOCAL-SERVER-SECURITY.md`
+
+## 1. Today
+
+There is one error type for the whole crate: `AppError` (`src-tauri/src/error.rs`),
+with variants `EmptyInput`, `NonFiniteValue`, `TooManyValues`, `Internal`, `Io`,
+`Ron`, `RonSpanned` (RON imports at lines 1–2, variants at 21 and 23) and `Walk`
+(dead-code annotated). Serialisation uses a second enum, `AppErrorIpc`
+(`#[serde(tag = "code", content = "message")]`, line 32), and
+`AppError::to_ipc` maps at 44–86 with RON mapping at 83–84. Filesystem detail and
+configuration-format detail therefore reach the IPC boundary directly, and the
+domain has no error type of its own.
+
+## 2. The five layers
+
+| Layer | Type | May contain | Must not contain | Escapes to |
+| --- | --- | --- | --- | --- |
+| 1. Domain | `DomainError` (new in F1.2) | domain IDs (`NodeId`, `EdgeId`, `WorkspaceId`, `SessionId`, `SnapshotId`), `EdgeKind`/`NodeKind`/`Projection`, state facts ("node not found", "orphan endpoint", "self reference", "duplicate id", "unsupported projection"), invariant violations | `io::Error`, `ron`, `tonic`, `prost`, `PathBuf`, filesystem strings, HTTP/gRPC concepts, `tauri` | application only |
+| 2. Infrastructure | `InfrastructureError` | `io::Error` (via `#[from]`), `ron::Error` / `ron::error::SpannedError` (via `#[from]`), walk errors, parse failures, filesystem path context, adapter failure detail | `tonic`, `prost`, `tauri`, business/state semantics that belong to domain, user-facing wording | application only, as an opaque `source` |
+| 3. Application | `ApplicationError` | use-case failures: `WorkspaceNotFound`, `SessionNotFound`, `SessionAlreadyActive`, `InvalidArgument { field }`, `Cancelled`, `Timeout`, `ShuttingDown`, `StorageUnavailable`, `Poisoned { component }`, and an opaque `Backend(InfrastructureError)` | `tauri`, transport types, HTTP concepts, formatting of infrastructure detail for the user | transport and host |
+| 4. Transport projection | `models::ErrorDto { code, message }` + `tonic::Status` + ASCII `error-code` metadata | allowlisted machine code, safe message, stable status, optional opaque IDs | source chains, paths, RON text, backtraces, `Debug` formatting of inner errors | frontend |
+| 5. Presentation | typed frontend error and host log | the `ErrorDto` code plus a user-safe message; full detail only in the local log | token, paths, configuration content, stack traces shown to the user | user |
+
+Layer 3 returns `models` types at its boundary because transport may not depend on
+domain (D12). That is why `ErrorDto` lives in models: it is the transport-facing
+vocabulary, not a domain error.
+
+## 3. Mapping
+
+### 3.1 Application → gRPC
+
+| `ApplicationError` | gRPC status | `ErrorDto.code` (ASCII metadata) | Client action |
+| --- | --- | --- | --- |
+| `InvalidArgument { field }` | `INVALID_ARGUMENT` | `invalid_argument` | fix the request |
+| `WorkspaceNotFound`, `SessionNotFound` | `NOT_FOUND` | `not_found` | refresh lists |
+| `SessionAlreadyActive`, invalid state transition | `FAILED_PRECONDITION` | `failed_precondition` | inspect session state |
+| `Cancelled` | `CANCELLED` | `cancelled` | show cancelled terminal state |
+| `Timeout` | `DEADLINE_EXCEEDED` | `deadline_exceeded` | retry per policy |
+| lagged subscriber that will not drain, quota exceeded | `RESOURCE_EXHAUSTED` | `resource_exhausted` | reconnect / reduce rate |
+| `ShuttingDown`, server not ready | `UNAVAILABLE` | `unavailable` | reconnect after bootstrap |
+| missing/invalid token | `UNAUTHENTICATED` | `unauthenticated` | do not retry with the same token |
+| disallowed Origin/Host | `PERMISSION_DENIED` | `permission_denied` | treat as a defect |
+| `StorageUnavailable`, `Poisoned`, `Backend(_)` | `INTERNAL` | `internal` | surface a generic failure |
+| unknown/unmapped | `INTERNAL` | `internal` | generic failure |
+
+The status is the coarse channel; `code` is the stable discriminator and the only
+value the frontend may branch on. Codes are ASCII, lowercase, and frozen once
+shipped; new failures get a new code rather than reusing one with different
+meaning.
+
+### 3.2 Current variants → target layer
+
+| Current `AppError` variant | Target | Note |
+| --- | --- | --- |
+| `Io` | `InfrastructureError::Io` | never reaches `ErrorDto` verbatim |
+| `Ron`, `RonSpanned` | `InfrastructureError::Ron` | same |
+| `Walk` | `InfrastructureError::Walk` | same |
+| `Internal` | replaced by concrete variants | a bare `Internal { message }` is not allowed in the target domain/application types |
+| `EmptyInput`, `NonFiniteValue`, `TooManyValues` | `calculate_statistics` scaffolding | deleted at F9 with `StatisticsDemo`; never part of the transport contract |
+| `AppErrorIpc` | `models::ErrorDto` | same serialisation intent, one sanitisation point |
+
+### 3.3 Domain errors named by the graph contract
+
+| `DomainError` variant | Trigger | gRPC status |
+| --- | --- | --- |
+| `NodeNotFound { id }` | mutation or read of an absent node | `NOT_FOUND` |
+| `EdgeNotFound { id }` | mutation of an absent edge | `NOT_FOUND` |
+| `OrphanEndpoint { edge, missing_node }` | edge insert without both endpoints | `INVALID_ARGUMENT` |
+| `DuplicateId { id }` | batch contains the same ID twice | `INVALID_ARGUMENT` |
+| `SelfReference { edge }` | non-`Contains` self edge | `INVALID_ARGUMENT` |
+| `UnsupportedProjection { projection }` | projection not available | `INVALID_ARGUMENT` |
+| `Poisoned { component }` | poisoned lock in the repository | `INTERNAL` |
+| `HandleNotFound` | unknown `GraphHandle` | `NOT_FOUND` |
+
+The exact variant set is fixed by the F2 contract; the column above is the F0.2
+proposal and must not be extended by inventing transport concepts inside domain.
+
+## 4. Sanitisation rules
+
+1. **One conversion point.** Only the transport layer builds `ErrorDto` and
+   `tonic::Status`. No other layer formats user-facing text.
+2. **Allowlisted codes.** Codes come from the table in §3.1; an unmapped error
+   becomes `internal`.
+3. **Safe messages.** A message is either a fixed constant ("workspace not
+   found") or a value the client already supplied (an opaque ID, a field name, a
+   count). No `Display` output of `io::Error`, RON, or any source chain.
+4. **No paths.** Absolute paths never leave the process. If context is needed,
+   say "workspace root" without the path.
+5. **No configuration content.** RON text, file fragments and config values are
+   never echoed.
+6. **No backtraces, no `{:?}` of inner errors, no token.** `Debug` formatting is
+   for local logs only.
+7. **Local detail is not lost:** the full chain is logged locally, correlated by a
+   request id if one is introduced in F6; the client never sees it.
+8. **Terminal and cancelled states use codes, not prose**, so the frontend can
+   render them without parsing messages.
+
+## 5. Lock unwraps before panic policy
+
+D5 fixes the order of work: **eliminate the unwraps first, decide panic policy
+later.** `catch_unwind` is not the fix.
+
+| State | Count | Detail |
+| --- | --- | --- |
+| Infrastructure lock unwraps | 17 | `infrastructure/mod.rs:1379, 1398, 1406, 1413, 1420, 1436, 1437, 1443, 1453, 1463, 1479, 1493, 1682, 1699, 1715, 1778, 1792` |
+| Application lock unwraps | 5 | `application/mod.rs:77, 99, 107, 113, 122` |
+| Total | 22 | |
+
+Target rule: every lock acquisition returns `Result<_, _>` mapped to a typed
+`Poisoned { component }` error at the owning layer, which becomes `INTERNAL` with
+code `internal`. No `unwrap()` on a lock remains, and a poisoned graph store must
+not be reported as `NOT_FOUND` or as empty.
+
+Panic policy (`panic = "abort"` in the release profile, `H18`) is **deferred to
+F11**. Until then the contract is: poisoning is a typed error, not a process
+abort, and the tests in level A/B cover the poisoned path by injecting a panic in
+a test-owned thread rather than by aborting the process.
+
+## 6. Verification
+
+- Level A: every `DomainError` variant reachable through the repository contract
+  has a test, including orphan batch rejection leaving the graph intact.
+- Level B: one table-driven test mapping each `ApplicationError` to
+  `(Status, code)`; one test asserting a poisoned store returns `internal` and not
+  `not_found`.
+- Level B: a test sending a request that triggers an `io::Error` and asserting the
+  response contains no path, no RON text and no source chain.
+- Level C: a grep gate forbidding `to_string()` of infrastructure errors at the
+  transport boundary is *not* proposed (it is too weak); the table-driven mapping
+  test is the enforceable gate.
+
+## 7. Open items
+
+- Variant names above are the F0.2 proposal; F2 fixes `DomainError`, F4 fixes
+  `ApplicationError`. Names may change; the layer content rules may not.
+- `ErrorDto` field set is fixed in F5 with the protobuf; a `details` map is not
+  proposed until a consumer exists (no speculative abstractions).

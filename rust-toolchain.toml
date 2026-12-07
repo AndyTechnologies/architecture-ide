@@ -1,0 +1,7 @@
+[toolchain]
+# Exact pin, not `stable`: the project's determinism contract depends on a
+# reproducible compiler, so the channel is the version measured on the base
+# commit (`rustc 1.98.0 (88d9e12ae 2026-08-18)`, `cargo 1.98.0`). No MSRV claim
+# beyond what edition 2024 already implies.
+channel = "1.98.0"
+components = ["rustfmt", "clippy"]

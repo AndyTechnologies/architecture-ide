@@ -1,0 +1,40 @@
+[package]
+name = "architecture-infrastructure"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+# The port-inversion edge (P1): infrastructure implements the technical ports that
+# `architecture-application` declares, so it depends on application — the
+# adapter-to-port direction, which creates no cycle because application depends only
+# on domain and models. It was absent until F6b-1 because the desktop host carried
+# the only adapter; the coordinator now implements `SessionCoordinator` itself and
+# publishes its `session_event` vocabulary (log entry L33).
+architecture-application = { path = "../architecture-application" }
+architecture-domain = { path = "../architecture-domain" }
+architecture-ir = { path = "../architecture-ir" }
+# `architecture-models` is deliberately absent: no module in this crate names a DTO
+# type. The edge was declared by the F1 brief, measured as unused in L19 and removed
+# in L20. Re-add it only with a real consumer; it reaches this crate transitively
+# through application and that is not a reason to name it.
+# The adapters' own third-party surface. `thiserror` and `ron` are here because the
+# layer error type carries the `ron` variants; `chrono` reads the wall clock at the
+# workspace-discovery boundary, which is the only place a clock is read; `serde_yaml`
+# parses `pnpm-workspace.yaml`; `rayon` is the indexing thread pool.
+blake3 = { workspace = true }
+chrono = { workspace = true }
+directories = { workspace = true }
+ignore = { workspace = true }
+# The graph backend the product decided on (`docs/rfc/f0.2/PETGRAPH-EVALUATION.md`
+# §6): `StableGraph`, because `Graph` silently re-points stored handles on removal.
+petgraph = { workspace = true }
+rayon = { workspace = true }
+ron = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

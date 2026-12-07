@@ -1,6 +1,8 @@
 /**
  * TypeScript types for the Tauri IPC contract.
- * Matches the Rust DTOs in src-tauri/src/models/mod.rs exactly.
+ * Matches the Rust DTOs exactly: `StatisticsSummaryDTO` in
+ * apps/desktop/src-tauri/src/legacy_statistics.rs and `AppErrorIpc` in
+ * crates/architecture-infrastructure/src/error.rs.
  * No `any` used — all types are explicit.
  */
 
