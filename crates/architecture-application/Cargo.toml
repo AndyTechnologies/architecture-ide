@@ -1,0 +1,16 @@
+[package]
+name = "architecture-application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+architecture-domain = { path = "../architecture-domain" }
+architecture-models = { path = "../architecture-models" }
+# TEMPORARY, introduced by F1.6 so the move of `src-tauri/src/application/mod.rs`
+# could stay mechanical; F4 removes it when it introduces the ports (crate docs and
+# log entry L22). It is declared because `AppState` still holds a concrete
+# `IndexingCoordinator` and the services still take `&AppState`.
+architecture-infrastructure = { path = "../architecture-infrastructure" }
+
+[dev-dependencies]
+tempfile = { workspace = true }

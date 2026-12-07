@@ -1,0 +1,29 @@
+[package]
+name = "architecture-infrastructure"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+architecture-domain = { path = "../architecture-domain" }
+architecture-ir = { path = "../architecture-ir" }
+# `architecture-models` is deliberately absent: no module in this crate names a DTO
+# type. The edge was declared by the F1 brief, measured as unused in L19 and removed
+# in L20. Re-add it only with a real consumer.
+# The adapters' own third-party surface. `thiserror` and `ron` are here because the
+# layer error type carries the `ron` variants; `chrono` reads the wall clock at the
+# workspace-discovery boundary, which is the only place a clock is read; `serde_yaml`
+# parses `pnpm-workspace.yaml`; `rayon` is the indexing thread pool.
+blake3 = { workspace = true }
+chrono = { workspace = true }
+directories = { workspace = true }
+ignore = { workspace = true }
+rayon = { workspace = true }
+ron = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,51 @@
+//! `architecture-infrastructure` — the adapters that implement the ports.
+//!
+//! Responsibility: concrete persistence, filesystem, configuration and engine
+//! adapters (manifest parsing, ignore handling, hashing, the file walker, the
+//! indexing coordinator, workspace discovery and the layer error type). It
+//! implements contracts defined above it and is selected by the host.
+//!
+//! Permitted dependency direction: `architecture-domain` and `architecture-ir`, and
+//! the third-party crates the adapters genuinely need (`ignore`, `blake3`, `rayon`,
+//! `ron`, `toml`, `serde_json`, `serde_yaml`, `directories`, `chrono`, `thiserror`).
+//! `architecture-models` is deliberately not declared: no module here names a DTO
+//! type, so the edge was removed as unused (L20) instead of being carried as a
+//! dependency-graph defect. It does **not** depend on
+//! `architecture-application` yet — the technical ports in
+//! `architecture-application::ports` do not exist — and it must never depend on
+//! `architecture-transport-grpc` nor on `tauri`, which is confined to the desktop
+//! host. `architecture-ir` is here because the indexing coordinator's session
+//! identity tests exercise the canonical derivation through it.
+//!
+//! The layer was one 2215-line `mod.rs` in the host before F1 slice 1.4. Each
+//! module is now a file of its own with explicit imports: no module relies on an
+//! inherited `use super::*` any more. The four `*_tests` modules sit at this crate's
+//! root so their `super::super::` paths still resolve to the crate root, which is
+//! where the modules they test now live.
+//!
+//! `graph` is the first adapter of the `ArchitectureGraphRepository` business
+//! contract that `architecture-domain` declares. `graph::legacy` is crate-private
+//! ordered storage; `graph::repositories` is the public adapter surface; and
+//! `graph::contract_suite` is the reusable Level A suite every backend must satisfy,
+//! which is why it names the trait and never a storage type.
+
+pub mod config;
+pub mod error;
+pub mod filesystem;
+pub mod graph;
+pub mod hashing;
+pub mod ignore;
+pub mod indexing_coordinator;
+pub mod manifest;
+pub mod persistence;
+pub mod walker;
+pub mod workspace_discovery;
+
+#[cfg(test)]
+mod indexing_coordinator_tests;
+#[cfg(test)]
+mod manifest_adapters_tests;
+#[cfg(test)]
+mod walker_tests;
+#[cfg(test)]
+mod workspace_discovery_tests;
