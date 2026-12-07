@@ -13,11 +13,15 @@
 //! a second implementation of a port with no consumer.
 
 use crate::ports::{PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery};
+use crate::session_event::{
+    SessionEvent, SessionEventPayload, SessionSnapshot, SessionWatch, WatchEnd, WatchError,
+    WatchPoll,
+};
 use architecture_domain::{
     IgnoreConfig, IndexingConfig, IndexingSession, ProjectRef, SessionId, Timestamp, Workspace,
     WorkspaceId,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -70,6 +74,7 @@ struct CoordinatorState {
     started: Vec<(WorkspaceId, IndexingConfig)>,
     cancelled: Vec<SessionId>,
     retried: Vec<SessionId>,
+    watched: Vec<(SessionId, u64)>,
 }
 
 impl FakeSessionCoordinator {
@@ -90,6 +95,12 @@ impl FakeSessionCoordinator {
     /// Every `retry_session` call that succeeded, in call order.
     pub fn retried(&self) -> Vec<SessionId> {
         self.inner.lock().unwrap().retried.clone()
+    }
+
+    /// Every `watch_session` call that opened a watch, in call order, with the
+    /// position it asked for.
+    pub fn watched(&self) -> Vec<(SessionId, u64)> {
+        self.inner.lock().unwrap().watched.clone()
     }
 }
 
@@ -183,6 +194,61 @@ impl SessionCoordinator for FakeSessionCoordinator {
             .filter(|session| !session.is_terminal())
             .cloned()
             .collect()
+    }
+
+    fn watch_session(
+        &self,
+        session_id: &SessionId,
+        from_sequence: u64,
+    ) -> Result<Box<dyn SessionWatch>, WatchError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter()
+            .find(|session| &session.id == session_id)
+            .cloned()
+            .ok_or_else(|| WatchError::SessionNotFound {
+                session_id: session_id.clone(),
+            })?;
+
+        // A fake holds no event log, so the session's stream is one event long: the
+        // snapshot at sequence 1. `last + 1` is therefore 2, and anything above it
+        // is the same out-of-range rejection the real bus reports.
+        const LAST_SEQUENCE: u64 = 1;
+        if from_sequence > LAST_SEQUENCE + 1 {
+            return Err(WatchError::SequenceOutOfRange {
+                requested: from_sequence,
+                last_sequence: LAST_SEQUENCE,
+            });
+        }
+        state.watched.push((session_id.clone(), from_sequence));
+
+        let mut queue = VecDeque::new();
+        if from_sequence <= LAST_SEQUENCE {
+            queue.push_back(WatchPoll::Event(SessionEvent::new(
+                LAST_SEQUENCE,
+                Timestamp::from_millis(0),
+                SessionEventPayload::Snapshot(SessionSnapshot::capture(&session)),
+            )));
+        }
+        Ok(Box::new(FakeWatch { queue }))
+    }
+}
+
+/// The watch a fake coordinator hands out.
+///
+/// The fake has no producer, so its stream ends after whatever it was opened with:
+/// a test that pulls again gets [`WatchEnd::Terminal`] instead of blocking forever,
+/// which is the only honest end this fake can report.
+struct FakeWatch {
+    queue: VecDeque<WatchPoll>,
+}
+
+impl SessionWatch for FakeWatch {
+    fn pull(&mut self) -> WatchPoll {
+        self.queue
+            .pop_front()
+            .unwrap_or(WatchPoll::Finished(WatchEnd::Terminal))
     }
 }
 
@@ -298,5 +364,73 @@ impl ProjectConfigStore for FakeProjectConfigStore {
             .insert(workspace_root.to_path_buf(), config.clone());
         state.saved.push((workspace_root.to_path_buf(), config));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_event::{SessionEventPayload, WatchEnd, WatchError, WatchPoll};
+
+    /// The fake honours the port's contract: a watch opens with the session's full
+    /// state, at sequence 1, and the stream of a fake that owns no producer ends
+    /// after what it was opened with instead of blocking a test forever.
+    #[test]
+    fn test_fake_watch_opens_with_the_session_snapshot() {
+        let coordinator = FakeSessionCoordinator::new();
+        let session_id = coordinator
+            .start_session(
+                WorkspaceId::new("/fake/workspace".to_string()),
+                IndexingConfig::default(),
+            )
+            .unwrap();
+
+        let mut watch = coordinator.watch_session(&session_id, 0).unwrap();
+        match watch.pull() {
+            WatchPoll::Event(event) => {
+                assert_eq!(event.sequence, 1);
+                match event.payload {
+                    SessionEventPayload::Snapshot(snapshot) => {
+                        assert_eq!(snapshot.session_id, session_id);
+                        assert!(!snapshot.terminal);
+                    }
+                    other => panic!("a watch opens with a snapshot, got {other:?}"),
+                }
+            }
+            other => panic!("a watch opens with an event, got {other:?}"),
+        }
+        assert_eq!(watch.pull(), WatchPoll::Finished(WatchEnd::Terminal));
+        assert_eq!(coordinator.watched(), vec![(session_id, 0)]);
+    }
+
+    /// The fake rejects the two conditions the port reports before any message: an
+    /// unknown session and a position the session cannot satisfy.
+    #[test]
+    fn test_fake_watch_rejects_an_unknown_session_and_a_position_beyond_the_stream() {
+        let coordinator = FakeSessionCoordinator::new();
+        let missing = SessionId::from_string("sess-missing".to_string());
+        match coordinator.watch_session(&missing, 0) {
+            Err(error) => assert_eq!(
+                error,
+                WatchError::SessionNotFound {
+                    session_id: missing.clone()
+                }
+            ),
+            Ok(_) => panic!("an unknown session must not be watchable"),
+        }
+
+        let session_id = coordinator
+            .start_session(
+                WorkspaceId::new("/fake/workspace".to_string()),
+                IndexingConfig::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            coordinator.watch_session(&session_id, 3).err(),
+            Some(WatchError::SequenceOutOfRange {
+                requested: 3,
+                last_sequence: 1,
+            })
+        );
     }
 }

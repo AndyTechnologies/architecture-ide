@@ -81,6 +81,7 @@ dependencies = [
 name = "architecture-infrastructure"
 version = "0.1.0"
 dependencies = [
+ "architecture-application",
  "architecture-domain",
  "architecture-ir",
  "blake3",

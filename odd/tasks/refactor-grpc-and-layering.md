@@ -4480,3 +4480,225 @@ merely present.** Each was applied, the focused tests run, and the code restored
    same-user memory reader, which is out of scope per §3.2.
 
 No commit, no push, no branch change; nothing was staged.
+
+### L33 — F6b-1 executed: the session event bus and the streaming protocol proved without gRPC
+
+F6b is split. **F6b-1 (this slice)** builds the session event vocabulary, the watch port,
+the bus that satisfies every invariant of `docs/rfc/f0.2/STREAMING-PROTOCOL.md` §3–§12
+and the coordinator that emits into it. It touches **no** `.proto` file, **no**
+transport crate and adds **no** dependency to `architecture-application`: the wire
+projection is F6b-2. The reason for the split is recorded here because it decides where
+the code lives — the protocol's hard part is the concurrency contract (sequence
+assignment, atomic subscribe, replay, lagged resync, terminal retention), which belongs
+to the layers that own the state, not to the adapter that serialises it.
+
+**(a) The event vocabulary and the watch interface — `architecture-application`.**
+
+`session_event.rs` is the envelope of §2 in Rust, and the only session event model in
+the workspace. The four payloads are named for what they do to a watcher's state:
+
+| Item | Shape | What it is |
+| --- | --- | --- |
+| `SessionSnapshot` | `session_id`, `status`, `progress`, `warnings: WarningCollection`, `snapshot_id`, `terminal`; `capture(&IndexingSession)` | full state; **replaces** the watcher's state, idempotent (§4) |
+| `SessionDelta` | `status: Option`, `progress`, `snapshot_id: Option` | incremental change; **mutates** status/progress/published snapshot id |
+| `WarningBatch` | `added: Vec<AnalysisWarning>`, `removed: Vec<WarningId>` | **mutates** the warning list; never restates it |
+| `SessionTerminal` | `status`, `snapshot_id: Option`; `of(&IndexingSession)` | **ends** the stream; always the last payload |
+| `SessionEventPayload` | `Snapshot / Delta / Warnings / Terminal` | exactly one payload per event |
+| `SessionEvent` | `sequence: u64`, `emitted_at: Timestamp`, `payload` | the sequenced envelope; `0` never appears (§3) |
+| `WatchPoll` | `Event(SessionEvent)` \| `Finished(WatchEnd)` | one result of a pull |
+| `WatchEnd` | `Terminal` \| `Lagged` | why the stream ended |
+| `SessionWatch` | `fn pull(&mut self) -> WatchPoll` | a blocking pull, the handle's only operation |
+| `WatchError` | `SessionNotFound` \| `SequenceOutOfRange`, with `Display` | the two rejections the transport maps to `NOT_FOUND` / `INVALID_ARGUMENT` |
+
+Two shapes are deliberate and differ from the brief's sketch:
+
+* **The end of a stream is `WatchPoll::Finished`, not `None`.** §7 requires a closed
+  transport status for a lagged subscriber (`RESOURCE_EXHAUSTED`) and an orderly end for
+  a terminal one; `Option<SessionEvent>` cannot carry that difference, and the
+  transport's later mapping needs it. `Finished` is still a single pull-based,
+  synchronous, runtime-free operation — the interface has exactly one method.
+* **The payloads carry no sequence of their own.** The proto repeats `sequence` on
+  every payload message; the wire projection copies it from the envelope, so the two
+  cannot disagree and there is one place the counter lives.
+
+No `tokio`, no `async-trait`, no `futures` and no `Stream` appears in the crate.
+`WatchError` is a typed error rather than a `PortError` message because the transport
+must choose a status without parsing a string.
+
+**(b) The port method and its one caller.**
+
+`SessionCoordinator::watch_session(&self, &SessionId, from_sequence) ->
+Result<Box<dyn SessionWatch>, WatchError>`. Its doc comment states that its caller is
+the streaming transport in F6b-2, the only method of the port with no caller inside
+`architecture-application`; the module doc of `ports.rs` records the same so the
+"every port method has a caller" rule is not quietly broken. Its doc comment also states
+the replay contract for each `from_sequence` case.
+
+**The P1 edge became real.** `architecture-infrastructure` gained
+`architecture-application` in `Cargo.toml` — the adapter-to-port direction the RFC states
+(P1) and S1 permits, with no cycle because application depends only on domain and models.
+Until this slice the host carried the only adapter (`CoordinatorAdapter`), which is why
+the edge was absent and why `lib.rs` used to say it was.
+
+**(c) The host adapter was deleted.**
+
+`IndexingCoordinator` now implements `SessionCoordinator` itself, so the desktop host's
+pass-through `CoordinatorAdapter` — seven methods that each forwarded one call — is gone;
+`composition.rs` passes the one coordinator instance to both `AppState` and the
+background runner (`Arc::clone(&coordinator) as Arc<dyn SessionCoordinator>`). No reason
+was found to keep a wrapper: the only thing the port shape changes is the error type,
+translated once in the impl with the message kept verbatim.
+
+**(d) The bus — `architecture-infrastructure::session_bus`.**
+
+One lock, one lock order, no blocking on the producer.
+
+| Piece | Design |
+| --- | --- |
+| `SessionBus` | a cheaply cloned handle over `Arc<BusInner>`; the coordinator owns one and every watch shares it |
+| `BusInner` | `state: Mutex<BusState>` + `published: Condvar` |
+| `BusState` | `HashMap<SessionId, SessionRecord>` |
+| `SessionRecord` | `sequence`, `snapshot: SessionSnapshot` (the state the newest event describes), `ring: VecDeque<SessionEvent>`, `subscribers: Vec<Subscriber>`, `next_subscriber`, `terminal`, `emitted_at` |
+| Ring buffer | `REPLAY_CAPACITY = 256`; overwrites oldest; used **only** for replay, never to paper over the subscribe window (§5) |
+| Subscriber registry | `Vec<Subscriber>` per record, each `{ id, queue: VecDeque<SessionEvent>, lagged: bool, closed: Option<WatchEnd> }`; `SUBSCRIBER_CAPACITY = 128` |
+| Delivery | push, never wait: full queue → drop the deltas for that subscriber → one resync snapshot → still full on the next event → close as `Lagged` |
+| Lock order | coordinator session lock **first**, bus lock **second**, and the bus never calls back into the coordinator; a waiting watcher holds no lock because `Condvar::wait` releases the mutex |
+| One condvar for all sessions | a waiter may wake for another session's event; `pull` re-checks its own queue and waits again, so a spurious wake-up costs no event |
+
+`publish(&IndexingSession, Timestamp)` **diffs** the state it is given against the state
+the newest event describes and emits only what changed: a `WarningBatch` for warnings
+added or removed (by `WarningId`, which is content derived), a `SessionDelta` for status,
+progress or a newly published snapshot id, and a `SessionTerminal` for the transition
+into a terminal status. A publish that changes nothing emits nothing, so gap-freeness is
+a property of the bus rather than of the coordinator's discipline. The state is advanced
+before delivery so a resync snapshot describes the newest state, and `terminal` latches
+so nothing is published after the terminal payload (§8).
+
+`watch(&SessionId, from_sequence)` does all of it under the one lock — read the state,
+label the snapshot, validate the request, queue the replay, register the subscriber —
+which is the atomicity §5 requires.
+
+**(e) Where the coordinator emits.**
+
+Every mutation funnels through three private helpers, and each publishes the state the
+map now holds (not the argument, so a stale clone cannot make the stream disagree with
+`get_session`): `update_session_status`, `update_session_progress`, `update_session`.
+`start_session` calls `bus.register` (the creation snapshot is sequence 1), `cancel_session`
+publishes the cancelled terminal, and `remove_session` calls `bus.remove`. `run_indexing`
+needed **no** change at all: it already went through those three helpers, so the whole
+run is now observable — discovery, hashing, per-file progress, warnings, verification and
+the terminal — instead of only its final snapshot.
+
+**(f) The Tauri single-snapshot delivery is unchanged, and why.**
+
+`start_indexing` / `retry_indexing` still drive `run_indexing` on the concrete
+coordinator and still push one final snapshot through their `Channel`. It cannot be
+served from the bus without changing what the frontend receives: `IndexingSessionDTO`
+carries `workspace_id`, `config`, `started_at` and `completed_at`, and a
+`SessionSnapshot` carries none of them (`STREAMING-PROTOCOL.md` §2 fixes the snapshot's
+fields). Serving it from the bus would therefore be a behaviour change in a compatibility
+channel F9 deletes, so it is left as it is. No file in the host's command layer was
+modified.
+
+**(g) Each streaming invariant, with the test that pins it.**
+
+Bus tests (`session_bus::tests`, 12):
+
+| Invariant | Test | What would fail without it |
+| --- | --- | --- |
+| §3 rules 1–3: sequences start at 1, strictly increase, gap-free, never 0 | `test_sequences_start_at_one_and_increase_gap_free` | the delta sequences would not be `2,3,4` and a no-op publish would consume a sequence |
+| §2/§4: snapshot replaces, delta mutates, warnings batch, snapshot id on the delta | `test_the_opening_snapshot_replaces_and_deltas_mutate` | a status change delivered as a snapshot, or a warning restated as a delta, breaks the client's state machine |
+| **§5: snapshot capture and registration are one critical section** | `test_no_event_slips_between_reading_the_state_and_subscribing` | a hot producer races 2 000 watch opens; a single hole in the sequence right after the opening snapshot (`previous + 2`) fails the test |
+| §6: every replay row (0; contiguous; past buffer; `last + 1`; beyond) | `test_replay_follows_from_sequence` | attaching at `last + 1` sending a snapshot, or `beyond` being accepted, would fail |
+| §6/§11: ring holds the last 256; one position earlier is snapshot-only | `test_the_ring_keeps_the_last_256_events` | a 300- or 257-event window would shift every assertion |
+| §7: overflow → dropped deltas, **one** resync snapshot, then `Lagged` | `test_a_lagged_subscriber_gets_one_resync_snapshot_then_ends` | more than one snapshot, or a stream that never ends, fails |
+| §7 rule 5: the producer never waits for a watcher that does not pull | `test_the_producer_never_waits_for_a_watcher_that_does_not_pull` | a blocking push makes this test hang after the 128th event instead of finishing 10 000 |
+| ST-5: two watchers, one lagging, the other untouched | `test_lag_is_isolated_between_two_watchers` | a shared queue would break the drained watcher's contiguity |
+| §8: terminal is the last payload, closes the stream, cannot be extended | `test_the_terminal_event_is_last_and_closes_the_stream` | a publish after the terminal changing the newest sequence fails |
+| ST-3/§8: watching after terminal replays the end, no reopen | `test_watching_after_the_terminal_replays_the_end_without_reopening` | replaying deltas or reopening the session fails |
+| §9: dropping a watch removes the subscription and nothing else | `test_dropping_a_watch_removes_only_the_subscriber` | the record, its sequence and its ring survive; a second watch continues at `2` |
+| §3 rule 4/ST-6: per-session sequences, no cross-delivery | `test_sessions_have_independent_sequences_and_no_cross_delivery` | a shared registry would deliver the right session's events into the left one |
+
+Coordinator tests (`indexing_coordinator_tests::session_stream_tests`, 4):
+
+| Invariant | Test | Evidence |
+| --- | --- | --- |
+| the coordinator emits the run (§2/§3) | `test_run_indexing_publishes_the_whole_run_into_the_bus` | a watch opened **before** the run receives the creation snapshot, then contiguous deltas, then one terminal `Completed`; the newest bus snapshot equals `get_session` field by field (no drift) |
+| §9(a)/ST-9: disconnect ≠ cancel | `test_dropping_a_watch_does_not_cancel_the_indexing` | with zero subscribers after the drop, the run still completes and publishes its snapshot id |
+| §9(b)/ST-9: cancel with zero observers | `test_cancelling_with_no_observers_reaches_the_terminal_state` | the cancelled terminal is published with no watcher attached; reconnecting replays one terminal snapshot and ends; no snapshot id on a cancelled run |
+| ST-7: a stalled observer does not stop the run | `test_the_run_completes_while_a_watcher_never_pulls` | 400 files: the run completes while the watcher never pulls, and that watcher ends `Lagged` after receiving its resync snapshot |
+
+**No-lost-event evidence.** `test_no_event_slips_between_reading_the_state_and_subscribing`
+runs one producer thread publishing as fast as it can while the test opens 2 000 watches
+and requires the first non-snapshot event after each opening snapshot to be exactly
+`snapshot + 1`. A resync snapshot (§7) is the only tolerated interruption, and it must
+move the position forward; the delta path admits no hole. The test also asserts at least
+one contiguous step was observed, so it cannot pass vacuously.
+
+**Lagged-resync evidence.** The lagged test fills the queue to exactly
+`SUBSCRIBER_CAPACITY`, overflows it once and stays stalled: the drained stream contains
+**exactly one** snapshot (the resync at the overflow sequence) and then contiguous
+deltas; a second overflow while still stalled closes the stream with `WatchEnd::Lagged`
+while keeping the queued resync so the promise of §7 — the watcher receives it — holds.
+
+**(h) Two protocol seams resolved here, recorded not hidden.**
+
+1. **The replay base.** §6 says "snapshot, then deltas for `from ..= last`", while §10
+   forbids sending one subscriber a sequence twice and §5 fixes the snapshot at the
+   captured sequence. Labelling the base snapshot `last` and then replaying `from..=last`
+   duplicates a sequence; labelling it `from - 1` (clamped to 1, replay then starting at
+   2) keeps the stream duplicate-free and contiguous, and because a `SessionDelta`
+   carries the complete progress value and a `WarningBatch` is relative, replaying the
+   contiguous suffix over that base ends exactly at the state the newest event describes.
+   This is the reading implemented; F6b-2 must put it on the wire as it is.
+2. **Replay against the 128-event channel.** §6 (256-event ring) and §11 (128 in-flight
+   per subscriber) meet when a reconnect replays a full window: the opening queue holds
+   up to 257 events. The ring bound wins at subscription time — capping the replay at
+   128 would have to drop events the caller explicitly asked for — and the 128 limit
+   governs live delivery from the moment the watch is open. Recorded in the module doc
+   where the two bounds meet.
+
+Two smaller decisions, both in the module doc: registration publishes the creation
+snapshot as sequence 1, so a snapshot can never carry the reserved 0 and a watch opened
+before the run has a position; and a terminal transition emits the progress `Delta`
+first and the `SessionTerminal` second, so a live watcher and a watcher that reconnects
+afterwards agree on the final state while the terminal stays its own last payload (§8).
+
+**(i) Counts and gate.**
+
+| Package | Tests before | Tests now |
+| --- | --- | --- |
+| `architecture-application` | 14 | **16** (+2: the fake's watch contract) |
+| `architecture-infrastructure` (lib) | 119 | **135** (+12 bus, +4 coordinator stream) |
+| `architecture-infrastructure` (integration) | 4 | 4 |
+| `architecture-ide` (host lib) | 23 | **24** (+1: the port serves a watch built by the composition root) |
+
+| Gate | Result |
+| --- | --- |
+| `cargo check --workspace --all-targets` | **fails**, one error, not in this slice: `crates/architecture-transport-grpc/tests/support/mod.rs:202` `impl SessionCoordinator for FakeCoordinator` is missing `watch_session`. That file is in the transport crate, which this slice was told not to touch; the fix is one method returning `Err(WatchError::SessionNotFound { .. })`, or any watch fake the transport prefers, added in F6b-2 when it consumes the method for real |
+| `cargo test -p architecture-application -p architecture-infrastructure` | pass: 16 + 135 + 4 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | **fails on the same one error**; `cargo clippy -p architecture-application -p architecture-infrastructure -p architecture-ide --all-targets -- -D warnings` passes |
+| `cargo fmt --all -- --check` | pass |
+| `cargo test -p architecture-ide --lib` | pass: 24 |
+| `bun run test` / `bun run typecheck` / `bun run lint` | pass: 28 tests / exit 0 / exit 0 |
+
+**(j) What F6b-2 must do to project this onto the wire.**
+
+1. Implement `IndexingService.WatchIndexingSession` as an **adapter**, not a second
+   model: `coordinator.watch_session(id, req.from_sequence)` for the handle, then
+   `pull()` on a blocking task (`spawn_blocking` or a dedicated thread) and map each
+   `WatchPoll` onto the `IndexingEvent` envelope. Copy the envelope `sequence` into
+   every proto payload's `sequence` field; nothing else may invent one.
+2. Map the two rejections **before** the first message: `WatchError::SessionNotFound` →
+   `NOT_FOUND`, `WatchError::SequenceOutOfRange` → `INVALID_ARGUMENT`, both with the
+   sanitised ASCII `error-code` metadata entry the F6a table already uses.
+3. Map the two ends: `WatchPoll::Finished(WatchEnd::Terminal)` → end of stream with `OK`;
+   `WatchPoll::Finished(WatchEnd::Lagged)` → `RESOURCE_EXHAUSTED`, and dropping the
+   stream there must not touch the cancellation token (§9).
+4. Add `watch_session` to its `FakeCoordinator`, which is the missing item that keeps the
+   workspace gate red today.
+5. Keep `architecture-application` and this bus untouched: the transport may not acquire
+   a second session event model, and the sequence, replay, lag and terminal rules are
+   already decided here.
+
+Nothing was staged, no commit, no push, no branch change.

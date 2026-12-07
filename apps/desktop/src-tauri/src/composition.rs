@@ -1,30 +1,31 @@
 //! The composition root: the one place that names concrete adapters.
 //!
 //! `architecture-application` declares the ports and never names an adapter, and
-//! `architecture-infrastructure` implements the engine but not the ports (it does
-//! not depend on the application crate), so the wiring belongs here, in the host
-//! that may name every layer. `run` calls [`build`] once at bootstrap and
+//! `architecture-infrastructure` implements them; the wiring belongs here, in the
+//! host that may name every layer. `run` calls [`build`] once at bootstrap and
 //! registers the result with Tauri.
 //!
 //! This module holds no business logic. Every adapter below is a delegation plus at
-//! most one mapping — the layer error to the port error, or the domain value a
-//! concrete returns to the domain value a port promises — and the object graph is
-//! the same one `AppState::new` used to build for itself before F4: one default
-//! manifest registry, one coordinator over exactly that registry, one discovery
-//! service and one project-config store. That is why the end-to-end indexing path
-//! is unchanged (log entry L27).
+//! most one mapping, and the object graph is the same one `AppState::new` used to
+//! build for itself before F4: one default manifest registry, one coordinator over
+//! exactly that registry, one discovery service and one project-config store. That
+//! is why the end-to-end indexing path is unchanged (log entry L27).
 //!
-//! The adapters are private on purpose: nothing outside this module may name them,
-//! so a service cannot grow a downcast back to a concrete.
+//! The session coordinator is not wrapped: `IndexingCoordinator` implements
+//! `SessionCoordinator` itself (F6b-1, log entry L33), so the host passes the one
+//! coordinator instance to both the application state and the background runner.
+//! The pass-through `CoordinatorAdapter` that used to sit here was deleted with that
+//! change, because a type whose seven methods each forward one call is an
+//! indirection with no behaviour.
+//!
+//! The remaining adapters are private on purpose: nothing outside this module may
+//! name them, so a service cannot grow a downcast back to a concrete.
 
 use architecture_application::AppState;
 use architecture_application::ports::{
     PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
 };
-use architecture_domain::{
-    IgnoreConfig, IndexingConfig, IndexingSession, ManifestRegistry, ProjectRef, SessionId,
-    Workspace, WorkspaceId,
-};
+use architecture_domain::{IgnoreConfig, ManifestRegistry, ProjectRef, Workspace};
 use architecture_infrastructure::config::{GlobalConfig, ProjectConfig};
 use architecture_infrastructure::error::AppError;
 use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
@@ -65,8 +66,10 @@ pub fn build() -> AppComposition {
         manifest_registry: manifest_registry.clone(),
     });
     let config_store: Arc<dyn ProjectConfigStore> = Arc::new(ConfigStoreAdapter);
+    // The coordinator is the port: it implements `SessionCoordinator`, so the same
+    // instance is the application's session store and the run's engine.
     let session_coordinator: Arc<dyn SessionCoordinator> =
-        Arc::new(CoordinatorAdapter(coordinator.clone()));
+        Arc::clone(&coordinator) as Arc<dyn SessionCoordinator>;
 
     let state = AppState::new(session_coordinator, discovery, config_store);
 
@@ -80,41 +83,6 @@ pub fn build() -> AppComposition {
 /// Turn a layer error into the port's error, keeping its message verbatim.
 fn port_error(error: AppError) -> PortError {
     PortError::new(error.to_string())
-}
-
-/// The indexing coordinator as a [`SessionCoordinator`].
-struct CoordinatorAdapter(Arc<IndexingCoordinator>);
-
-impl SessionCoordinator for CoordinatorAdapter {
-    fn start_session(
-        &self,
-        workspace_id: WorkspaceId,
-        config: IndexingConfig,
-    ) -> Result<SessionId, PortError> {
-        self.0
-            .start_session(workspace_id, config)
-            .map_err(port_error)
-    }
-
-    fn cancel_session(&self, session_id: &SessionId) -> Result<(), PortError> {
-        self.0.cancel_session(session_id).map_err(port_error)
-    }
-
-    fn retry_session(&self, session_id: &SessionId) -> Result<SessionId, PortError> {
-        self.0.retry_session(session_id).map_err(port_error)
-    }
-
-    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession> {
-        self.0.get_session(session_id)
-    }
-
-    fn list_sessions(&self) -> Vec<IndexingSession> {
-        self.0.list_sessions()
-    }
-
-    fn list_active_sessions(&self) -> Vec<IndexingSession> {
-        self.0.list_active_sessions()
-    }
 }
 
 /// The workspace discovery service as a [`WorkspaceDiscovery`].
@@ -186,7 +154,9 @@ impl ProjectConfigStore for ConfigStoreAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use architecture_application::session_event::{SessionEventPayload, WatchError, WatchPoll};
     use architecture_application::{config_service, workspace_service};
+    use architecture_domain::{IndexingConfig, SessionId, WorkspaceId};
     use std::collections::BTreeMap;
     use std::fs;
 
@@ -248,6 +218,56 @@ mod tests {
             composition.coordinator.get_session(&session_id).is_some(),
             "the port and the runner must hold the same coordinator"
         );
+    }
+
+    /// The port serves the event stream the run publishes: the same coordinator
+    /// instance is the application's session store, the runner's engine and the
+    /// bus owner, so the transport can open a watch without a second bus.
+    #[test]
+    fn test_composition_serves_a_watch_through_the_port() {
+        let composition = build();
+        let workspace_id = WorkspaceId::new("/fake/workspace".to_string());
+        let session_id = architecture_application::indexing_service::start_indexing(
+            &composition.state,
+            workspace_id,
+            IndexingConfig::default(),
+        )
+        .expect("the application must be able to start a session through the port");
+
+        // The first event of a new watch is the full state, and it comes from the
+        // bus the runner writes to, not from a second copy.
+        let mut watch = composition
+            .state
+            .coordinator
+            .watch_session(&session_id, 0)
+            .expect("a started session is watchable");
+        match watch.pull() {
+            WatchPoll::Event(event) => {
+                assert_eq!(event.sequence, 1, "a session's first event is sequence 1");
+                match event.payload {
+                    SessionEventPayload::Snapshot(snapshot) => {
+                        assert_eq!(snapshot.session_id, session_id);
+                        assert!(!snapshot.terminal, "a fresh session is not terminal");
+                    }
+                    other => panic!("a watch must open with a snapshot, got {other:?}"),
+                }
+            }
+            other => panic!("a watch must open with an event, got {other:?}"),
+        }
+
+        // An unknown session is the port's typed rejection, which the transport maps
+        // onto NOT_FOUND before it sends any message. The ok type is a watch, which is
+        // deliberately not `Debug`, so the rejection is matched rather than formatted.
+        let missing = SessionId::from_string("sess-missing".to_string());
+        match composition.state.coordinator.watch_session(&missing, 0) {
+            Err(error) => assert_eq!(
+                error,
+                WatchError::SessionNotFound {
+                    session_id: missing.clone()
+                }
+            ),
+            Ok(_) => panic!("an unknown session must not be watchable"),
+        }
     }
 
     #[test]

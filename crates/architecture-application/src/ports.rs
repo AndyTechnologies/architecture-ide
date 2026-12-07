@@ -3,10 +3,16 @@
 //! A port here is a capability the application services actually call, declared
 //! in the layer that uses it so the adapters can be selected by the composition
 //! root instead of being named by a service. Nothing else is declared: every
-//! method below has exactly one caller in [`crate::application`], named in its
-//! documentation, and a capability without a caller would be a port nobody
-//! implements for a reason (RFC-001 S12, "No crees abstracciones que no tengan
-//! consumidores reales").
+//! method below has exactly one caller, named in its documentation, and a
+//! capability without a caller would be a port nobody implements for a reason
+//! (RFC-001 S12, "No crees abstracciones que no tengan consumidores reales").
+//!
+//! One method's caller is not in this crate: [`SessionCoordinator::watch_session`]
+//! is consumed by the streaming transport, which adapts its pull-based handle onto
+//! the server stream. It is declared here rather than there because the events it
+//! yields are [`crate::session_event`] values, and because the state that produces
+//! them belongs to the coordinator; declaring it in the transport would put a
+//! second session event model in the workspace.
 //!
 //! Three properties are part of the contract, not of an implementation:
 //!
@@ -21,6 +27,7 @@
 //!    adapter reports the human message and [`crate::error::ApplicationError`]
 //!    wraps it as a use-case failure.
 
+use crate::session_event::{SessionWatch, WatchError};
 use architecture_domain::{
     IgnoreConfig, IndexingConfig, IndexingSession, SessionId, Workspace, WorkspaceId,
 };
@@ -61,10 +68,12 @@ impl std::error::Error for PortError {}
 
 /// The indexing sessions a workspace run lives in.
 ///
-/// The six methods are exactly what the indexing use cases call today; they
-/// mirror the coordinator's own signatures so the behaviour and the argument
+/// The six session methods are exactly what the indexing use cases call today;
+/// they mirror the coordinator's own signatures so the behaviour and the argument
 /// types are unchanged. `run_indexing` is deliberately absent: it is the engine
 /// call the host's background task makes, not a capability the application uses.
+/// [`Self::watch_session`] is the seventh, and the only one whose caller is not in
+/// this crate.
 pub trait SessionCoordinator: Send + Sync {
     /// Start a session for `workspace_id`. Called by
     /// [`crate::application::indexing_service::start_indexing`].
@@ -96,6 +105,39 @@ pub trait SessionCoordinator: Send + Sync {
     /// Read the non-terminal sessions. Called by
     /// [`crate::application::indexing_service::list_active_sessions`].
     fn list_active_sessions(&self) -> Vec<IndexingSession>;
+
+    /// Open a watch on one session, starting at `from_sequence`.
+    ///
+    /// **Caller:** the streaming transport, `architecture-transport-grpc`, which
+    /// serves `WatchIndexingSession` from the returned handle in the slice after
+    /// this one. It is the only method of this port with no caller inside
+    /// `architecture-application`, and that is deliberate: the protocol's hard part
+    /// is the concurrency contract, which lives behind this call, not the
+    /// serialisation, which is the transport's. No application service starts a
+    /// watch, so the absence of an internal caller is not an unused abstraction.
+    ///
+    /// Replay follows `docs/rfc/f0.2/STREAMING-PROTOCOL.md` §6:
+    ///
+    /// - `0` asks for the current snapshot only, which is also what a first-time
+    ///   watcher sends;
+    /// - a position inside the retained window and contiguous with it is served as
+    ///   a snapshot followed by the events from that position;
+    /// - a position inside the session's range but past the retained window is
+    ///   served as a snapshot only;
+    /// - `last + 1` attaches without replay and without a snapshot, because the
+    ///   watcher already has the state;
+    /// - anything beyond `last + 1` is [`WatchError::SequenceOutOfRange`], because
+    ///   it could only be served by inventing state.
+    ///
+    /// The first event delivered is a full [`crate::session_event::SessionSnapshot`]
+    /// in every case except the `last + 1` attach, and capturing that snapshot and
+    /// registering the subscriber happen inside one critical section, so no event
+    /// can be published into the gap between them (§5).
+    fn watch_session(
+        &self,
+        session_id: &SessionId,
+        from_sequence: u64,
+    ) -> Result<Box<dyn SessionWatch>, WatchError>;
 }
 
 /// Resolves a workspace root and turns it into an opened workspace.
