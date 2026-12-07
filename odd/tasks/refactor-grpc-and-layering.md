@@ -3848,3 +3848,263 @@ host, which is the only crate that names both layers.
 
 No commit, no push, no branch change; nothing was staged, no install and no destructive
 command.
+
+### L29 — F5 executed: the Protocol Buffers contract is the source of truth, and the Rust is generated from it
+
+F5 defines the business contract and nothing else. Four `.proto` files under
+`proto/architecture/v1/` are now the single source of truth, `build.rs` compiles them with
+`tonic-prost-build`, and `crates/architecture-transport-grpc/src/generated.rs` includes the
+result, so the generated messages and service stubs are reachable as
+`architecture_transport_grpc::generated::*`. No server, no service implementation, no
+TypeScript and no behavior was added: F6 implements against this surface. Nothing staged,
+no commit, no push, no branch change.
+
+**(a) The contract, file by file.**
+
+| File | Package | Contents |
+| --- | --- | --- |
+| `common.proto` | `architecture.v1` | `ErrorCode` (10 codes + `_UNSPECIFIED`), `ErrorDetail`, `IgnoreConfiguration`, `MetadataValue`/`MetadataList`/`MetadataMap`/`MetadataEntry` |
+| `workspace.proto` | `architecture.v1` | `WorkspaceService`, `Workspace`, `ProjectReference`, three request/response pairs |
+| `config.proto` | `architecture.v1` | `ConfigService`, `ConfigScope`, `ConfigTarget`, `GlobalConfiguration`, `ProjectConfiguration`, `Configuration`, two request/response pairs |
+| `indexing.proto` | `architecture.v1` | `IndexingService`, `IndexingStatus`, `Severity`, `WarningCode`, `Warning`, `IndexingConfiguration`, `IndexingProgress`, `IndexingSession`, five unary request/response pairs, `WatchIndexingSessionRequest`, `IndexingEvent` with `SessionSnapshot`/`SessionDelta`/`WarningBatch`/`SessionTerminal` |
+
+Services and RPCs, one to one with the operations that exist today: `WorkspaceService`
+(`OpenWorkspace`, `CloseWorkspace`, `ListWorkspaces`), `ConfigService` (`GetConfig`,
+`UpdateConfig`), `IndexingService` (`StartIndexing`, `GetIndexingSession`,
+`ListIndexingSessions`, `CancelIndexing`, `RetryIndexing`, `WatchIndexingSession` as server
+streaming). No `GetWorkspace` (no such operation), no `GraphService`, no
+`StatisticsService`. Every request and response is a named message, every enum opens with
+an `_UNSPECIFIED` zero, and every instant is a `google.protobuf.Timestamp`.
+
+**(b) Where the contract departs from a recorded sketch, and why.**
+
+1. **`ConfigService` is two RPCs, not four.** RFC-001 §7.2 sketched
+   `GetGlobalConfig`/`SaveGlobalConfig`/`GetProjectConfig`/`SaveProjectConfig`. F5 states
+   the global/project distinction once, as `ConfigScope` inside `ConfigTarget`, so adding
+   a scope is a new enum value and not a new RPC. Two operations times two scopes is one
+   distinction, which is exactly what the four IPC commands carry today.
+2. **The stream envelope has four payload members and an `emitted_at`.** `STREAMING-PROTOCOL.md`
+   §2 sketches a two-member oneof (`snapshot | delta`) whose delta also carries
+   `warnings_added`, `warnings_removed` and a `terminal` flag; F5 names the four payloads
+   the task specifies (`snapshot`, `delta`, `warnings`, `terminal`) and adds `emitted_at`
+   beside the sequence. Every §2–§10 invariant is preserved and copied as a comment onto
+   the field it constrains: one payload per event, snapshot replaces and is idempotent,
+   delta mutates and never restates the warning list, sequences start at 1 and are strictly
+   increasing and gap-free, `0` means "no sequence", the terminal event consumes the next
+   sequence, assign-and-register happen in one critical section, 256-event replay ring and
+   128-event per-subscriber channel with a lagged resync, disconnect is not cancellation,
+   terminal retention and no reopening. **This is the one place where the F5 instruction
+   and the F0.2 document differ, and it is recorded rather than silently resolved:**
+   `proto/README.md` states both shapes, and the document itself was not edited (it is an
+   F0.2 audit record).
+3. **`IndexingStatus` carries seven stages, not eleven.** The F5 gate recorded at L7
+   (RFC-002 G-07) forbids unreachable values the moment the enum becomes a wire contract:
+   `Parsing`, `Extracting`, `Resolving` and `BuildingGraph` are constructed by no production
+   code path and no test, so they are absent. A stage that becomes reachable is a new value;
+   numbers 8 and up stay free.
+4. **`ListIndexingSessions` is workspace-scoped** (RFC-001 §7.2) although today's IPC command
+   lists every session: the filter is one comparison over a value each session already
+   carries, and an unscoped RPC would be a contract F6 could not honour per workspace.
+5. **Unknown identifiers are statuses, not nulls.** `GetIndexingSession` answers `NOT_FOUND`
+   instead of the `null` today's command returns, and `StartIndexing`/`RetryIndexing` return
+   the session rather than only its identifier, so a client needs no follow-up read.
+   `CloseWorkspace` returns an empty message because the target contract defines it as
+   idempotent; the boolean today's command carries is not part of it.
+
+**(c) Versions: verified against crates.io, and they match ADR-032.**
+
+Verified with `cargo search <name> --limit 1` (crate metadata, not the ADR table) and then
+read back from `Cargo.lock` after resolution:
+
+```text
+tonic = "0.14.9"                tonic-prost = "0.14.9"
+tonic-prost-build = "0.14.9"    tonic-web = "0.14.9"
+prost = "0.14.6"                prost-build = "0.14.6"
+```
+
+| Crate | Requirement | Resolved (`Cargo.lock`) |
+| --- | --- | --- |
+| `tonic` | `0.14.9` | **0.14.9** |
+| `tonic-prost` | `0.14.9` | **0.14.9** |
+| `tonic-prost-build` | `0.14.9` | **0.14.9** |
+| `prost` | `0.14.6` | **0.14.6** |
+| `prost-types` | `0.14.6` | **0.14.6** |
+| `prost-build` (transitive) | — | 0.14.6 |
+| `tonic-build` (transitive) | — | 0.14.9 |
+| `protoc` (external) | — | libprotoc 36.1 |
+
+`cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists
+`architecture-application`, `architecture-models`, `prost 0.14.6`, `prost-types 0.14.6`,
+`tonic 0.14.9`, `tonic-prost 0.14.9` — still two workspace edges, still no
+`architecture-infrastructure` and no `architecture-domain`. **No discrepancy against
+ADR-032**, so no stop was needed; the table is an observed spike record and it still holds.
+`tonic-web` is deliberately **not** declared: nothing listens in F5 and this workspace
+declares no dependency it does not use; it arrives in F6 with the listener.
+
+**(d) `protoc` is an external requirement, and CI must install it.**
+
+Observed on this machine: `protoc --version` → `libprotoc 36.1`, at `/usr/bin/protoc`. It is
+**not** vendored: `prost-build` resolves it from `PROTOC` and then `PATH` and fails with
+`Could not find protoc` when it is absent (ADR-032, RFC-001 R11). `build.rs` therefore
+checks it before generating and reports every way to satisfy it instead of a bare spawn
+error. Documented in `proto/README.md` §"`protoc` is an external requirement" and in the
+`build.rs` module comment. **CI must install `protobuf-compiler` (or set `PROTOC`)**; the
+same applies to packaging. A vendored-`protoc` route is NOT VERIFIED.
+
+**(e) The generated surface, and where it comes from.**
+
+`cargo build -p architecture-transport-grpc` writes one module,
+`target/debug/build/architecture-transport-grpc-*/out/architecture.v1.rs` (2 567 lines),
+because all four files share the `architecture.v1` package.
+`src/generated.rs:17` includes it with
+`include!(concat!(env!("OUT_DIR"), "/architecture.v1.rs"));`, and `src/lib.rs` exposes it as
+`pub mod generated;`. Two symbols, named from the generated file itself:
+
+```text
+$ f=target/debug/build/architecture-transport-grpc-*/out/architecture.v1.rs
+$ grep -n "pub trait WorkspaceService\|pub struct IndexingEvent" $f
+457:    pub trait WorkspaceService: std::marker::Send + std::marker::Sync + 'static {
+1475:pub struct IndexingEvent {
+$ grep -n "pub trait IndexingService\|pub trait ConfigService" $f
+1040:    pub trait ConfigService: std::marker::Send + std::marker::Sync + 'static {
+2092:    pub trait IndexingService: std::marker::Send + std::marker::Sync + 'static {
+```
+
+So `generated::workspace_service_server::WorkspaceService` is the generated service trait
+F6 implements, and `generated::IndexingEvent` is the generated message the stream carries;
+both are the direct output of `tonic-prost-build` over `indexing.proto`/`workspace.proto`,
+included by `generated.rs`. The crate's tests implement the trait and encode/decode both
+messages, so the surface is proven reachable rather than merely present.
+
+**(f) Four tests, and the honest TDD note.**
+
+`crates/architecture-transport-grpc/src/generated.rs` carries four tests: one generated
+message round-trips through the protobuf wire format and keeps explicit-presence values
+distinct from zeros; the event envelope carries exactly one payload with its sequence and
+`emitted_at`; the generated `WorkspaceService` trait is implementable by a stub (compile-time
+proof that F6 can build on it); and every enum opens at `_UNSPECIFIED` while `IndexingStatus`
+stops at `FAILED` with no wire value for the four unreachable stages.
+
+**RED is not obtainable for generated code** and is not claimed: the tests assert properties
+of output that a build produces, so the only way to watch them fail first is to break the
+contract. That mutation was performed once, as an observation rather than as a cycle:
+removing `emitted_at` from `IndexingEvent` in `indexing.proto` and rebuilding gave
+
+```text
+error[E0560]: struct `generated::IndexingEvent` has no field named `emitted_at`
+   --> crates/architecture-transport-grpc/src/generated.rs:102:13
+test result: FAILED. could not compile `architecture-transport-grpc` (lib test) due to 3 previous errors
+```
+
+and the file was restored byte-identically (`cmp` against the backup: identical, exit 0).
+That shows the assertions track the contract rather than passing vacuously.
+
+**(g) Gate, every command from the repository root, each run against the final tree.**
+
+| Command | Result |
+| --- | --- |
+| `cargo clean` | removed 37 524 files, 21.6 GiB |
+| `cargo check --workspace --all-targets` (after the clean) | exit 0, `Finished dev profile … in 1m 22s` — codegen reran from nothing |
+| `cargo test -p architecture-domain -p architecture-ir -p architecture-models -p architecture-application -p architecture-infrastructure` | exit 0: domain **40**, ir **14**, models **13**, application **14**, infrastructure **119** + **4** integration, 0 failed |
+| `cargo test -p architecture-transport-grpc` | exit 0: **4 passed**, 0 failed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0, no diagnostics |
+| `cargo fmt --all -- --check` | exit 0 (the new files were formatted with `cargo fmt --all` first) |
+
+`cargo test --workspace` was not run: the parent owns the full-suite number. The workspace
+total rises from 227 to **231** (4 new), all inside `architecture-transport-grpc`.
+
+**(h) Notes carried forward.**
+
+1. **`graph.proto` does not exist** and is recorded as a decision in `proto/README.md`:
+   `GraphService` is deferred beyond F6, the application graph service is a stub, and RFC-002
+   owns the projection shape, so a `.proto` now would freeze an API that does not exist.
+2. **`calculate_statistics` gets no RPC** (D3): it is scaffolding, it stays a Tauri command
+   until F9 and is then deleted with `StatisticsDemo` and its 26 frontend tests.
+3. **No `PageRequest`/`PageResponse`.** RFC-001 §7.1 listed them for `common.proto`, but no
+   operation paginates today, and S12 forbids abstractions without a real consumer; the pair
+   is added when a list RPC needs one, not pre-declared. `proto/README.md` says so in the
+   `ListWorkspaces` comment instead of leaving a silent gap.
+4. **Generated code is not committed.** It is produced on every clean build, so there is no
+   checked-in copy that could go stale; the staleness gate is the clean build itself, since
+   `build.rs` declares `rerun-if-changed` on the proto directory, on each file and on
+   `PROTOC`.
+5. **`MetadataMap` is repeated entries, not a protobuf `map`**, because a protobuf map
+   serialises in an unspecified order and the determinism contract requires equal metadata to
+   encode equally; the transport sorts by key, which is the domain `BTreeMap`'s order.
+6. **Test scratch:** one backup copy at `/tmp/f5-mutation-backup/indexing.proto` was created
+   for the mutation observation in (f) and is outside the worktree; `git status --short` shows
+   no scratch path, only `proto/`, `build.rs`, `generated.rs` and the three modified manifests
+   plus `Cargo.lock`.
+
+No commit, no push, no branch change; nothing was staged, no install and no destructive
+command.
+
+### L30 — F5a reconciled: the streaming document now describes the four-member envelope that was built
+
+The F5a brief contradicted the document it told the writer to follow, and that
+contradiction is the parent's to own: it carried the four-member envelope while
+`docs/rfc/f0.2/STREAMING-PROTOCOL.md` §2 still sketched two members. The result was two
+sources of truth for one wire contract. This slice removes the second: §2 of the document
+now describes `proto/architecture/v1/indexing.proto` as implemented, and the proto is
+unchanged — the proto is the approved, implemented shape.
+
+**(a) The discrepancy, precisely.** §2 sketched a oneof over `snapshot | delta`, with the
+warning additions and removals (`warnings_added` / `warnings_removed`) and the `terminal`
+flag living inside the delta. The proto has a **four-member** oneof — `snapshot`, `delta`,
+`warnings` (`WarningBatch`), `terminal` (`SessionTerminal`) — and an `emitted_at`
+(`google.protobuf.Timestamp`) on the envelope beside `sequence`. L29(b.2) already recorded
+that difference as noted-but-unresolved and left the document untouched on the argument that
+it is an F0.2 audit record. That argument was wrong for this section: a design document that
+describes a shape nobody built is not an audit record, it is a competing contract.
+
+**(b) The decision, not re-opened: the four-member envelope is adopted.** The reasons, now
+written into the document:
+
+1. **The terminal state is a lifecycle event that ends the stream.** A consumer must be able
+to match on it directly instead of digging for it inside a delta.
+2. **Warnings are produced in batches per pipeline step, not incrementally**, so a warning
+batch is its own payload rather than a field pair on a progress delta.
+3. **Every event carrying its own instant makes replay and the lagged-resync path easier to
+reason about**, which is why `emitted_at` is on the envelope and `sequence` remains the only
+ordering fact.
+
+The two-member sketch was a **shape, not a requirement**, and it was written before the
+envelope had to carry four distinct payload kinds.
+
+**(c) What changed in the document.** §2, plus two lines outside it:
+
+| Location | Before | After |
+| --- | --- | --- |
+| Header status | "No `.proto` file exists" | "Written in F0.2, before any `.proto` existed; §2 now describes the envelope implemented in F5a (log entry L30). Still no server." |
+| Header related | — | adds `proto/architecture/v1/indexing.proto` |
+| §2 code block | two-member oneof; delta carries `warnings_added`/`warnings_removed`/`terminal`; `WatchIndexingRequest` | four-member oneof; `emitted_at` on the envelope; `SessionDelta` without the warning and terminal fields; `WarningBatch`; `SessionTerminal`; `WatchIndexingSessionRequest`; proto type names (`IndexingProgress`, `Warning`) |
+| §2 rules | "exactly one of `snapshot` or `delta`" | "exactly one payload"; snapshot replaces, delta and warning batch mutate, terminal ends; `emitted_at` informative and `sequence` the sole ordering fact |
+| §2 (new) | — | "Supersession: the two-member sketch": the old oneof kept visible, the three reasons above, and the pointer to L29/L30 |
+| §8 | terminal "published with its own sequence and the `terminal` flag" | published "as its own `SessionTerminal` payload with its own sequence, not as a flag on a delta" |
+
+**(d) Invariants verified intact, not reworded.** `git diff -U0` over the document shows
+only eleven hunks: nine inside §2, one header line and one §8 bullet from (c); nothing else
+in the file moved. Each invariant was read back in the final text: sequences start at 1 and
+are strictly increasing and gap-free, 0 reserved and never on an event (§3.1–§3.3); the
+terminal event consumes the next sequence (§3.6); the snapshot is the full state, idempotent,
+and arrives first (§4); capture-and-subscribe happens in one critical section with
+`next_expected = sequence + 1`, and the ring buffer is explicitly not part of that argument
+(§5); the five-row replay table is unchanged (§6); the 256-event replay ring, the 128-event
+per-subscriber channel, the drop-mark-resync-close lagged path and the never-block rule are
+unchanged (§7); terminal retention, no reopening, retry-is-a-new-session and
+cancelled-is-terminal are unchanged (§8); disconnection is not cancellation and only
+`CancelIndexing` fires the token, with a test each (§9); deduplication by `lastSeenSeq`, gap
+handling and snapshot-wins are unchanged (§10); and ST-1…ST-10 are unchanged (§12). No
+section was renumbered and no invariant was weakened.
+
+**(e) Deliberately not touched.** `proto/architecture/v1/indexing.proto` (the approved
+shape), every other document, and §13's note that F5 fixes the progress and warning field
+sets — it names the F0.2-era type names and is a scope note, not a shape claim. §7's "the
+deltas are dropped" keeps the F0.2 wording on purpose: it is an invariant this reconciliation
+was not authorized to change, and a resync snapshot still restores the subscriber.
+
+**(f) Verification.** Documentation only: no code, no build, no test. `git diff --stat` on
+the streaming document reports 82 insertions and 26 deletions, all inside §2 and the two
+lines in (c); `proto/` is byte-unchanged by this slice.
+
+No commit, no push, no branch change; nothing was staged.

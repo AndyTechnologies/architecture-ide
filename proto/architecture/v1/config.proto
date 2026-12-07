@@ -1,0 +1,103 @@
+// Configuration read and write over the transport.
+//
+// One service per file. Today the configuration distinction is carried by four
+// separate IPC commands (`get_global_config`, `save_global_config`,
+// `get_project_config`, `save_project_config`), which is two operations times two
+// scopes. The contract states the distinction once: `GetConfig` and `UpdateConfig`
+// each take a `ConfigTarget` whose `ConfigScope` selects the global configuration
+// or a project configuration, so adding a scope is a new enum value and not a new
+// RPC.
+//
+// Numbering policy: a field number is never reused and never renumbered; a
+// removed field has its number and name reserved. Nothing has been removed yet.
+
+syntax = "proto3";
+
+package architecture.v1;
+
+import "architecture/v1/common.proto";
+
+// Which configuration a request addresses.
+enum ConfigScope {
+  // Absent/unknown scope. Rejected with `INVALID_ARGUMENT`: a request must say
+  // which configuration it means.
+  CONFIG_SCOPE_UNSPECIFIED = 0;
+  // The per-user application configuration.
+  CONFIG_SCOPE_GLOBAL = 1;
+  // The configuration stored under one workspace root.
+  CONFIG_SCOPE_PROJECT = 2;
+}
+
+// The configuration a request addresses: a scope plus the identifier that scope
+// needs.
+message ConfigTarget {
+  ConfigScope scope = 1;
+  // Required when `scope` is `CONFIG_SCOPE_PROJECT`, where it names the open
+  // workspace whose configuration is read or written; it must be empty when
+  // `scope` is `CONFIG_SCOPE_GLOBAL`. Either mismatch is `INVALID_ARGUMENT`, and
+  // an unknown workspace is `NOT_FOUND`.
+  string workspace_id = 2;
+}
+
+// The per-user application configuration.
+message GlobalConfiguration {
+  // Maximum file size to process, in bytes. Counts are `uint64`; the domain
+  // stores `usize` and the transport rejects a value it cannot represent.
+  uint64 max_file_size = 1;
+  // Worker threads; 0 means "decide automatically".
+  uint64 default_worker_threads = 2;
+  bool enable_incremental_parsing = 3;
+  // Absent when no cache directory is configured, which is why this is an
+  // explicit-presence field and not an empty string.
+  optional string cache_directory = 4;
+}
+
+// The configuration stored under a workspace root.
+//
+// Only the ignore rules are part of the contract: they are what the application
+// layer reads and writes today. The rest of the stored document is the adapter's
+// to preserve, and the transport never interprets it.
+message ProjectConfiguration {
+  IgnoreConfiguration ignore = 1;
+}
+
+// One configuration value, tagged by the scope it belongs to.
+message Configuration {
+  oneof value {
+    GlobalConfiguration global = 1;
+    ProjectConfiguration project = 2;
+  }
+}
+
+message GetConfigRequest {
+  ConfigTarget target = 1;
+}
+
+message GetConfigResponse {
+  // The member of `value` must match `target.scope`; a mismatch is
+  // `INVALID_ARGUMENT`. An absent configuration file is not an error: the
+  // defaults are returned, as they are today.
+  Configuration config = 1;
+}
+
+message UpdateConfigRequest {
+  ConfigTarget target = 1;
+  // The member of `value` must match `target.scope`; a mismatch is
+  // `INVALID_ARGUMENT`.
+  Configuration config = 2;
+}
+
+// Empty by design: the write either succeeded or failed with a status.
+message UpdateConfigResponse {}
+
+// Configuration read and write, scoped by `ConfigTarget`.
+service ConfigService {
+  // Read one configuration. An unknown project workspace is `NOT_FOUND`; a
+  // malformed stored document is `INTERNAL`, and its content never reaches the
+  // client (`ERROR-BOUNDARIES.md` §4).
+  rpc GetConfig(GetConfigRequest) returns (GetConfigResponse);
+
+  // Write one configuration. A value the domain rejects is
+  // `INVALID_ARGUMENT` and leaves the stored configuration unchanged.
+  rpc UpdateConfig(UpdateConfigRequest) returns (UpdateConfigResponse);
+}

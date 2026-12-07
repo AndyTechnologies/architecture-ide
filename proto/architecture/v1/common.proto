@@ -1,0 +1,123 @@
+// Shared vocabulary of the `architecture.v1` contract: the failure codes every
+// service reports, and the value shapes more than one service carries.
+//
+// The `.proto` files under `proto/architecture/v1/` are the single source of
+// truth for the business contract; the Rust types are generated from them and are
+// never edited by hand (`proto/README.md`).
+//
+// Numbering policy, identical in every file of this package: a field number is
+// never reused and never renumbered; when a field is removed its number and name
+// are reserved with `reserved` so neither can come back with a different meaning.
+// Nothing has been removed yet, so this file reserves nothing.
+
+syntax = "proto3";
+
+package architecture.v1;
+
+import "google/protobuf/struct.proto";
+
+// Stable, machine-readable failure code.
+//
+// The same token travels as the ASCII `error-code` metadata entry that the
+// transport attaches to every failing call (RFC-001 §7.4, `ERROR-BOUNDARIES.md`
+// §3.1): it is the enum value's name with the `ERROR_CODE_` prefix removed and
+// lower-cased, so `ERROR_CODE_NOT_FOUND` and the metadata `not_found` are one
+// fact, not two. The gRPC status is the coarse channel; this code is the stable
+// discriminator a client branches on. Codes are frozen once shipped: a new
+// failure gets a new code, never a reused one with a different meaning.
+enum ErrorCode {
+  // Absent/unknown code. Never emitted: an unmapped failure is `INTERNAL`.
+  ERROR_CODE_UNSPECIFIED = 0;
+  // The request itself is wrong: a bad root, an empty identifier, a sequence
+  // beyond the session, an unrecognised scope.
+  ERROR_CODE_INVALID_ARGUMENT = 1;
+  // No workspace, session or handle with that identifier.
+  ERROR_CODE_NOT_FOUND = 2;
+  // The state refuses the request: a duplicate open, a terminal state overwrite,
+  // a second non-terminal session for one workspace.
+  ERROR_CODE_FAILED_PRECONDITION = 3;
+  // Cooperative cancellation was observed.
+  ERROR_CODE_CANCELLED = 4;
+  // The caller's deadline expired.
+  ERROR_CODE_DEADLINE_EXCEEDED = 5;
+  // A lagged subscriber that still does not drain, or a saturated queue.
+  ERROR_CODE_RESOURCE_EXHAUSTED = 6;
+  // The server is shutting down or is not ready.
+  ERROR_CODE_UNAVAILABLE = 7;
+  // The bearer token is missing or invalid.
+  ERROR_CODE_UNAUTHENTICATED = 8;
+  // A disallowed Origin or Host header.
+  ERROR_CODE_PERMISSION_DENIED = 9;
+  // Unexpected internal failure, including an unmapped error.
+  ERROR_CODE_INTERNAL = 10;
+}
+
+// The transport-facing error payload: an allowlisted code and a sanitised
+// message (`ERROR-BOUNDARIES.md` §3.1, §4).
+//
+// The field set is fixed here, in F5, because this is the point where the error
+// vocabulary becomes a wire contract. A failure is *delivered* as a gRPC status
+// plus the `error-code` metadata entry (ADR-032 decision 7), not as a response
+// body; this message fixes the shape and the vocabulary in one place so later
+// services cannot invent a second one.
+//
+// `message` is either a fixed constant ("workspace not found") or a value the
+// client already supplied. It never carries a filesystem path, RON text, a source
+// chain, a backtrace or `Debug` formatting of an inner error.
+message ErrorDetail {
+  ErrorCode code = 1;
+  string message = 2;
+}
+
+// Ignore rules, shared by a workspace (`Workspace.ignore_config`) and by the
+// project configuration (`ProjectConfiguration.ignore`).
+message IgnoreConfiguration {
+  bool use_gitignore = 1;
+  bool use_ignore = 2;
+  bool use_archide_ignore = 3;
+  // Verbatim patterns, in the order the caller supplied them.
+  repeated string custom_patterns = 4;
+}
+
+// One typed metadata value (`architecture_domain::MetadataValue`, RFC-002 §8.12).
+//
+// The domain's metadata is a closed, typed model, not free-form JSON, and this
+// oneof is that model on the wire. `null_value` exists so an explicit null stays
+// distinguishable from an absent entry; `map_value` and `list_value` nest.
+message MetadataValue {
+  oneof kind {
+    string string_value = 1;
+    int64 int_value = 2;
+    // Finite values only: the domain rejects NaN and the infinities at
+    // construction, so a non-finite value can never appear here.
+    double float_value = 3;
+    bool bool_value = 4;
+    MetadataList list_value = 5;
+    MetadataMap map_value = 6;
+    // `google.protobuf.NullValue` has exactly one value, `NULL_VALUE = 0`, and is
+    // the well-known type for an explicit null.
+    google.protobuf.NullValue null_value = 7;
+  }
+}
+
+// Ordered sequence for a metadata list. A `repeated` field keeps the caller's
+// order, which a protobuf `map` would not.
+message MetadataList {
+  repeated MetadataValue values = 1;
+}
+
+// A metadata object as ordered entries.
+//
+// A protobuf `map<string, …>` would serialise in an unspecified order, and the
+// determinism contract requires equal metadata to produce equal bytes. Entries
+// are therefore a repeated message carrying explicit keys, and the transport
+// sorts them by key (the domain map is a `BTreeMap`, so key order *is* its order).
+message MetadataMap {
+  repeated MetadataEntry entries = 1;
+}
+
+// One key/value pair of a `MetadataMap`.
+message MetadataEntry {
+  string key = 1;
+  MetadataValue value = 2;
+}
