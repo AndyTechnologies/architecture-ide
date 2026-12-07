@@ -5,6 +5,12 @@
 > inyectado ni segundo servidor sin modificaciones"*. Hasta que se ratifique como decisión, esto
 > es análisis con evidencia, no autoridad. Fecha de la revisión pública: **2026-12-06**.
 
+> **Decisión: diferido, no adoptado (2026-12-07).** El owner y el colaborador decidieron no
+> vendorizar CodeGraph por ahora y mantener el pipeline canónico como único camino de
+> extracción. Este documento queda como **análisis histórico**, no como trabajo pendiente.
+> El spike que ejecutó las afirmaciones de build que aquí solo se leyeron, y que las corrigió,
+> está en [`docs/rfc/f0.2/CODEGRAPH-COMPILATION-SPIKE.md`](rfc/f0.2/CODEGRAPH-COMPILATION-SPIKE.md).
+
 ## Pregunta
 
 El objetivo real del motor no es "tener CodeGraph": es **extraer el grafo del proyecto en el que
