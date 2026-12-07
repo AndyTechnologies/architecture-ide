@@ -1,0 +1,281 @@
+//! The transport's single error conversion point.
+//!
+//! `docs/rfc/f0.2/ERROR-BOUNDARIES.md` §3.1 and §4 fix this layer's job: an
+//! application failure becomes a gRPC status plus an ASCII `error-code` metadata
+//! entry, the code is the stable discriminator a client branches on, and the message
+//! is either a fixed constant or a value the client already supplied. Nothing else
+//! in this crate builds a [`Status`], so the sanitisation rule has one place to
+//! hold.
+//!
+//! # Sanitisation
+//!
+//! [`application_status`] **never** formats the application's message. An
+//! `ApplicationError::Port` carries the adapter's own text, which may name a
+//! filesystem path, a RON fragment or an `io::Error`; that text is for the local log,
+//! not for the client (`ERROR-BOUNDARIES.md` §4 rule 3–6). Every message below is a
+//! constant, and the tests assert that a path in an adapter message does not reach
+//! the wire.
+
+use architecture_application::ApplicationError;
+use tonic::metadata::{MetadataMap, MetadataValue};
+use tonic::{Code, Status};
+
+/// The metadata key every failing call carries, beside the gRPC status.
+///
+/// The value is the proto `ErrorCode` enum value's name with the `ERROR_CODE_`
+/// prefix removed and lower-cased (`proto/architecture/v1/common.proto`), so the
+/// wire token and the enum are one fact.
+pub const ERROR_CODE_METADATA_KEY: &str = "error-code";
+
+/// The allowlisted failure codes this server can emit.
+///
+/// The proto enum also carries `CANCELLED`, `UNAVAILABLE` and the other rows of the
+/// mapping table; they are absent here because no operation in this slice produces
+/// them. `architecture.v1.ErrorCode` remains the vocabulary; a code is added to this
+/// enum with the operation that emits it (F6b/F6c), never in advance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCode {
+    InvalidArgument,
+    NotFound,
+    FailedPrecondition,
+    DeadlineExceeded,
+    ResourceExhausted,
+    Unauthenticated,
+    PermissionDenied,
+    Internal,
+}
+
+impl ErrorCode {
+    /// The stable ASCII token attached as `error-code` metadata.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ErrorCode::InvalidArgument => "invalid_argument",
+            ErrorCode::NotFound => "not_found",
+            ErrorCode::FailedPrecondition => "failed_precondition",
+            ErrorCode::DeadlineExceeded => "deadline_exceeded",
+            ErrorCode::ResourceExhausted => "resource_exhausted",
+            ErrorCode::Unauthenticated => "unauthenticated",
+            ErrorCode::PermissionDenied => "permission_denied",
+            ErrorCode::Internal => "internal",
+        }
+    }
+
+    /// The coarse gRPC channel for this code.
+    pub const fn grpc_code(self) -> Code {
+        match self {
+            ErrorCode::InvalidArgument => Code::InvalidArgument,
+            ErrorCode::NotFound => Code::NotFound,
+            ErrorCode::FailedPrecondition => Code::FailedPrecondition,
+            ErrorCode::DeadlineExceeded => Code::DeadlineExceeded,
+            ErrorCode::ResourceExhausted => Code::ResourceExhausted,
+            ErrorCode::Unauthenticated => Code::Unauthenticated,
+            ErrorCode::PermissionDenied => Code::PermissionDenied,
+            ErrorCode::Internal => Code::Internal,
+        }
+    }
+}
+
+/// Build a status and attach its `error-code` metadata entry.
+pub fn status(code: ErrorCode, message: impl Into<String>) -> Status {
+    let mut metadata = MetadataMap::new();
+    metadata.insert(
+        ERROR_CODE_METADATA_KEY,
+        MetadataValue::from_static(code.as_str()),
+    );
+    Status::with_metadata(code.grpc_code(), message, metadata)
+}
+
+/// The `ApplicationError` → `(status, code)` table (`ERROR-BOUNDARIES.md` §3.1).
+///
+/// The match is exhaustive on purpose: a new application variant cannot compile
+/// without a decision here, which is stronger than an "unknown becomes internal"
+/// fallback.
+pub fn application_status(error: &ApplicationError) -> Status {
+    match error {
+        ApplicationError::NotFound { .. } => status(ErrorCode::NotFound, "resource not found"),
+        ApplicationError::InvalidState { .. } => {
+            status(ErrorCode::FailedPrecondition, "invalid state")
+        }
+        ApplicationError::Port { .. } => status(ErrorCode::Internal, "internal error"),
+    }
+}
+
+/// A request field the transport itself rejected. `field` is a name this crate
+/// chooses, never client data.
+pub fn invalid_argument(field: &'static str) -> Status {
+    status(
+        ErrorCode::InvalidArgument,
+        format!("invalid argument: {field}"),
+    )
+}
+
+/// The bearer credential is missing, malformed or wrong.
+pub fn unauthenticated() -> Status {
+    status(
+        ErrorCode::Unauthenticated,
+        "invalid or missing bearer token",
+    )
+}
+
+/// Which header the explicit origin/host check refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeniedHeader {
+    Origin,
+    Host,
+}
+
+/// A foreign `Origin` or `Host`, refused before dispatch.
+///
+/// This is an explicit server check and not the CORS layer: the spike measured that
+/// a foreign origin still receives `200` with no allow header, so only a check that
+/// returns this status actually refuses the request (`LOCAL-SERVER-SECURITY.md`
+/// §3.3, S-4/S-5).
+pub fn permission_denied(header: DeniedHeader) -> Status {
+    let message = match header {
+        DeniedHeader::Origin => "origin not allowed",
+        DeniedHeader::Host => "host not allowed",
+    };
+    status(ErrorCode::PermissionDenied, message)
+}
+
+/// A decoded request message above the configured limit.
+///
+/// tonic reports its own `OutOfRange` when the decode limit is hit; the observed code
+/// is not `RESOURCE_EXHAUSTED` (`LOCAL-SERVER-SECURITY.md` §3.3 point 3, S-10), so
+/// the status mapper rewrites it to the documented one. The message is a constant:
+/// echoing the limit would describe the server's configuration to a client that
+/// guessed wrong.
+pub fn request_too_large() -> Status {
+    status(
+        ErrorCode::ResourceExhausted,
+        "request message exceeds the configured size limit",
+    )
+}
+
+/// A request that did not complete before the server's timeout.
+pub fn deadline_exceeded() -> Status {
+    status(ErrorCode::DeadlineExceeded, "deadline exceeded")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code_of(status: &Status) -> Option<String> {
+        status
+            .metadata()
+            .get(ERROR_CODE_METADATA_KEY)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    }
+
+    /// Every application variant maps to the table's status and code, and none of
+    /// them leaks its own message. This is the table-driven test
+    /// `ERROR-BOUNDARIES.md` §6 asks for.
+    #[test]
+    fn the_application_error_table_is_mapped_and_sanitised() {
+        let cases = [
+            (
+                ApplicationError::NotFound {
+                    message: "workspace not open: /home/andy/secret-project".to_string(),
+                },
+                Code::NotFound,
+                "not_found",
+                "resource not found",
+            ),
+            (
+                ApplicationError::InvalidState {
+                    message: "session already active at /tmp/state.ron".to_string(),
+                },
+                Code::FailedPrecondition,
+                "failed_precondition",
+                "invalid state",
+            ),
+            (
+                ApplicationError::Port {
+                    message: "io error reading /home/andy/.config/architecture-ide/cache.ron"
+                        .to_string(),
+                },
+                Code::Internal,
+                "internal",
+                "internal error",
+            ),
+        ];
+
+        for (error, expected_code, expected_token, expected_message) in cases {
+            let status = application_status(&error);
+            assert_eq!(status.code(), expected_code);
+            assert_eq!(code_of(&status).as_deref(), Some(expected_token));
+            assert_eq!(status.message(), expected_message);
+            assert!(
+                !status.message().contains('/'),
+                "no path may cross the boundary: {}",
+                status.message()
+            );
+        }
+    }
+
+    /// The transport's own rejections carry the documented token too, because a
+    /// client branches on the token and not on the message.
+    #[test]
+    fn transport_rejections_carry_their_allowlisted_code() {
+        let cases = [
+            (
+                invalid_argument("root_path"),
+                Code::InvalidArgument,
+                "invalid_argument",
+            ),
+            (unauthenticated(), Code::Unauthenticated, "unauthenticated"),
+            (
+                permission_denied(DeniedHeader::Origin),
+                Code::PermissionDenied,
+                "permission_denied",
+            ),
+            (
+                permission_denied(DeniedHeader::Host),
+                Code::PermissionDenied,
+                "permission_denied",
+            ),
+            (
+                request_too_large(),
+                Code::ResourceExhausted,
+                "resource_exhausted",
+            ),
+            (
+                deadline_exceeded(),
+                Code::DeadlineExceeded,
+                "deadline_exceeded",
+            ),
+        ];
+
+        for (status, expected_code, expected_token) in cases {
+            assert_eq!(status.code(), expected_code);
+            assert_eq!(code_of(&status).as_deref(), Some(expected_token));
+        }
+    }
+
+    /// The code strings are the proto enum names lower-cased: that identity is what
+    /// lets a client use one vocabulary for both.
+    #[test]
+    fn every_code_token_is_lowercase_ascii() {
+        let codes = [
+            ErrorCode::InvalidArgument,
+            ErrorCode::NotFound,
+            ErrorCode::FailedPrecondition,
+            ErrorCode::DeadlineExceeded,
+            ErrorCode::ResourceExhausted,
+            ErrorCode::Unauthenticated,
+            ErrorCode::PermissionDenied,
+            ErrorCode::Internal,
+        ];
+        for code in codes {
+            let token = code.as_str();
+            assert!(
+                token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
+                "{token} is not a lowercase ASCII token"
+            );
+        }
+    }
+}

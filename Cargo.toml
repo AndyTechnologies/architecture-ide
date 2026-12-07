@@ -38,17 +38,36 @@ petgraph = "0.8.3"
 # the F0.2 compatibility spike, and they are what crates.io resolves today for a
 # caret requirement on them (`cargo search` in F5, log entry L29): tonic /
 # tonic-prost / tonic-prost-build / tonic-web 0.14.9, prost / prost-build 0.14.6.
-# `tonic-web` is deliberately absent until F6: nothing listens yet, and this
-# workspace declares no dependency it does not use. Only
+# `tonic-web` arrived in F6 with the listener it serves: the spike measured that a
+# `GrpcWebLayer` is what translates gRPC-Web on the same listener, so it is a
+# dependency with a consumer, not a declared capability. Only
 # `architecture-transport-grpc` may name any of these.
 tonic = "0.14.9"
 tonic-prost = "0.14.9"
 tonic-prost-build = "0.14.9"
+tonic-web = "0.14.9"
 prost = "0.14.6"
 # prost-build 0.14.6 is not declared here because no crate calls it directly; it
 # arrives through `tonic-prost-build` and the resolved version is visible in the
 # lockfile. A direct entry would be a dependency nothing names.
 prost-types = "0.14.6"
+
+# The server's runtime side, added in F6 with the listener (`server/mod.rs`).
+# `tower` supplies the `Layer`/`Service` traits the two hand-written middleware
+# layers implement (tonic's builder consumes them); `tower-http`'s CORS layer is
+# mandatory because the spike measured that without it every WebView fetch fails;
+# `tokio` supplies the listener and the shutdown signal while the caller owns the
+# runtime, and `tokio-stream` adapts the bound listener into the incoming stream
+# tonic serves. `http` is named because the middleware signatures are HTTP types.
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["cors"] }
+tokio = { version = "1.54.1", features = ["net", "sync", "time"] }
+tokio-stream = { version = "0.1.19", features = ["net"] }
+http = "1.6.0"
+# The only source of the bearer token: 32 bytes from the operating system CSPRNG.
+# Nothing else in the workspace can produce unpredictable bytes, and a token from a
+# userspace PRNG is not a credential.
+getrandom = "0.3"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 # Moved from the host manifest (`apps/desktop/src-tauri/Cargo.toml` since slice 1.7):

@@ -66,7 +66,7 @@ the runtime path by dependency injection.
 | `architecture-models` | domain; third-party `serde_json` for the domain metadata conversion boundary (2026-12-06, DR-005) | infrastructure, application |
 | `architecture-application` | domain, models | infrastructure, transport, `tauri`, `petgraph`, `tonic`, `prost`, `rayon` |
 | `architecture-infrastructure` | domain, application | transport, `tauri` |
-| `architecture-transport-grpc` | application, models | infrastructure, domain, `tauri` |
+| `architecture-transport-grpc` | application, models, domain (**amended 2026-12-07, F6a; log entry L32**) | infrastructure, `tauri` |
 | `apps/desktop` (host) | all five above, plus `architecture-ir` (six crates, 2026-12-06) | — (only crate allowed to depend on `tauri`) |
 
 One crate this table does not carry, by decision of 2026-12-06: `architecture-ir`
@@ -123,12 +123,40 @@ Why each forbidden edge is forbidden:
   application's transitive graph, defeating D12.
 - **application → infrastructure:** the whole point of P1 and F4; application sees
   ports and contracts only.
-- **transport → infrastructure/domain:** transport is an adapter. Reaching domain
-  would force application to leak domain types at its boundary, contradicting D12.
+- **transport → infrastructure:** transport is an adapter; infrastructure is the
+  engine behind the application ports, and reaching it would let the adapter select
+  the implementation the application was supposed to abstract. This edge stays
+  absolutely forbidden.
+- **transport → domain:** **superseded on 2026-12-07** (F6a, log entry L32). The
+  original wording is kept in the table above and the amendment below records why
+  the edge is now permitted: application's public surface is domain typed, so a
+  conversion from a protobuf message must name the domain value it produces. It is
+  permitted for the vocabulary only; the prohibition on infrastructure stands.
 - **any crate except `apps/desktop` → `tauri`:** the core must be usable without
   Tauri (F7 is a host, not a dependency).
 - **infrastructure → transport:** dependency inversion is deliberate; the server
   calls application, never the reverse.
+
+**Amendment of 2026-12-07 (F6a; log entry L32): the transport → domain edge.**
+The F6 slice implemented `WorkspaceService` end to end, and the conversion module
+that turns a proto request into an application call had to name domain types:
+`workspace_service::open_workspace` returns `architecture_domain::Workspace`, and
+a `root_path` field becomes a `PathBuf` before it is passed. There is no way to
+write that conversion without the domain vocabulary, and the alternative the RFC
+considered — re-exporting domain types through `architecture-models` — was
+rejected on purpose: it would hide a real dependency behind an import path, which
+is the opposite of what these gates are for. The edge is therefore recorded rather
+than hidden:
+
+| From | To | Why | Verified |
+| --- | --- | --- | --- |
+| `architecture-transport-grpc` | `architecture-domain` | the application boundary is domain typed; conversion names `Workspace`, `WorkspaceId`, `ProjectId`, `IgnoreConfig`, `Timestamp` | `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` (command 2) |
+
+The prohibition that does **not** change: `architecture-transport-grpc` must never
+depend on `architecture-infrastructure`, on `tauri`, on `petgraph`, on a parser or
+on `ron`, and it must not read a repository, a file or a clock. A transport that
+can reach the engine is a transport that can bypass the use case it is supposed to
+call.
 
 ## 4. Verification commands
 
@@ -137,7 +165,7 @@ Run in the order below; each has an expected empty/absence result.
 | # | Command | Expected |
 | --- | --- | --- |
 | 1 | `cargo tree -p architecture-application --depth 1 -e normal` | does **not** list `architecture-infrastructure` |
-| 2 | `cargo tree -p architecture-transport-grpc --depth 1 -e normal` | lists `architecture-application` and `architecture-models`; does **not** list `architecture-infrastructure` or `architecture-domain` |
+| 2 | `cargo tree -p architecture-transport-grpc --depth 1 -e normal` | lists `architecture-application`, `architecture-models` and `architecture-domain` (the 2026-12-07 amendment, L32); does **not** list `architecture-infrastructure`, `tauri`, `petgraph` or `ron` |
 | 3 | `cargo tree -p architecture-domain -i tauri` | empty output |
 | 4 | `grep -rn architecture_infrastructure crates/architecture-application` | no matches |
 | 5 | `grep -rn "use super::\*" crates/architecture-infrastructure/src` | no matches (F1 gate) |
