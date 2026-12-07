@@ -4,6 +4,7 @@
 > (`kit/docs/DECISIONS.md`), que hoy dice *"fork de CodeGraph como base del motor, no crate
 > inyectado ni segundo servidor sin modificaciones"*. Hasta que se ratifique como decisión, esto
 > es análisis con evidencia, no autoridad. Fecha de la revisión pública: **2026-12-06**.
+> **Verificado por build el 2026-12-07** — ver "Verificación ejecutada".
 
 ## Pregunta
 
@@ -35,6 +36,14 @@ Los parsers sólo **registran** lo no resuelto (`codegraph-rust/src/mapper.rs` �
 **Consecuencia:** descartar el servidor deja parsing por archivo y un grafo sin relaciones. Las dos
 piezas que producen las relaciones hay que **llevarlas** igual, aunque sea el binario lo que no
 queramos.
+
+Medido en el código, no estimado: `resolve_cross_file_imports` ocupa `watcher.rs:377-649`
+(272 líneas) y usa únicamente `codegraph::{CodeGraph, NodeId, NodeType, EdgeType, Direction,
+PropertyMap}` más la función libre `symbol_weight` (`watcher.rs:692-705`, 14 líneas, sólo lee
+propiedades del nodo). Barrido del cuerpo completo buscando `crate::`, `self.`, `GraphUpdater::`,
+`MemoryManager`, `QueryEngine`, `ParserRegistry`, `EmbedQueue`, `SymbolIndex`: **cero
+coincidencias**. Los `use crate::` del archivo pertenecen al struct `GraphUpdater`, no a esta
+función. Son ~290 líneas extraíbles, no medio servidor.
 
 ## Hallazgo 2 — El corte de crates es limpio
 
@@ -129,14 +138,47 @@ seis semanas y dos releases detrás.
 - Copiar `resolve_cross_file_imports` desde el servidor crea deuda con upstream: cada release puede
   mover ese código. Hay que aislarlo tras una frontera propia y documentar el parche.
 
-## Qué falta verificar (no verificado)
+## Verificación ejecutada (2026-12-07)
 
-1. Que el subconjunto compile: `cargo build -p codegraph --no-default-features` y con los parsers
-   elegidos. Requiere instalar toolchain Rust 1.94.1 en un entorno limpio.
-2. Que `resolve_cross_file_imports` no dependa de otros módulos del servidor no copiados
-   (`watcher.rs` completo, `indexer.rs`, `domain/`), que es el riesgo real del paso 3.
-3. Tiempo y tamaño de indexación del subconjunto contra un proyecto real, comparable contra el
-   `codegraph` instalado (`@colbymchenry/codegraph` 1.6.0, Node + SQLite).
+Entorno: Rust **1.94.1** instalado por rustup (el que fija `rust-toolchain.toml`), GCC 16.2.1,
+clon en `ae4b2e5`. Reproducible:
+
+```bash
+# una línea en crates/codegraph/Cargo.toml: default = ["rocksdb-backend"]  →  default = []
+cargo build -p codegraph -p codegraph-parser-api -p codegraph-rust -p codegraph-typescript
+```
+
+| Comprobación | Resultado |
+|---|---|
+| Build del subconjunto | **OK en 12,61 s** (sólo 1 warning de import sin usar en `codegraph-typescript`) |
+| `rocksdb` en el árbol de dependencias | **0** |
+| `codegraph-server` en el árbol | **0** |
+| Artefactos producidos | `libcodegraph.rlib` 10,8 MB · `libcodegraph_rust.rlib` 5,2 MB · `libcodegraph_typescript.rlib` 5,4 MB · `libcodegraph_parser_api.rlib` 1,9 MB |
+
+### Coste de integración descubierto
+
+Los 38 parsers declaran `codegraph.workspace = true` **sin** `default-features = false`, así que
+heredan `default = ["rocksdb-backend"]` por su arista de dependencia. Consecuencia práctica:
+
+- `--no-default-features` **no alcanza**: desactiva las features del paquete seleccionado como raíz,
+  pero las features que un parser habilita sobre `codegraph` ganan por unificación. Verificado: con
+  el flag, el build seguía compilando `librocksdb-sys`.
+- **Sí alcanza** cambiar `default = []` en `crates/codegraph/Cargo.toml`. Un cambio de una línea, sin
+  tocar ningún manifest de parser.
+
+### Hallazgo colateral
+
+`librocksdb-sys 0.16.0+8.10.0` **no compila con GCC 16.2.1** (`c++` falla en
+`rocksdb/trace_replay/trace_record.cc`). Es decir: hoy tampoco se puede compilar `codegraph-server`
+completo en este entorno, con su stack de RocksDB. Refuerza la elección del subconjunto.
+
+## Qué sigue sin verificar
+
+1. **Rendimiento y tamaño de indexación** del subconjunto contra un proyecto real, comparable contra
+   el `codegraph` instalado (`@colbymchenry/codegraph` 1.6.0, Node + SQLite). No se midió.
+2. **Calidad de la resolución** copiada: que produzca las mismas aristas que el servidor completo
+   sobre un mismo proyecto. Requiere portar la función + `symbol_weight` a un crate propio y
+   comparar. No se hizo.
 
 ## Criterio de aceptación
 
