@@ -3393,3 +3393,458 @@ consumer yet and building graphs from them needs an analyzer that does not exist
 `GraphDiff` consumption by the application layer, index-space compaction policy
 (tombstones are unbounded by design; §9.2 of the evaluation still stands), and any
 projection API (RFC-005).
+
+### L27 — F4 executed: the application layer runs on ports, and the temporary application → infrastructure edge is closed
+
+F4 inverts the dependency the L22 entry recorded as debt. `architecture-application` now
+declares three ports, `AppState` holds `Arc<dyn Trait>` instead of concretes, the
+adapters are built by a composition root in the host, and the crate manifest no longer
+names `architecture-infrastructure`. The two S1 checks that L22 left red are green
+today, and application tests construct no infrastructure at all. Nothing staged, no
+commit, no push, no dependency added anywhere.
+
+**(a) The nine infrastructure sites, and where each went.**
+
+| Removed site (pre-F4) | Now |
+| --- | --- |
+| `lib.rs:50` `pub(crate) mod error` re-export of `AppError` | `src/error.rs`: `ApplicationError`, `Display` and `std::error::Error` written by hand |
+| `application.rs:33` `coordinator: Arc<IndexingCoordinator>` | `coordinator: Arc<dyn SessionCoordinator>` (`application.rs:33`) |
+| `application.rs:45` `register_default_adapters` | `composition.rs` `build()` (`:52`) |
+| `application.rs:49` `IndexingCoordinator::with_registry` | `composition.rs` `build()` (`:52`) |
+| `application.rs:74-75` `WorkspaceDiscoveryService::new` plus its discovery call | `composition.rs` `DiscoveryAdapter` (`:121`) |
+| `application.rs:251` `ProjectConfig::load(...).ignore` | `composition.rs` `ConfigStoreAdapter::load` (`:147`) |
+| `application.rs:265`, `:269` `ProjectConfig` construction and `save` | `composition.rs` `ConfigStoreAdapter::save` (`:147`) |
+| `Cargo.toml` dependency on `architecture-infrastructure` | deleted, with the comment that declared it temporary |
+
+The lockfile change is exactly the two edges that left `architecture-application` —
+`architecture-infrastructure` and the now-unused `tempfile` dev-dependency — and nothing
+else: no package added or removed, no version moved.
+
+```text
+$ git diff Cargo.lock
+@@ -52,9 +52,7 @@ name = "architecture-application"
+ dependencies = [
+  "architecture-domain",
+- "architecture-infrastructure",
+  "architecture-models",
+- "tempfile",
+ ]
+```
+
+**(b) The three ports, method by method.**
+
+Declared in `crates/architecture-application/src/ports.rs`. All three are object safe
+and `Send + Sync`, every return value is owned, and every method has exactly one caller
+in `application.rs` — quoted by line. `PortError` (`ports.rs:37`) carries an adapter
+message and no typed mechanism, and `ApplicationError` wraps it.
+
+`SessionCoordinator` (`ports.rs:68`) — the six calls the indexing use cases make:
+
+| Signature | Caller (`application.rs`) |
+| --- | --- |
+| `fn start_session(&self, workspace_id: WorkspaceId, config: IndexingConfig) -> Result<SessionId, PortError>` | `indexing_service::start_indexing`, `:129` |
+| `fn cancel_session(&self, session_id: &SessionId) -> Result<(), PortError>` | `indexing_service::cancel_session`, `:142` |
+| `fn retry_session(&self, session_id: &SessionId) -> Result<SessionId, PortError>` | `indexing_service::retry_session`, `:150` |
+| `fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession>` | `indexing_service::get_session_status`, `:134` |
+| `fn list_sessions(&self) -> Vec<IndexingSession>` | `indexing_service::list_sessions`, `:155` |
+| `fn list_active_sessions(&self) -> Vec<IndexingSession>` | `indexing_service::list_active_sessions`, `:161` |
+
+`manifest_registry` is **not** on the port, as F4 required: it is a construction detail,
+not a capability the application uses. `run_indexing` is **not** on the port either, and
+this is the one place the brief's inventory needed a decision: that call is made by the
+host's background task, not by any service, so putting it on the port would have created a
+method with no caller in `application.rs` (the invariant this slice has to hold) and would
+have handed the application a capability it does not use. It stays on the concrete the
+composition root keeps.
+
+`WorkspaceDiscovery` (`ports.rs:107`) — one method,
+`fn open_workspace(&self, root_path: PathBuf) -> Result<Workspace, PortError>`, called by
+`workspace_service::open_workspace` (`:71`). It covers what
+`WorkspaceDiscoveryService::new` plus `open_workspace` plus `discover_projects` did
+together: validation, canonicalization, workspace creation and project discovery,
+returning a workspace whose projects are already populated.
+
+`ProjectConfigStore` (`ports.rs:123`) — two methods,
+`fn load(&self, workspace_root: &Path) -> Result<IgnoreConfig, PortError>` (called by
+`config_service::get_project_config`, `:233`) and
+`fn save(&self, workspace_root: &Path, config: IgnoreConfig) -> Result<(), PortError>`
+(called by `config_service::save_project_config`, `:245`).
+
+**(c) `ApplicationError`, and how the commands map it.**
+
+`crates/architecture-application/src/error.rs:24` declares `NotFound { message }`,
+`InvalidState { message }` and `Port { message }` — use cases, not mechanisms — with a
+hand-written `Display` (`not found: …`, `invalid state: …`, and the adapter message
+unchanged for `Port`) and a hand-written `Error` impl. No `thiserror`, no new dependency.
+`Port { message }` holds only text: there is no `io::Error`, no parser error and no
+path-typed field through which a caller could reach the filesystem, and the path an
+adapter chooses to name in its message is the same text it produced before the inversion.
+The two graph stubs keep returning "not implemented yet" (now `InvalidState`), because
+RFC-002 still defers `GraphService` out of F6.
+
+The command layer keeps returning `AppErrorIpc` and gained one mapping, in the host
+(`apps/desktop/src-tauri/src/commands/mod.rs:23`): every `ApplicationError` variant maps
+to `AppErrorIpc::Internal { message }` with the message carried unchanged. That one-way
+mapping is deliberate, not an oversight: the wire codes belong to this compatibility
+channel, `AppErrorIpc` lives in `architecture-infrastructure` (which this slice does not
+touch) and has no `NotFound`/`InvalidState` variants to map onto, and the pre-inversion
+code produced `internal` for every one of these failures. A richer code per variant is
+the gRPC transport's job (S5), not this channel's.
+`commands::tests::test_application_error_maps_onto_the_unchanged_ipc_shape` pins it, and
+it pins the payload as well as the code: `AppErrorIpc::to_tuple()` sanitises internal
+messages to `"internal error"`, so the test asserts the serialised variant too.
+
+**(d) What the composition root constructs.**
+
+`apps/desktop/src-tauri/src/composition.rs` is new and `lib.rs:14` declares it; `run()`
+calls `composition::build()` once (`lib.rs:54`) and manages the result (`:57`, `:58`).
+`build()` (`:52`) constructs, in this order: a `ManifestRegistry` filled by
+`register_default_adapters`; one `Arc<ManifestRegistry>`; the real
+`IndexingCoordinator::with_registry` over **that** registry; a
+`WorkspaceDiscoveryService` over `GlobalConfig::default()` wrapped with the same registry
+in `DiscoveryAdapter`; a `ConfigStoreAdapter`; a `CoordinatorAdapter` over the same
+coordinator; and finally `AppState::new(coordinator_port, discovery_port, config_store_port)`.
+The object graph is therefore the one `AppState::new` used to build for itself: one
+registry, one coordinator over it, one discovery service, one config store.
+
+Two consequences of moving concretes out of `AppState`, both deliberate:
+
+1. `run_indexing_background` no longer takes the application state; it takes
+   `Arc<IndexingCoordinator>` from Tauri managed state (`commands/mod.rs`), so
+   `run_indexing` and the status query still observe the same instance. `start_indexing`
+   and `retry_indexing` gained that `State` parameter; their JavaScript argument shape is
+   unchanged, because Tauri injects `State` parameters rather than reading them from the
+   caller.
+2. The language overrides are preserved by `ConfigStoreAdapter::save`, not by the service.
+   Application read them only in order to hand them back (`:265`), so keeping them out of
+   the port avoids giving the application a `serde_json` dependency it would need to name
+   `BTreeMap<String, serde_json::Value>`. Behaviour is proven by
+   `composition::tests::test_composition_project_config_preserves_language_overrides`.
+
+**(e) Tests: fakes, RED, GREEN, counts.**
+
+`crates/architecture-application/src/testing.rs` is new, `#[cfg(test)]` only, and holds
+three in-memory fakes — `FakeSessionCoordinator` (which enforces the real contract's
+one-active-session-per-workspace rule, so a rejected second start is application
+behaviour rather than a stub that never fails, and records started/cancelled/retried),
+`FakeWorkspaceDiscovery` (an answer plus a failure mode, recording the roots it was asked
+for) and `FakeProjectConfigStore` (a `HashMap` keyed by root, with a scripted load failure
+for the corrupt-file case). No temporary directory, no adapter and no I/O is used by any
+application test.
+
+All eleven pre-F4 application tests were rewritten onto the fakes; ten keep their names
+(`test_open_workspace_rejects_missing_path`, `…_rejects_file_path`,
+`…_registers_discovered_projects` — formerly `…_discovers_cargo_project`,
+`…_reopen_returns_same_workspace`, `test_list_workspaces_is_deterministically_ordered`,
+the four `test_project_config_*`,
+`test_start_indexing_twice_for_same_workspace_is_rejected`), and two are new:
+`test_app_state_uses_the_injected_ports` (the state serves the ports it was given) and
+`test_cancel_and_retry_sessions_go_through_the_coordinator_port` (cancel, retry,
+`list_sessions` and `list_active_sessions`, which had no application coverage before).
+`test_app_state_registers_default_manifest_adapters` moved to the host, because that
+behaviour belongs to the composition root now, and it kept its assertions: the four
+default manifests resolve, and the registry the coordinator holds is the same instance.
+
+The real-filesystem behaviour that left the application — canonicalization, Cargo
+manifest discovery and the `Project` → `ProjectRef` mapping — is covered in the host by
+`composition::tests::test_composition_open_workspace_discovers_a_cargo_package`, which
+builds a package in the OS temp directory and opens it through the application service.
+
+**RED, observed:** with the new tests and fakes in place and the ports not yet written,
+`cargo test -p architecture-application` failed to compile:
+
+```text
+error[E0432]: unresolved import `crate::ports`
+  --> crates/architecture-application/src/testing.rs:15:12
+   |
+15 | use crate::ports::{PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery};
+   |            ^^^^^ could not find `ports` in the crate root
+error: could not compile `architecture-application` (lib test) due to 1 previous error
+```
+
+**GREEN, observed:** `cargo test -p architecture-application` → **12 passed, 0 failed**.
+
+| Package | Before F4 | After F4 | Delta |
+| --- | --- | --- | --- |
+| `architecture-application` | 11 | **12** | +1 (net: −1 moved to the host, +2 new) |
+| host `architecture-ide` (`--lib`) | 17 | **22** | +5 (default adapters moved from application, workspace discovery, language-override preservation, one-coordinator wiring, IPC mapping) |
+| `architecture-domain` | 40 | 40 | 0 |
+| **Workspace total** | **218** | parent owns the run (delta +6 → 224 expected) | +6 |
+
+**(f) The two invariants, quoted from the final tree.**
+
+```text
+$ cargo tree -p architecture-application --depth 1 -e normal
+architecture-application v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-application)
+├── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
+└── architecture-models v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-models)
+
+$ grep -rn architecture_infrastructure crates/architecture-application
+(no matches — exit 1)
+```
+
+The grep covers doc comments: the crate docs and the module docs no longer spell the crate
+identifier at all, and the manifest comment that recorded the temporary edge is deleted
+rather than reworded.
+
+**(g) Gate, every command from the repository root, each run against the final tree.**
+
+| Command | Result |
+| --- | --- |
+| `cargo check --workspace --all-targets` | exit 0, `Finished dev profile` |
+| `cargo test -p architecture-application -p architecture-domain` | exit 0: application **12 passed**, domain **40 passed**, 0 failed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0, no diagnostics |
+| `cargo fmt --all -- --check` | exit 0 (the touched files were formatted with `rustfmt --edition 2024` first) |
+| `bun run test` | exit 0, **26 passed**, 3 files |
+| `bun run typecheck` | exit 0 |
+| `bun run lint` | exit 0 |
+
+`cargo test --workspace` was deliberately not run: the parent owns the full-suite number.
+A focused `cargo test -p architecture-ide --lib` was run to exercise the new host tests
+(**22 passed, 0 failed**); it is not the workspace suite.
+
+**(h) Documented consequences, and what is carried forward.**
+
+1. **Re-opening an open workspace now discovers before it deduplicates.** The discovery
+   port does open and project discovery in one call, so the registered-workspace
+   short-circuit runs after the walk instead of before it. The value returned is
+   unchanged — `test_open_workspace_reopen_returns_same_workspace` proves the registered
+   copy wins even when discovery would answer differently — but the walk now happens on a
+   reopen, and an adapter failure there would surface instead of being skipped. This is
+   the one behavioural edge the single-method port could not preserve; the alternative was
+   a second port method with a caller the application does not have.
+   **Amended by L28:** the second port method exists now — `resolve_root` — with that
+   caller, and a reopen no longer discovers; the paragraph above is the pre-L28 record.
+2. **`apps/desktop/src-tauri/Cargo.toml` was not touched.** It already declares the four
+   workspace crates the host consumes; no dependency was added or removed, and `serde_json`
+   (used by the language-override host test) was already there.
+3. **Documentation outside this slice's surface still describes the temporary edge.**
+   `README.md:164` and `README.md:282` still say `architecture-application` carries a
+   temporary dependency that "F4 elimina"; both sentences are now false. They are outside
+   the F4 edit surface and were left for F10, which already owns the documentation pass.
+   `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:158` and `docs/rfc/f0.2/ERROR-BOUNDARIES.md:142` are
+   audit records of the pre-F4 state and read correctly as history.
+   **Amended by L28:** `README.md` is corrected in all three places that asserted the
+   temporary edge (the crate-table row, the dependency-direction paragraph and the
+   `Estado del proyecto` paragraph); the two RFC audit records above stay as history.
+4. **Test scratch.** The two real-filesystem host tests create
+   `<os temp>/architecture-ide-composition-<label>-<pid>-<nanos>` and remove it with
+   `fs::remove_dir_all` at the end of the test; nothing is created inside the worktree and
+   no tool cache or scratch path is left in `git status`.
+
+No commit, no push, no branch change; nothing was staged. No install, no dependency
+mutation beyond the two edges `cargo` removed from the lockfile, and no destructive
+command.
+
+### L28 — F4b executed: a reopen deduplicates before it discovers, and the README drops the temporary edge
+
+F4b closes the one behavioural edge L27(h)(1) recorded instead of documenting it away.
+`WorkspaceDiscovery` grows by exactly one method, `workspace_service::open_workspace`
+resolves the root and consults the registry **before** it discovers anything, the two
+README sentences (three, counting the dependency-direction paragraph) that still asserted
+a temporary `application → infrastructure` dependency are corrected, and a host-level test
+covers the real adapter's canonicalization. Nothing staged, no commit, no push, no
+dependency added, removed or moved; `architecture-domain`, `architecture-infrastructure`,
+`architecture-models` and the contract suite were not touched.
+
+**(a) The one new port method, and its adapter.**
+
+`crates/architecture-application/src/ports.rs:120`:
+
+```text
+fn resolve_root(&self, root_path: PathBuf) -> Result<PathBuf, PortError>;
+```
+
+Its caller is `workspace_service::open_workspace` (`application.rs:73`) — the dedup — so it
+is the one method the reorder needs and nothing more. Three properties are stated in its
+documentation rather than implied:
+
+1. **It discovers nothing.** It returns the canonical root of the workspace that *would* be
+   opened, so the caller can compare it against the registry before paying for the walk.
+2. **Validation lives in it.** A root that cannot be opened fails here with the message the
+   open would have reported, so a caller never receives a canonical root for a path
+   `open_workspace` would reject — the failure surface is the same one the pre-F4 code had
+   before its dedup, not a new one after it.
+3. **Canonical, not raw, is the point.** A relative path, a symlink or a trailing separator
+   must resolve to the root the registry already holds; comparing raw paths would have
+   registered a second workspace for the same directory, which is the opposite regression.
+
+The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127`)
+and it delegates to the service call the open itself starts with:
+
+```text
+self.service
+    .open_workspace(root_path)
+    .map(|workspace| workspace.root_path)
+    .map_err(port_error)
+```
+
+That is deliberately **not** a fresh `path.canonicalize()` in the adapter: the service owns
+existence validation, the not-a-directory rejection and the two failure messages, so
+re-implementing canonicalization here would have duplicated the logic and let the resolver
+and the open disagree (the parent's stated condition for proposing an alternative instead
+of guessing — it does not apply, because the reuse is available and cheap).
+
+Honest cost of that choice, recorded rather than hidden: the resolve constructs the
+`Workspace` value and reads `<root>/.architecture-ide/config.ron` exactly as the pre-F4
+`open_workspace` did *before* its dedup — so the reopen path is back to the pre-F4 cost, not
+below it — and an unregistered root now canonicalizes twice (once in the resolve, once
+inside the open). That is one extra `canonicalize` chain; there is no walk and no manifest
+detection on either path, which is what the regression was about.
+
+**(b) The reordered `open_workspace`.**
+
+`crates/architecture-application/src/application.rs:66`:
+
+```text
+let root = state.discovery.resolve_root(root_path)?;
+
+let already_open = state
+    .workspaces
+    .read()
+    .unwrap()
+    .values()
+    .find(|candidate| candidate.root_path == root)
+    .cloned();
+if let Some(existing) = already_open {
+    return Ok(existing);
+}
+
+let workspace = state.discovery.open_workspace(root)?;
+```
+
+So the order is resolve → registry → discover, which is the pre-F4 order, and the dedup
+compares the canonical root the port resolved against the canonical roots in the registry.
+`open_workspace` is reached only for a root that is not registered.
+
+**(c) RED, observed before the reorder.**
+
+Two tests were added to `application.rs` first, against the unchanged implementation:
+`test_open_workspace_reopen_does_not_discover_again` (open `/fake/root`, reopen it, assert the
+registered workspace comes back **and** `requested_roots()` — the fake's `open_workspace`
+log — is unchanged) and `test_open_workspace_unknown_root_still_discovers` (two distinct
+roots, two discovery calls, two registered workspaces). `cargo test -p architecture-application`:
+
+```text
+running 14 tests
+...
+test application::tests::test_open_workspace_reopen_does_not_discover_again ... FAILED
+test application::tests::test_open_workspace_unknown_root_still_discovers ... ok
+
+failures:
+---- application::tests::test_open_workspace_reopen_does_not_discover_again stdout ----
+thread '...' panicked at crates/architecture-application/src/application.rs:412:9:
+assertion `left == right` failed: re-opening a registered root must not discover it a second time
+  left: ["/fake/root", "/fake/root"]
+ right: ["/fake/root"]
+
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+That is the regression reproduced as a count: the reopen ran the discovering method a second
+time.
+
+**(d) GREEN, observed after the reorder.**
+
+```text
+running 14 tests
+test application::tests::test_open_workspace_reopen_does_not_discover_again ... ok
+test application::tests::test_open_workspace_unknown_root_still_discovers ... ok
+...
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+The reopen test also asserts `resolved_roots()` is `["/fake/root", "/fake/root"]`, so the
+reopen path is proven to have taken the new port method and skipped the discovering one —
+not to have short-circuited somewhere else. `FakeWorkspaceDiscovery` gained `resolve_root`
+plus `resolved_roots()` (`testing.rs:229`); its `resolve_root` shares the scripted failure
+with `open_workspace`, so the two rejection tests (`…_rejects_missing_path`,
+`…_rejects_file_path`) now fail in the resolve step and keep their original assertions and
+messages. The fake echoes the path it was given because it holds no filesystem: it cannot
+canonicalize, and the wording of the port contract says so.
+
+**PRESERVE.** The real adapter's canonicalization is pinned in the host by a new
+`composition::tests::test_composition_open_workspace_reopen_resolves_the_same_root`: it opens
+a Cargo package in the OS temp directory, reopens it through the same directory spelled
+`<root>/.`, and asserts the same workspace value comes back and only one workspace is
+registered. It exercises `DiscoveryAdapter::resolve_root` against real canonicalization.
+
+**(e) README: three false statements, not two.**
+
+The brief named two; the dependency-direction paragraph directly under the table carried the
+same falsehood, so it was corrected in the same pass rather than left contradicting the row
+three lines below it.
+
+1. `README.md:164`, the crate-table row: `architecture-application` now lists
+   `architecture-domain` and `architecture-models` only, and states what it has instead —
+   it declares its ports (`SessionCoordinator`, `WorkspaceDiscovery`, `ProjectConfigStore`)
+   and the concrete adapters live in the host's composition root
+   (`apps/desktop/src-tauri/src/composition.rs`). Column shape unchanged.
+2. `README.md:168`, the dependency-direction paragraph: `application` de `domain` y `models`;
+   the "de forma temporal y documentada, de `infrastructure`" clause is gone. The rest of the
+   sentence (`domain` and `ir` with no workspace dependency, `models` → `domain`, `ir` as a
+   dev-dependency of `models`, `infrastructure` → `domain`/`ir`/`application`,
+   `transport-grpc` → `application`/`models`, no central layer on `tauri`) is unchanged and
+   still true.
+3. `README.md:282`, `Estado del proyecto`: the pending-work clause
+   "`architecture-application` conserva una dependencia temporal documentada sobre
+   `architecture-infrastructure` que la inversión de F4 elimina" is removed. The paragraph
+   keeps its other claims: six crates, one lockfile, the host consuming four workspace
+   crates, `architecture-domain` with `serde` alone and no clock, identity in
+   `architecture-ir`, the verified window, `architecture-transport-grpc` as a stub, and the
+   absent transport/graph engine/graph view.
+
+**(f) The invariant, re-quoted after the port grew by one method.**
+
+```text
+$ cargo tree -p architecture-application --depth 1 -e normal
+architecture-application v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-application)
+├── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
+└── architecture-models v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-models)
+```
+
+Still two edges, still no `architecture-infrastructure`. The port declaration is a trait in
+this crate and adds no dependency; the adapter that implements the new method lives in the
+host, which is the only crate that names both layers.
+
+**(g) Gate, every command from the repository root, each run against the final tree.**
+
+| Command | Result |
+| --- | --- |
+| `cargo check --workspace --all-targets` | exit 0, `Finished dev profile` |
+| `cargo test -p architecture-application -p architecture-domain` | exit 0: application **14 passed**, domain **40 passed**, 0 failed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | exit 0, no diagnostics |
+| `cargo fmt --all -- --check` | exit 0 (the new tests were formatted with `cargo fmt --all` first) |
+| `cargo test -p architecture-ide --lib` | exit 0, **23 passed**, 0 failed |
+| `bun run test` | exit 0, **26 passed**, 3 files |
+| `bun run typecheck` | exit 0 |
+| `bun run lint` | exit 0 |
+
+`cargo test --workspace` was not run: the parent owns the full-suite number.
+
+| Package | Before F4b | After F4b | Delta |
+| --- | --- | --- | --- |
+| `architecture-application` | 12 | **14** | +2 (reopen call count, unknown root discovers) |
+| host `architecture-ide` (`--lib`) | 22 | **23** | +1 (real-adapter canonicalization on reopen) |
+| `architecture-domain` | 40 | 40 | 0 |
+| **Workspace total** | **224** (as F4 left it) | parent owns the run (delta +3 → 227 expected) | +3 |
+
+**(h) Notes carried forward.**
+
+1. **The port has two methods and both have one caller** — `resolve_root` and
+   `open_workspace` are both called from `workspace_service::open_workspace`, the second only
+   on the unregistered path. No second port was introduced and no other service changed.
+2. **The unregistered path canonicalizes twice** (resolve, then open). Chosen over a raw
+   `path.canonicalize()` in the adapter so the two can never disagree; the cost is one extra
+   syscall chain and no filesystem walk. If a later slice wants to remove it, the honest way
+   is an infrastructure `resolve_root` the port's adapter delegates to — not ad-hoc
+   canonicalization in the host.
+3. **Test scratch.** The new host test creates
+   `<os temp>/architecture-ide-composition-reopen-<pid>-<nanos>` and removes it with
+   `fs::remove_dir_all`; nothing is created inside the worktree and `git status` shows no
+   scratch path.
+4. **`docs/rfc/f0.2/DEPENDENCY-GRAPH.md:158`** and **`ERROR-BOUNDARIES.md:142`** were left
+   untouched: they are audit records of the pre-F4 state, as L27(h)(3) already ruled.
+
+No commit, no push, no branch change; nothing was staged, no install and no destructive
+command.

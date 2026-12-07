@@ -2,24 +2,25 @@
 //!
 //! This layer contains the application services that orchestrate domain operations.
 //! It does not contain parsing logic or direct filesystem access.
-//! It coordinates between the domain and the adapters the host selects.
+//! It coordinates between the domain and the adapters the host selects: every
+//! capability it needs arrives as a port (see [`crate::ports`]), never as a
+//! concrete type, so the same services run over the real adapters in the desktop
+//! host and over the in-memory fakes in `crate::testing`.
 //!
 //! Moved here verbatim from `src-tauri/src/application/mod.rs` in F1 slice 1.6:
 //! item names, `AppState`, the four service modules and the module's tests all
-//! travelled together. The `architecture_infrastructure` references below are the
-//! TEMPORARY edge documented at the crate root; F4 replaces them with the ports.
+//! travelled together. F4 replaced the temporary infrastructure references with the
+//! ports and moved the adapter selection to the host's composition root (log entry
+//! L27).
 
-#[allow(unused_imports)]
+use crate::error::ApplicationError;
+use crate::ports::{ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery};
 use architecture_domain::{
-    AnalysisWarning, ArchitectureGraph, CancellationToken, DependencyKind, EdgeId, GraphProjection,
-    IndexingConfig, IndexingProgress, IndexingSession, IndexingStatus, ManifestAdapter,
-    ManifestRegistry, NodeId, Package, PackageDependency, PackageId, Project, ProjectId,
-    ProjectRef, Projection, SessionId, SessionResult, Severity, SnapshotId, SourceSnapshot,
-    ValidatedSnapshot, WarningCode, WarningCollection, Workspace, WorkspaceId,
+    ArchitectureGraph, GraphProjection, IgnoreConfig, IndexingConfig, IndexingSession, Projection,
+    SessionId, WarningCollection, Workspace, WorkspaceId,
 };
-#[allow(unused_imports)]
 use std::collections::HashMap;
-#[allow(unused_imports)]
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 /// Application state shared across commands.
@@ -27,34 +28,29 @@ use std::sync::{Arc, RwLock};
 pub struct AppState {
     /// Workspace registry.
     pub workspaces: Arc<RwLock<HashMap<WorkspaceId, Workspace>>>,
-    /// Manifest adapter registry (one instance shared with the coordinator).
-    pub manifest_registry: Arc<ManifestRegistry>,
-    /// Session-owning indexing coordinator shared by every command.
-    pub coordinator: Arc<architecture_infrastructure::indexing_coordinator::IndexingCoordinator>,
-}
-
-impl Default for AppState {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// Session-owning coordinator, as the composition root selected it.
+    pub coordinator: Arc<dyn SessionCoordinator>,
+    /// Root validation, canonicalization and project discovery.
+    pub discovery: Arc<dyn WorkspaceDiscovery>,
+    /// The project configuration stored under each workspace root.
+    pub config_store: Arc<dyn ProjectConfigStore>,
 }
 
 impl AppState {
-    pub fn new() -> Self {
-        let mut registry = ManifestRegistry::new();
-        architecture_infrastructure::manifest::register_default_adapters(&mut registry);
-
-        let manifest_registry = Arc::new(registry);
-        let coordinator = Arc::new(
-            architecture_infrastructure::indexing_coordinator::IndexingCoordinator::with_registry(
-                manifest_registry.clone(),
-            ),
-        );
-
+    /// Build the shared state from the ports the composition root wired.
+    ///
+    /// The workspaces map is application state, not infrastructure: it is the set
+    /// of workspaces this process has opened, so it is created here.
+    pub fn new(
+        coordinator: Arc<dyn SessionCoordinator>,
+        discovery: Arc<dyn WorkspaceDiscovery>,
+        config_store: Arc<dyn ProjectConfigStore>,
+    ) -> Self {
         Self {
             workspaces: Arc::new(RwLock::new(HashMap::new())),
-            manifest_registry,
             coordinator,
+            discovery,
+            config_store,
         }
     }
 }
@@ -65,39 +61,32 @@ pub mod workspace_service {
 
     /// Open a workspace: validate and canonicalize the root, discover its
     /// projects, then register it. Re-opening an already open canonical root
-    /// returns the existing workspace instead of duplicating it.
+    /// returns the existing workspace instead of duplicating it, and it does so
+    /// before discovering, so a reopen costs one root resolution and no walk.
     pub fn open_workspace(
         state: &AppState,
-        root_path: std::path::PathBuf,
-    ) -> Result<Workspace, crate::error::AppError> {
-        let discovery =
-            architecture_infrastructure::workspace_discovery::WorkspaceDiscoveryService::new(
-                architecture_infrastructure::config::GlobalConfig::default(),
-            );
-
-        // The discovery service owns root validation and canonicalization.
-        let mut workspace = discovery.open_workspace(root_path)?;
+        root_path: PathBuf,
+    ) -> Result<Workspace, ApplicationError> {
+        // Resolve first: the dedup below compares canonical roots, so a relative
+        // path, a symlink or a trailing separator matches the registered
+        // workspace instead of opening a second copy of it.
+        let root = state.discovery.resolve_root(root_path)?;
 
         let already_open = state
             .workspaces
             .read()
             .unwrap()
             .values()
-            .find(|candidate| candidate.root_path == workspace.root_path)
+            .find(|candidate| candidate.root_path == root)
             .cloned();
         if let Some(existing) = already_open {
             return Ok(existing);
         }
 
-        workspace.projects = discovery
-            .discover_projects(&workspace, &state.manifest_registry)?
-            .into_iter()
-            .map(|project| ProjectRef {
-                id: project.id,
-                name: project.name,
-                manifest_path: project.manifest_path,
-            })
-            .collect();
+        // Only a root that is not open yet is discovered. That is the expensive
+        // half — the workspace walk and manifest detection — and its failures must
+        // not reach a caller whose workspace is already registered.
+        let workspace = state.discovery.open_workspace(root)?;
 
         let workspace_id = workspace.id.clone();
         state
@@ -132,7 +121,7 @@ pub mod workspace_service {
     }
 }
 
-/// Service for indexing operations. Sessions live in the shared coordinator so
+/// Service for indexing operations. Sessions live in the injected coordinator so
 /// the IPC status queries observe the same state the background run writes.
 #[allow(dead_code)]
 pub mod indexing_service {
@@ -143,8 +132,8 @@ pub mod indexing_service {
         state: &AppState,
         workspace_id: WorkspaceId,
         config: IndexingConfig,
-    ) -> Result<SessionId, crate::error::AppError> {
-        state.coordinator.start_session(workspace_id, config)
+    ) -> Result<SessionId, ApplicationError> {
+        Ok(state.coordinator.start_session(workspace_id, config)?)
     }
 
     /// Get session status.
@@ -156,16 +145,16 @@ pub mod indexing_service {
     pub fn cancel_session(
         state: &AppState,
         session_id: &SessionId,
-    ) -> Result<(), crate::error::AppError> {
-        state.coordinator.cancel_session(session_id)
+    ) -> Result<(), ApplicationError> {
+        Ok(state.coordinator.cancel_session(session_id)?)
     }
 
     /// Retry a cancelled/failed session (creates new session).
     pub fn retry_session(
         state: &AppState,
         session_id: &SessionId,
-    ) -> Result<SessionId, crate::error::AppError> {
-        state.coordinator.retry_session(session_id)
+    ) -> Result<SessionId, ApplicationError> {
+        Ok(state.coordinator.retry_session(session_id)?)
     }
 
     /// List all sessions.
@@ -191,8 +180,8 @@ pub mod graph_service {
         _state: &AppState,
         _workspace_id: &WorkspaceId,
         _projection: Projection,
-    ) -> Result<GraphProjection, crate::error::AppError> {
-        Err(crate::error::AppError::Internal {
+    ) -> Result<GraphProjection, ApplicationError> {
+        Err(ApplicationError::InvalidState {
             message: "not implemented yet".into(),
         })
     }
@@ -202,8 +191,8 @@ pub mod graph_service {
     pub fn get_full_graph(
         _state: &AppState,
         _workspace_id: &WorkspaceId,
-    ) -> Result<ArchitectureGraph, crate::error::AppError> {
-        Err(crate::error::AppError::Internal {
+    ) -> Result<ArchitectureGraph, ApplicationError> {
+        Err(ApplicationError::InvalidState {
             message: "not implemented yet".into(),
         })
     }
@@ -213,7 +202,7 @@ pub mod graph_service {
     pub fn get_warnings(
         _state: &AppState,
         _workspace_id: &WorkspaceId,
-    ) -> Result<WarningCollection, crate::error::AppError> {
+    ) -> Result<WarningCollection, ApplicationError> {
         Ok(WarningCollection::new())
     }
 }
@@ -226,17 +215,17 @@ pub mod config_service {
     /// Get global configuration.
     #[allow(dead_code)]
     pub fn get_global_config() -> architecture_domain::workspace::IgnoreConfig {
-        architecture_domain::workspace::IgnoreConfig::default()
+        IgnoreConfig::default()
     }
 
     /// Resolve a workspace to its canonical root directory.
     fn workspace_root(
         state: &AppState,
         workspace_id: &WorkspaceId,
-    ) -> Result<std::path::PathBuf, crate::error::AppError> {
+    ) -> Result<PathBuf, ApplicationError> {
         workspace_service::get_workspace(state, workspace_id)
             .map(|workspace| workspace.root_path)
-            .ok_or_else(|| crate::error::AppError::Internal {
+            .ok_or_else(|| ApplicationError::NotFound {
                 message: format!("workspace not open: {}", workspace_id.0),
             })
     }
@@ -246,165 +235,237 @@ pub mod config_service {
     pub fn get_project_config(
         state: &AppState,
         workspace_id: &WorkspaceId,
-    ) -> Result<architecture_domain::workspace::IgnoreConfig, crate::error::AppError> {
+    ) -> Result<IgnoreConfig, ApplicationError> {
         let root = workspace_root(state, workspace_id)?;
-        Ok(architecture_infrastructure::config::ProjectConfig::load(&root)?.ignore)
+        Ok(state.config_store.load(&root)?)
     }
 
     /// Save project configuration to `<root>/.architecture-ide/config.ron`,
-    /// creating the directory when needed.
+    /// creating the directory when needed. The rest of the stored configuration is
+    /// the adapter's to preserve: the application never interprets it.
     pub fn save_project_config(
         state: &AppState,
         workspace_id: &WorkspaceId,
-        config: architecture_domain::workspace::IgnoreConfig,
-    ) -> Result<(), crate::error::AppError> {
+        config: IgnoreConfig,
+    ) -> Result<(), ApplicationError> {
         let root = workspace_root(state, workspace_id)?;
-
-        // Preserve unrelated fields when the existing file is readable; a corrupt
-        // file is replaced by the configuration the caller is saving.
-        let language_overrides = architecture_infrastructure::config::ProjectConfig::load(&root)
-            .map(|existing| existing.language_overrides)
-            .unwrap_or_default();
-
-        architecture_infrastructure::config::ProjectConfig {
-            ignore: config,
-            language_overrides,
-        }
-        .save(&root)
+        Ok(state.config_store.save(&root, config)?)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use architecture_domain::IgnoreConfig;
-    use std::fs;
-    use std::path::Path;
-    use tempfile::TempDir;
+    use crate::testing::{
+        FakeProjectConfigStore, FakeSessionCoordinator, FakeWorkspaceDiscovery, project_ref,
+        workspace,
+    };
+    use architecture_domain::ProjectId;
+    use std::sync::Arc;
 
-    fn write_cargo_package(root: &Path, package_name: &str) {
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(
-            root.join("Cargo.toml"),
-            format!(
-                "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
-            ),
-        )
-        .unwrap();
-        fs::write(root.join("src/lib.rs"), "pub fn fixture() {}\n").unwrap();
+    /// The state every test runs against: the three in-memory fakes, wired the way
+    /// the host wires its adapters, and handed back so a test can assert both the
+    /// result and the delegation.
+    fn fake_state() -> (
+        AppState,
+        Arc<FakeSessionCoordinator>,
+        Arc<FakeWorkspaceDiscovery>,
+        Arc<FakeProjectConfigStore>,
+    ) {
+        let coordinator = Arc::new(FakeSessionCoordinator::new());
+        let discovery = Arc::new(FakeWorkspaceDiscovery::returning(workspace(
+            "/fake/workspace",
+            Vec::new(),
+        )));
+        let config_store = Arc::new(FakeProjectConfigStore::new());
+        let state = AppState::new(coordinator.clone(), discovery.clone(), config_store.clone());
+        (state, coordinator, discovery, config_store)
     }
 
-    fn cargo_package_fixture() -> TempDir {
-        let temp_dir = TempDir::new().unwrap();
-        write_cargo_package(temp_dir.path(), "fixture-crate");
-        temp_dir
+    fn open_default_workspace(state: &AppState) -> Workspace {
+        workspace_service::open_workspace(state, PathBuf::from("/fake/workspace")).unwrap()
     }
 
     #[test]
-    fn test_app_state_registers_default_manifest_adapters() {
-        let state = AppState::new();
+    fn test_app_state_uses_the_injected_ports() {
+        let (state, coordinator, discovery, config_store) = fake_state();
 
-        for manifest in [
-            "Cargo.toml",
-            "package.json",
-            "pnpm-workspace.yaml",
-            "tsconfig.json",
-        ] {
-            assert!(
-                state
-                    .manifest_registry
-                    .find_for_file(Path::new(manifest))
-                    .is_some(),
-                "no manifest adapter registered for {manifest}"
-            );
-        }
+        let opened = open_default_workspace(&state);
+        assert_eq!(
+            discovery.requested_roots(),
+            vec![PathBuf::from("/fake/workspace")],
+            "the service must ask the injected discovery port, not a concrete adapter"
+        );
 
-        // Exactly one registry instance is shared between discovery and indexing.
-        assert!(std::ptr::eq(
-            state.manifest_registry.as_ref(),
-            state.coordinator.manifest_registry()
-        ));
+        let session_id =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap();
+        assert_eq!(
+            coordinator.started().len(),
+            1,
+            "the session must live in the injected coordinator port"
+        );
+        assert_eq!(
+            indexing_service::get_session_status(&state, &session_id).map(|session| session.id),
+            Some(session_id)
+        );
+        assert!(
+            config_store.saved().is_empty(),
+            "opening a workspace must not write a project configuration"
+        );
     }
 
     #[test]
     fn test_open_workspace_rejects_missing_path() {
-        let state = AppState::new();
-        let temp_dir = TempDir::new().unwrap();
-        let missing = temp_dir.path().join("does-not-exist");
+        let (state, _, discovery, _) = fake_state();
+        discovery.set_failure("Workspace path does not exist: /missing");
 
-        let error = workspace_service::open_workspace(&state, missing).unwrap_err();
+        let error =
+            workspace_service::open_workspace(&state, PathBuf::from("/missing")).unwrap_err();
         assert!(
             error.to_string().contains("does not exist"),
             "unexpected error: {error}"
         );
-        assert!(workspace_service::list_workspaces(&state).is_empty());
+        assert!(
+            matches!(error, ApplicationError::Port { .. }),
+            "an adapter failure must arrive as a port error: {error}"
+        );
+        assert!(
+            workspace_service::list_workspaces(&state).is_empty(),
+            "a failed open must not register a workspace"
+        );
     }
 
     #[test]
     fn test_open_workspace_rejects_file_path() {
-        let state = AppState::new();
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("notes.txt");
-        fs::write(&file_path, "not a workspace").unwrap();
+        let (state, _, discovery, _) = fake_state();
+        discovery.set_failure("Workspace path is not a directory: /tmp/notes.txt");
 
-        let error = workspace_service::open_workspace(&state, file_path).unwrap_err();
+        let error =
+            workspace_service::open_workspace(&state, PathBuf::from("/tmp/notes.txt")).unwrap_err();
         assert!(
             error.to_string().contains("not a directory"),
             "unexpected error: {error}"
         );
-        assert!(workspace_service::list_workspaces(&state).is_empty());
+        assert!(
+            workspace_service::list_workspaces(&state).is_empty(),
+            "a failed open must not register a workspace"
+        );
     }
 
     #[test]
-    fn test_open_workspace_discovers_cargo_project() {
-        let state = AppState::new();
-        let temp_dir = cargo_package_fixture();
+    fn test_open_workspace_registers_discovered_projects() {
+        let (state, _, discovery, _) = fake_state();
+        let discovered = workspace("/fake/project", Vec::new());
+        let project = project_ref(&discovered, "Cargo.toml", "fixture-crate");
+        let workspace_id = discovered.id.clone();
+        discovery.set_workspace(workspace("/fake/project", vec![project.clone()]));
 
-        let workspace =
-            workspace_service::open_workspace(&state, temp_dir.path().to_path_buf()).unwrap();
+        let opened =
+            workspace_service::open_workspace(&state, PathBuf::from("/fake/project")).unwrap();
 
+        assert_eq!(opened.root_path, PathBuf::from("/fake/project"));
+        assert_eq!(opened.projects, vec![project]);
         assert_eq!(
-            workspace.root_path,
-            temp_dir.path().canonicalize().unwrap(),
-            "the workspace root must be canonicalized"
-        );
-        assert_eq!(workspace.projects.len(), 1);
-        assert_eq!(workspace.projects[0].name, "fixture-crate");
-        assert_eq!(workspace.projects[0].manifest_path, "Cargo.toml");
-        assert_eq!(
-            workspace.projects[0].id,
-            architecture_domain::ProjectId::from_manifest_path(&workspace.id, "Cargo.toml")
+            opened.projects[0].id,
+            ProjectId::from_manifest_path(&workspace_id, "Cargo.toml")
         );
         assert_eq!(workspace_service::list_workspaces(&state).len(), 1);
+        assert_eq!(
+            workspace_service::get_workspace(&state, &workspace_id).map(|workspace| workspace.id),
+            Some(workspace_id)
+        );
     }
 
     #[test]
     fn test_open_workspace_reopen_returns_same_workspace() {
-        let state = AppState::new();
-        let temp_dir = cargo_package_fixture();
-        let root = temp_dir.path().to_path_buf();
+        let (state, _, discovery, _) = fake_state();
+        let first_workspace = workspace("/fake/root", Vec::new());
+        let first_project = project_ref(&first_workspace, "Cargo.toml", "first-crate");
+        discovery.set_workspace(workspace("/fake/root", vec![first_project.clone()]));
 
-        let first = workspace_service::open_workspace(&state, root.clone()).unwrap();
-        // A non-canonical spelling of the same directory must not duplicate it.
-        let second = workspace_service::open_workspace(&state, root.join(".")).unwrap();
+        let first = workspace_service::open_workspace(&state, PathBuf::from("/fake/root")).unwrap();
 
-        assert_eq!(first.id, second.id);
-        assert_eq!(first.root_path, second.root_path);
-        assert_eq!(first.projects, second.projects);
+        // A different discovery answer for the same root must not replace the
+        // workspace that is already registered.
+        let second_workspace = workspace("/fake/root", Vec::new());
+        let second_project = project_ref(&second_workspace, "package.json", "second-project");
+        discovery.set_workspace(workspace("/fake/root", vec![second_project]));
+
+        let second =
+            workspace_service::open_workspace(&state, PathBuf::from("/fake/root")).unwrap();
+
+        assert_eq!(first, second);
+        assert_eq!(second.projects, vec![first_project]);
         assert_eq!(workspace_service::list_workspaces(&state).len(), 1);
     }
 
     #[test]
-    fn test_list_workspaces_is_deterministically_ordered() {
-        let state = AppState::new();
-        let temp_dir = TempDir::new().unwrap();
-        let zulu = temp_dir.path().join("zulu");
-        let alpha = temp_dir.path().join("alpha");
-        write_cargo_package(&zulu, "zulu-crate");
-        write_cargo_package(&alpha, "alpha-crate");
+    fn test_open_workspace_reopen_does_not_discover_again() {
+        let (state, _, discovery, _) = fake_state();
+        discovery.set_workspace(workspace("/fake/root", Vec::new()));
 
-        let zulu_workspace = workspace_service::open_workspace(&state, zulu).unwrap();
-        let alpha_workspace = workspace_service::open_workspace(&state, alpha).unwrap();
+        let first = workspace_service::open_workspace(&state, PathBuf::from("/fake/root")).unwrap();
+        assert_eq!(
+            discovery.requested_roots(),
+            vec![PathBuf::from("/fake/root")],
+            "a first open must discover the workspace"
+        );
+
+        let second =
+            workspace_service::open_workspace(&state, PathBuf::from("/fake/root")).unwrap();
+
+        assert_eq!(
+            second, first,
+            "a reopen must return the registered workspace"
+        );
+        assert_eq!(
+            discovery.requested_roots(),
+            vec![PathBuf::from("/fake/root")],
+            "re-opening a registered root must not discover it a second time"
+        );
+        assert_eq!(
+            discovery.resolved_roots(),
+            vec![PathBuf::from("/fake/root"), PathBuf::from("/fake/root")],
+            "a reopen must still resolve the root, which is what the dedup compares"
+        );
+        assert_eq!(
+            workspace_service::list_workspaces(&state).len(),
+            1,
+            "a reopen must not register a second workspace"
+        );
+    }
+
+    #[test]
+    fn test_open_workspace_unknown_root_still_discovers() {
+        let (state, _, discovery, _) = fake_state();
+
+        discovery.set_workspace(workspace("/fake/alpha", Vec::new()));
+        let first =
+            workspace_service::open_workspace(&state, PathBuf::from("/fake/alpha")).unwrap();
+        discovery.set_workspace(workspace("/fake/beta", Vec::new()));
+        let second =
+            workspace_service::open_workspace(&state, PathBuf::from("/fake/beta")).unwrap();
+
+        assert_ne!(first.id, second.id);
+        assert_eq!(
+            discovery.requested_roots(),
+            vec![PathBuf::from("/fake/alpha"), PathBuf::from("/fake/beta")],
+            "a root that is not registered yet must be discovered"
+        );
+        assert_eq!(workspace_service::list_workspaces(&state).len(), 2);
+    }
+
+    #[test]
+    fn test_list_workspaces_is_deterministically_ordered() {
+        let (state, _, discovery, _) = fake_state();
+
+        discovery.set_workspace(workspace("/workspaces/zulu", Vec::new()));
+        let zulu =
+            workspace_service::open_workspace(&state, PathBuf::from("/workspaces/zulu")).unwrap();
+        discovery.set_workspace(workspace("/workspaces/alpha", Vec::new()));
+        let alpha =
+            workspace_service::open_workspace(&state, PathBuf::from("/workspaces/alpha")).unwrap();
 
         let first = workspace_service::list_workspaces(&state);
         let second = workspace_service::list_workspaces(&state);
@@ -416,7 +477,7 @@ mod tests {
         };
 
         assert_eq!(ids(&first), ids(&second), "listing must be stable");
-        assert_eq!(ids(&first), vec![alpha_workspace.id, zulu_workspace.id]);
+        assert_eq!(ids(&first), vec![alpha.id, zulu.id]);
         assert!(
             first
                 .windows(2)
@@ -427,10 +488,8 @@ mod tests {
 
     #[test]
     fn test_project_config_round_trip() {
-        let state = AppState::new();
-        let temp_dir = cargo_package_fixture();
-        let workspace =
-            workspace_service::open_workspace(&state, temp_dir.path().to_path_buf()).unwrap();
+        let (state, _, _, config_store) = fake_state();
+        let opened = open_default_workspace(&state);
 
         let config = IgnoreConfig {
             use_gitignore: false,
@@ -439,91 +498,120 @@ mod tests {
             custom_patterns: vec!["*.tmp".to_string(), "/generated".to_string()],
         };
 
-        config_service::save_project_config(&state, &workspace.id, config.clone()).unwrap();
+        config_service::save_project_config(&state, &opened.id, config.clone()).unwrap();
 
-        let config_path = workspace
-            .root_path
-            .join(".architecture-ide")
-            .join("config.ron");
-        assert!(config_path.is_file(), "project config was not written");
         assert_eq!(
-            config_service::get_project_config(&state, &workspace.id).unwrap(),
+            config_store.saved(),
+            vec![(opened.root_path.clone(), config.clone())],
+            "the save must reach the injected store at the workspace root"
+        );
+        assert_eq!(
+            config_service::get_project_config(&state, &opened.id).unwrap(),
             config
         );
     }
 
     #[test]
     fn test_project_config_missing_file_returns_defaults() {
-        let state = AppState::new();
-        let temp_dir = cargo_package_fixture();
-        let workspace =
-            workspace_service::open_workspace(&state, temp_dir.path().to_path_buf()).unwrap();
+        let (state, _, _, _) = fake_state();
+        let opened = open_default_workspace(&state);
 
         assert_eq!(
-            config_service::get_project_config(&state, &workspace.id).unwrap(),
+            config_service::get_project_config(&state, &opened.id).unwrap(),
             IgnoreConfig::default()
         );
     }
 
     #[test]
     fn test_project_config_corrupt_ron_is_error() {
-        let state = AppState::new();
-        let temp_dir = cargo_package_fixture();
-        let workspace =
-            workspace_service::open_workspace(&state, temp_dir.path().to_path_buf()).unwrap();
+        let (state, _, _, config_store) = fake_state();
+        let opened = open_default_workspace(&state);
+        config_store.fail_load("ron error: expected value");
 
-        let config_dir = workspace.root_path.join(".architecture-ide");
-        fs::create_dir_all(&config_dir).unwrap();
-        fs::write(config_dir.join("config.ron"), "this is not ron").unwrap();
-
-        let result = config_service::get_project_config(&state, &workspace.id);
+        let error = config_service::get_project_config(&state, &opened.id).unwrap_err();
         assert!(
-            result.is_err(),
-            "a corrupt project config must be an error, not a silent default"
+            matches!(error, ApplicationError::Port { .. }),
+            "a corrupt project config must be an error, not a silent default: {error}"
         );
     }
 
     #[test]
     fn test_project_config_unknown_workspace_is_error() {
-        let state = AppState::new();
+        let (state, _, _, config_store) = fake_state();
         let unknown = WorkspaceId::new("/no/such/workspace".to_string());
 
+        let error = config_service::get_project_config(&state, &unknown).unwrap_err();
         assert!(
-            config_service::get_project_config(&state, &unknown).is_err(),
+            matches!(error, ApplicationError::NotFound { .. }),
+            "an unopened workspace is not found: {error}"
+        );
+        assert!(
+            config_service::save_project_config(&state, &unknown, IgnoreConfig::default()).is_err(),
             "an unknown workspace must not resolve a project config"
         );
         assert!(
-            config_service::save_project_config(&state, &unknown, IgnoreConfig::default()).is_err()
+            config_store.saved().is_empty(),
+            "an unknown workspace must never reach the store"
         );
     }
 
     #[test]
     fn test_start_indexing_twice_for_same_workspace_is_rejected() {
-        let state = AppState::new();
-        let temp_dir = cargo_package_fixture();
-        let workspace =
-            workspace_service::open_workspace(&state, temp_dir.path().to_path_buf()).unwrap();
+        let (state, coordinator, _, _) = fake_state();
+        let opened = open_default_workspace(&state);
 
-        let session_id = indexing_service::start_indexing(
-            &state,
-            workspace.id.clone(),
-            IndexingConfig::default(),
-        )
-        .unwrap();
+        let session_id =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap();
 
+        let error =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap_err();
         assert!(
-            indexing_service::start_indexing(
-                &state,
-                workspace.id.clone(),
-                IndexingConfig::default()
-            )
-            .is_err()
+            matches!(error, ApplicationError::Port { .. }),
+            "the coordinator's refusal must arrive as a port error: {error}"
+        );
+        assert_eq!(
+            coordinator.started().len(),
+            1,
+            "the rejected start must not create a second session"
         );
 
-        // The application service and the IPC status query share one coordinator.
+        // The application service and the status query share one coordinator port.
         assert_eq!(
             indexing_service::get_session_status(&state, &session_id).map(|session| session.id),
             Some(session_id)
+        );
+    }
+
+    #[test]
+    fn test_cancel_and_retry_sessions_go_through_the_coordinator_port() {
+        let (state, coordinator, _, _) = fake_state();
+        let opened = open_default_workspace(&state);
+        let session_id =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap();
+
+        indexing_service::cancel_session(&state, &session_id).unwrap();
+        assert_eq!(
+            coordinator.cancelled(),
+            vec![session_id.clone()],
+            "cancel must reach the injected coordinator port"
+        );
+        assert_eq!(
+            indexing_service::list_active_sessions(&state).len(),
+            0,
+            "a cancelled session is terminal"
+        );
+
+        let retried = indexing_service::retry_session(&state, &session_id).unwrap();
+        assert_eq!(coordinator.retried(), vec![session_id.clone()]);
+        assert_ne!(retried, session_id, "a retry starts a new session");
+        assert_eq!(indexing_service::list_sessions(&state).len(), 2);
+        assert_eq!(
+            indexing_service::list_active_sessions(&state).len(),
+            1,
+            "only the retried session is active"
         );
     }
 }

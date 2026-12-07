@@ -2,7 +2,8 @@
 //! This module wires the IPC commands (`commands::`) with the core computation
 //! (`core::`), the DTOs (`architecture_models`), the application services and the
 //! managed state the commands take (`architecture_application`), the layer error
-//! the commands return (`error::`) and the host-side statistics scaffold
+//! the commands return (`error::`), the object graph the application ports are
+//! satisfied by (`composition::`) and the host-side statistics scaffold
 //! (`legacy_statistics::`).
 //!
 //! > **Nota:** Los comandos Tauri actúan como adaptadores entre la comunicación IPC
@@ -10,6 +11,7 @@
 //! > `core::summarize` y son testeables independentemente de Tauri.
 
 mod commands;
+pub mod composition;
 mod core;
 mod legacy_statistics;
 
@@ -24,10 +26,12 @@ mod legacy_statistics;
 /// is deleted (log entry L20): the module is this re-export and nothing else, so there
 /// is one definition to drift from instead of two.
 ///
-/// F1 slice 1.6 removed the last other consumer: `application/` moved to
-/// `architecture-application` and now names
-/// `architecture_infrastructure::error::AppError` through that crate's own private
-/// shim, so this module serves the host's `core::` and `commands::` alone.
+/// F4 removed the last other consumer: `application/` moved to
+/// `architecture-application`, which now reports `ApplicationError` from its own
+/// `error` module and no longer names this crate at all, so this module serves the
+/// host's `core::` and `commands::` alone. The command layer maps
+/// `ApplicationError` onto `AppErrorIpc` here, in the host, because the IPC shape is
+/// a host concern.
 mod error {
     pub use architecture_infrastructure::error::{AppError, AppErrorIpc};
 }
@@ -44,8 +48,14 @@ use tauri::generate_handler;
 ///   plugins de opener registrados para cumplir S8 (mínimo de permisos).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // One composition root for the whole process: it builds the adapters, hands them
+    // to the application state as ports and keeps the concrete coordinator the
+    // background indexing task drives.
+    let composition = composition::build();
+
     tauri::Builder::default()
-        .manage(architecture_application::AppState::new())
+        .manage(composition.state)
+        .manage(composition.coordinator)
         .invoke_handler(generate_handler![
             calculate_statistics,
             open_workspace,

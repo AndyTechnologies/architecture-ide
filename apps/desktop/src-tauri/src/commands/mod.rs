@@ -1,11 +1,33 @@
 use crate::error::{AppError, AppErrorIpc};
-use architecture_application::{config_service, indexing_service, workspace_service};
+use architecture_application::{
+    ApplicationError, config_service, indexing_service, workspace_service,
+};
 use architecture_domain::{IndexingConfig, SessionId, WorkspaceId};
+use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
 use architecture_models::{
     IndexingConfigDTO, IndexingSessionDTO, SessionIdDTO, WorkspaceDTO, WorkspaceIdDTO,
 };
+use std::sync::Arc;
 use tauri::async_runtime;
 use tauri::ipc::Channel;
+
+/// Map the application layer's failure onto the IPC shape the commands return.
+///
+/// The mapping lives in the host because the `{ code, message }` payload is a host
+/// concern: the application reports use-case failures and knows no IPC type. The
+/// wire codes stay exactly what they were before the ports existed — everything the
+/// application layer reports is `internal`, as it was when the layer returned
+/// `AppError::Internal` directly — and the message is carried unchanged, so the
+/// frontend sees the same payload for the same failure. A richer code per variant
+/// is the transport's job (RFC-001 S5), not this compatibility channel's.
+fn to_ipc(error: ApplicationError) -> AppErrorIpc {
+    let message = match error {
+        ApplicationError::NotFound { message }
+        | ApplicationError::InvalidState { message }
+        | ApplicationError::Port { message } => message,
+    };
+    AppErrorIpc::Internal { message }
+}
 
 /// Workspace commands
 #[tauri::command]
@@ -14,7 +36,7 @@ pub async fn open_workspace(
     root_path: String,
 ) -> Result<WorkspaceDTO, AppErrorIpc> {
     let path = std::path::PathBuf::from(root_path);
-    let workspace = workspace_service::open_workspace(&state, path).map_err(|e| e.to_ipc())?;
+    let workspace = workspace_service::open_workspace(&state, path).map_err(to_ipc)?;
     Ok(WorkspaceDTO::from(workspace))
 }
 
@@ -40,6 +62,7 @@ pub async fn list_workspaces(
 #[tauri::command]
 pub async fn start_indexing(
     state: tauri::State<'_, architecture_application::AppState>,
+    coordinator: tauri::State<'_, Arc<IndexingCoordinator>>,
     workspace_id: WorkspaceIdDTO,
     config: IndexingConfigDTO,
     progress_channel: Channel<IndexingSessionDTO>,
@@ -48,16 +71,17 @@ pub async fn start_indexing(
     let idx_config = IndexingConfig::from(config.clone());
 
     // Start the session
-    let session_id =
-        indexing_service::start_indexing(&state, ws_id, idx_config).map_err(|e| e.to_ipc())?;
+    let session_id = indexing_service::start_indexing(&state, ws_id, idx_config).map_err(to_ipc)?;
 
-    // Spawn indexing work in background with progress updates
-    let state_clone = state.inner().clone();
+    // Spawn indexing work in background with progress updates. The runner is the
+    // concrete coordinator the composition root built, which is the same instance
+    // the application state holds behind its port.
+    let coordinator = coordinator.inner().clone();
     let session_id_for_background = session_id.clone();
 
     async_runtime::spawn(async move {
         // Run indexing in background
-        let _ = run_indexing_background(state_clone, &session_id_for_background, progress_channel)
+        let _ = run_indexing_background(coordinator, &session_id_for_background, progress_channel)
             .await;
     });
 
@@ -88,25 +112,25 @@ pub async fn cancel_indexing(
     session_id: SessionIdDTO,
 ) -> Result<(), AppErrorIpc> {
     let sess_id = SessionId(session_id.0);
-    indexing_service::cancel_session(&state, &sess_id).map_err(|e| e.to_ipc())
+    indexing_service::cancel_session(&state, &sess_id).map_err(to_ipc)
 }
 
 #[tauri::command]
 pub async fn retry_indexing(
     state: tauri::State<'_, architecture_application::AppState>,
+    coordinator: tauri::State<'_, Arc<IndexingCoordinator>>,
     session_id: SessionIdDTO,
     progress_channel: Channel<IndexingSessionDTO>,
 ) -> Result<SessionIdDTO, AppErrorIpc> {
     let sess_id = SessionId(session_id.0);
-    let new_session_id =
-        indexing_service::retry_session(&state, &sess_id).map_err(|e| e.to_ipc())?;
+    let new_session_id = indexing_service::retry_session(&state, &sess_id).map_err(to_ipc)?;
 
-    // Spawn new indexing work
-    let state_clone = state.inner().clone();
+    // Spawn new indexing work over the same coordinator the session lives in.
+    let coordinator = coordinator.inner().clone();
     let session_id_for_background = new_session_id.clone();
 
     async_runtime::spawn(async move {
-        let _ = run_indexing_background(state_clone, &session_id_for_background, progress_channel)
+        let _ = run_indexing_background(coordinator, &session_id_for_background, progress_channel)
             .await;
     });
 
@@ -137,7 +161,7 @@ pub async fn get_project_config(
     workspace_id: WorkspaceIdDTO,
 ) -> Result<architecture_domain::workspace::IgnoreConfig, AppErrorIpc> {
     let ws_id = WorkspaceId(workspace_id.0);
-    let config = config_service::get_project_config(&state, &ws_id).map_err(|e| e.to_ipc())?;
+    let config = config_service::get_project_config(&state, &ws_id).map_err(to_ipc)?;
     Ok(config)
 }
 
@@ -148,7 +172,7 @@ pub async fn save_project_config(
     config: architecture_domain::workspace::IgnoreConfig,
 ) -> Result<(), AppErrorIpc> {
     let ws_id = WorkspaceId(workspace_id.0);
-    config_service::save_project_config(&state, &ws_id, config).map_err(|e| e.to_ipc())
+    config_service::save_project_config(&state, &ws_id, config).map_err(to_ipc)
 }
 
 /// Statistics command (existing)
@@ -186,16 +210,18 @@ pub async fn calculate_statistics(
     Ok(dto)
 }
 
-/// Background indexing function
+/// Background indexing function. It takes the concrete coordinator, not the
+/// application state: driving a run is the engine call the host makes, while the
+/// application services only start, cancel, retry and query sessions through their
+/// port.
 async fn run_indexing_background(
-    state: architecture_application::AppState,
+    coordinator: Arc<IndexingCoordinator>,
     session_id: &SessionId,
     progress_channel: Channel<IndexingSessionDTO>,
 ) -> Result<(), AppError> {
-    // The state owns the only coordinator, so the session the command returned is
-    // the session this run advances and the one `get_indexing_session` observes.
-    let coordinator = state.coordinator.clone();
-
+    // The composition root built one coordinator, so the session the command
+    // returned is the session this run advances and the one
+    // `get_indexing_session` observes through the port.
     coordinator.run_indexing(session_id)?;
 
     // Send final progress update
@@ -272,5 +298,43 @@ mod tests {
     fn test_core_summarize_works() {
         let stats = summarize(&[1.0, 2.0, 3.0]).unwrap();
         let _dto = crate::legacy_statistics::from_core(stats).unwrap();
+    }
+
+    /// The inversion must not change the wire payload: every application failure
+    /// still arrives as the `internal` code with the message the layer produced.
+    #[test]
+    fn test_application_error_maps_onto_the_unchanged_ipc_shape() {
+        let cases = [
+            ApplicationError::NotFound {
+                message: "workspace not open: w1".into(),
+            },
+            ApplicationError::InvalidState {
+                message: "not implemented yet".into(),
+            },
+            ApplicationError::Port {
+                message: "session not found".into(),
+            },
+        ];
+        let messages = [
+            "workspace not open: w1",
+            "not implemented yet",
+            "session not found",
+        ];
+
+        for (error, message) in cases.into_iter().zip(messages) {
+            let ipc = to_ipc(error);
+            assert_eq!(
+                ipc.to_tuple().0,
+                "internal",
+                "the wire code must be the pre-inversion one"
+            );
+            assert_eq!(
+                ipc,
+                AppErrorIpc::Internal {
+                    message: message.to_string()
+                },
+                "the message must be carried unchanged"
+            );
+        }
     }
 }

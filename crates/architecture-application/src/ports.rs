@@ -1,0 +1,148 @@
+//! The capabilities `architecture-application` needs from its adapters.
+//!
+//! A port here is a capability the application services actually call, declared
+//! in the layer that uses it so the adapters can be selected by the composition
+//! root instead of being named by a service. Nothing else is declared: every
+//! method below has exactly one caller in [`crate::application`], named in its
+//! documentation, and a capability without a caller would be a port nobody
+//! implements for a reason (RFC-001 S12, "No crees abstracciones que no tengan
+//! consumidores reales").
+//!
+//! Three properties are part of the contract, not of an implementation:
+//!
+//! 1. **Object safe and thread safe.** The host stores `Arc<dyn Trait>` inside the
+//!    shared `AppState`, which Tauri clones across commands, so every port is
+//!    `Send + Sync` and has no generic method.
+//! 2. **Every returned value is owned.** A port hands back domain values, never a
+//!    borrow of adapter-private state, so no lock is held past the call and the
+//!    application never observes an adapter's interior.
+//! 3. **Failures arrive as [`PortError`].** The port cannot name an adapter's own
+//!    error type — that would invert the dependency it exists to prevent — so an
+//!    adapter reports the human message and [`crate::error::ApplicationError`]
+//!    wraps it as a use-case failure.
+
+use architecture_domain::{
+    IgnoreConfig, IndexingConfig, IndexingSession, SessionId, Workspace, WorkspaceId,
+};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// A failure reported by an adapter, as a message.
+///
+/// The message is what the adapter would have shown before the inversion, kept
+/// verbatim so behaviour does not drift. It carries no typed mechanism — no
+/// `io::Error`, no parser error, no path field — which is what lets the
+/// application report it without depending on the crate that produced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortError {
+    message: String,
+}
+
+impl PortError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    /// The adapter's message, unchanged.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for PortError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PortError {}
+
+/// The indexing sessions a workspace run lives in.
+///
+/// The six methods are exactly what the indexing use cases call today; they
+/// mirror the coordinator's own signatures so the behaviour and the argument
+/// types are unchanged. `run_indexing` is deliberately absent: it is the engine
+/// call the host's background task makes, not a capability the application uses.
+pub trait SessionCoordinator: Send + Sync {
+    /// Start a session for `workspace_id`. Called by
+    /// [`crate::application::indexing_service::start_indexing`].
+    ///
+    /// At most one non-terminal session may exist per workspace; the adapter owns
+    /// that rule, as it did before the inversion.
+    fn start_session(
+        &self,
+        workspace_id: WorkspaceId,
+        config: IndexingConfig,
+    ) -> Result<SessionId, PortError>;
+
+    /// Cancel a session. Called by
+    /// [`crate::application::indexing_service::cancel_session`].
+    fn cancel_session(&self, session_id: &SessionId) -> Result<(), PortError>;
+
+    /// Retry a cancelled or failed session, which starts a new one. Called by
+    /// [`crate::application::indexing_service::retry_session`].
+    fn retry_session(&self, session_id: &SessionId) -> Result<SessionId, PortError>;
+
+    /// Read one session. Called by
+    /// [`crate::application::indexing_service::get_session_status`].
+    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession>;
+
+    /// Read every session. Called by
+    /// [`crate::application::indexing_service::list_sessions`].
+    fn list_sessions(&self) -> Vec<IndexingSession>;
+
+    /// Read the non-terminal sessions. Called by
+    /// [`crate::application::indexing_service::list_active_sessions`].
+    fn list_active_sessions(&self) -> Vec<IndexingSession>;
+}
+
+/// Resolves a workspace root and turns it into an opened workspace.
+///
+/// Two methods, and the split is behavioural rather than cosmetic: the
+/// application must know the canonical root *before* it discovers anything, so
+/// re-opening an already open workspace returns the registered one without
+/// re-running the filesystem walk and manifest detection that opening it the
+/// first time performed. Resolving and opening were one call for the old
+/// application, which is why its dedup used to run after the discovery.
+pub trait WorkspaceDiscovery: Send + Sync {
+    /// Resolve `root_path` to the canonical root of the workspace that would be
+    /// opened for it, without discovering anything. Called by
+    /// [`crate::application::workspace_service::open_workspace`], which compares
+    /// the result against the registered roots.
+    ///
+    /// Validation belongs here: a root that cannot be opened fails here with the
+    /// same message the open reports, so a caller never gets a canonical root for
+    /// a path [`Self::open_workspace`] would reject. Canonical, not raw, is the
+    /// point — a relative path, a symlink or a trailing separator must resolve to
+    /// the root the registry already holds.
+    fn resolve_root(&self, root_path: PathBuf) -> Result<PathBuf, PortError>;
+
+    /// Open the canonical `root_path` as a workspace with its projects
+    /// discovered. Called by
+    /// [`crate::application::workspace_service::open_workspace`] only when the
+    /// root is not registered yet.
+    ///
+    /// The returned workspace owns its projects: the application stores it as-is
+    /// and never asks the adapter about it again.
+    fn open_workspace(&self, root_path: PathBuf) -> Result<Workspace, PortError>;
+}
+
+/// Reads and writes the project configuration stored under a workspace root.
+///
+/// The two methods cover everything the application reads today: the ignore rules
+/// it returns to the caller and writes back. The `language_overrides` that sit
+/// beside them in the same file are never interpreted here — the application read
+/// them only to hand them back — so the adapter preserves them and this port does
+/// not expose a type the application would have to depend on to name them.
+pub trait ProjectConfigStore: Send + Sync {
+    /// Load the ignore rules of the project configuration; a missing file means
+    /// defaults. Called by
+    /// [`crate::application::config_service::get_project_config`].
+    fn load(&self, workspace_root: &Path) -> Result<IgnoreConfig, PortError>;
+
+    /// Write the ignore rules, preserving the rest of the stored configuration.
+    /// Called by [`crate::application::config_service::save_project_config`].
+    fn save(&self, workspace_root: &Path, config: IgnoreConfig) -> Result<(), PortError>;
+}

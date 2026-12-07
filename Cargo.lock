@@ -52,9 +52,7 @@ name = "architecture-application"
 version = "0.1.0"
 dependencies = [
  "architecture-domain",
- "architecture-infrastructure",
  "architecture-models",
- "tempfile",
 ]
 
 [[package]]
