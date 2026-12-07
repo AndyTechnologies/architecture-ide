@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 architecture-domain = { path = "../architecture-domain" }
-architecture-models = { path = "../architecture-models" }
 # `architecture-infrastructure` is deliberately absent: application declares the
 # ports and the host's composition root (`apps/desktop/src-tauri/src/composition.rs`)
 # selects the adapters. The temporary edge F1.6 introduced so the move of the
