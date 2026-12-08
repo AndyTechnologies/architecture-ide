@@ -1,103 +1,88 @@
 # Contribuir a architecture-ide
 
-Estas son las obligaciones del repositorio, no recomendaciones. Cada una lleva la razón que la
-produjo.
+Este documento es el contrato de la contribución: lo que asume quien contribuye, lo que puede esperar
+a cambio y lo que se rechaza. No recorre el repositorio ni informa su estado: un contrato que depende
+del estado de otro documento caduca cuando ese documento cambia, y uno que miente es peor que uno
+corto, porque cada frase de acá tiene que seguir siendo cierta cuando todo lo demás se reescriba.
 
-## 1. Propuesta antes de implementar
+**El flujo no se repite acá.** Declarar el issue, señalar que se empieza, una rama por issue, un PR
+por issue, el trabajo no declarado, las etiquetas, los dueños y las plantillas son de
+`docs/WAY-OF-WORKING.md`; acá queda solo lo que ese flujo no decide.
 
-El flujo —declarar el issue, acordar el diseño ahí, escribir la propuesta, aprobarla en su PR y recién
-entonces implementar— es de `docs/WAY-OF-WORKING.md` (§1, §3 y §6). Acá queda lo que ese documento no
-puede decidir: qué artefacto toma una propuesta en este repositorio.
+## 1. Una propuesta es un artefacto con estado propio, no un pull request
 
-**Un diseño** es un RFC en `docs/rfc/` que sigue la serie existente y tiene su lugar asignado en
-`docs/rfc/RFC-SERIES-MAP.md` §3. **Una decisión** es un ADR en `docs/bible/decisions/` con su fila en
-`docs/bible/DECISIONS.md`, cuyo `## Change policy` fija quién aprueba y quién autoriza cambiar una
-decisión ya aceptada; para los RFC, quién aprueba qué está en
-`docs/rfc/RFC-002-canonical-ir.md` §14.4.
+El flujo exige una propuesta escrita y aprobada antes de implementar; falta decidir qué la vuelve
+autoritativa.
 
-**Una propuesta no es una licencia para implementar.** Manda el estado del documento, no el pull
-request que lo abre ni la frase "as discussed": `RFC-002` dice en su cabecera que está `Proposed` y
-que no autoriza implementación, `RFC-006` está `Proposed` sin área asignada, y `RFC-001` está
-`Accepted` solo para F1–F7 —el alcance que corre hoy en el árbol— y no autoriza F8–F12. Que el código
-exista no aprobó nada: la aceptación es un acto del dueño posterior al código, con el registro de cómo
-se llegó ahí —y de los cinco puntos donde esa cadena es delgada— en el §13 del RFC. Las deudas con
-nombre están en `AGENTS.md` §5, puntos 4 y 5.
+- **Un diseño** es un RFC en `docs/rfc/` con su área asignada en `docs/rfc/RFC-SERIES-MAP.md`, que es
+  el índice de la serie: ahí se lee qué área decide cada documento, qué no puede decidir y quién la
+  aprueba.
+- **Una decisión** es un ADR en `docs/bible/decisions/` con su fila en `docs/bible/DECISIONS.md`, que
+  es el registro de decisiones y su política de cambio.
 
-La razón es este repositorio: una serie de RFCs con propiedad por área
-(`docs/rfc/RFC-SERIES-MAP.md` §3), un IR todavía en diseño (`docs/rfc/RFC-002-canonical-ir.md`) y una
-tesis de determinismo que el contrato tiene que sostener. El código que llega antes que su diseño
-obliga al diseño a parecerse al código, y desde ese momento el documento deja de ser la decisión y
-pasa a ser su descripción.
+**El estado vive en la cabecera del propio documento.** Se lee el campo de estado del artefacto y nada
+más: la conversación que lo rodea, el issue donde se discutió y el código que ya existe no dicen si
+está autorizado. **Un pull request mergeado no es un documento aceptado**: son dos actos distintos, con
+dueños distintos, y el segundo puede llegar después del primero o no llegar nunca. "Como acordamos" no
+autoriza nada.
 
-## 2. Sync de Engram antes de abrir un pull request
+La razón es este repositorio: el código que llega antes que su diseño obliga al diseño a parecerse al
+código, y desde ese momento el documento deja de ser la decisión y pasa a ser su descripción. Un
+repositorio que deriva su autoridad de lo que ya está en el árbol no puede rechazar nada.
 
-Cuándo se sincroniza —`engram sync --import` después de `git pull`, `engram sync` antes de abrir el
-PR— está en `docs/WAY-OF-WORKING.md` §5. Acá queda lo que ese documento no decide: **el store no se
-versiona**. `.engram/` está en `.gitignore`, el store local es de cada persona y no viaja dentro de
-los commits. Las mecánicas —qué escribe `engram sync`, el checklist del PR y las reglas de
-privacidad— son de `docs/ENGRAM.md`.
+## 2. Cuando tu propuesta contradice algo ya aceptado
 
-La razón: la memoria se sincroniza entre las personas, no se commitea, porque lo que se commitea deja
-estado de runtime en el diff y en la historia de Git. Un pull request sin el sync llega a revisión sin
-el contexto en el que se tomó la decisión.
+No se resuelve escribiendo el diseño nuevo como si lo anterior no existiera: se resuelve nombrando el
+conflicto. El mecanismo está documentado en `docs/rfc/RFC-SERIES-MAP.md`, en la sección de revisión y
+aprobación, y consiste en una entrada explícita que nombra el documento de arriba, la sección, la
+afirmación exacta que se contradice, el reemplazo propuesto y la consecuencia sobre lo ya aceptado.
+
+El invariante que no se negocia: **una decisión aceptada no se retro-edita.** No se reescribe en su
+lugar, no se parafrasea para que diga lo nuevo, no se sobrescribe en silencio: la enmienda o la
+sustitución las hace su dueño, y mientras no las haga, la decisión sigue diciendo lo que decía. Para
+el registro de decisiones, esa autoridad es su política de cambio, en `docs/bible/DECISIONS.md`.
+
+La razón: una decisión que cualquiera puede editar desde abajo no decide nada, y el próximo lector no
+distingue lo aprobado de lo que alguien quiso que se hubiera aprobado.
 
 ## 3. El contrato es de este repositorio
 
-`proto/architecture/v1/` es la única fuente de verdad del contrato de negocio. Un contrato
-externo se analiza, no se adopta: si cubre algo que el nuestro no cubre, eso se convierte en una
-propuesta acá, con nuestros nombres y nuestra forma. Un `.proto` ajeno no entra como base, aunque
-sea más completo.
+`proto/architecture/v1/` es la única fuente de verdad del contrato de negocio. Un contrato externo se
+analiza, no se adopta: si cubre algo que el nuestro no cubre, eso se convierte en una propuesta acá,
+con nuestros nombres y nuestra forma, aunque el de afuera sea más completo. Una segunda definición crea
+dos verdades y ninguna es la de este repositorio.
 
-Dos reglas del contrato no se negocian:
+Tres reglas no se negocian: el contrato cruza el proceso y el determinismo se verifica sobre bytes.
 
-- **Un valor que necesita orden no se declara como `map` de protobuf.** `MetadataMap` es un
-  mensaje de entradas repetidas, no `map<string, MetadataValue>`, porque un `map` serializa en
-  orden indeterminado y el contrato de determinismo exige que metadatos iguales produzcan bytes
-  iguales.
-- **El código generado no se edita a mano.** El Rust se genera en cada build desde `proto/` y no
-  se commitea; el TypeScript de `src/lib/grpc/generated/` se regenera con `bun run proto:gen`, así
-  que una edición manual ahí la sobrescribe la próxima corrida.
+- **Un valor que necesita orden no se declara como `map` de protobuf.** Un `map` serializa en orden
+  indeterminado; un mensaje de entradas repetidas, ordenado por clave, produce los mismos bytes para
+  los mismos datos. `MetadataMap` está escrito así, y cambiarlo por un `map` rompe la tesis del
+  proyecto, no una convención de estilo.
+- **El código generado no se edita a mano.** El Rust lo produce el build desde los `.proto` y no se
+  commitea; el TypeScript de `src/lib/grpc/generated/` lo regenera el comando de generación y sí se
+  commitea. Una edición manual pasa el build local y desaparece en la corrida siguiente, así que el
+  diff que sobrevive es el correcto y el que se pierde era el que se veía bien.
+- **Los `.proto` son la única fuente.** El cambio de contrato es un cambio de `.proto` primero y un
+  diff generado después; nunca al revés.
 
-La razón: el contrato es la superficie que cruza el proceso. Una segunda definición, aunque sea
-correcta, crea dos verdades y ninguna es la del repositorio. Las reglas completas —numeración de
-campos que no se reutiliza, enums con centinela `*_UNSPECIFIED`, tipos well-known para instantes y
-ausencia explícita con `optional`— están en `proto/README.md`.
+Las reglas de forma del contrato —numeración de campos que no se reutiliza, centinelas de enum, tipos
+well-known para instantes, ausencia explícita— y los comandos de generación están en `proto/README.md`.
 
-## 4. El motor no depende del frontend
+## 4. El motor no depende del consumidor
 
-El producto es el motor; la interfaz es un consumidor entre varios posibles. La razón y el alcance
-están en `docs/PRODUCT_BOUNDARY.md`.
+El producto es el motor; la interfaz es un consumidor entre varios posibles. Qué es reemplazable, qué
+no y qué preguntas siguen abiertas está en `docs/PRODUCT_BOUNDARY.md`.
 
-La regla dura: un cambio que haga que la capa de aplicación, el dominio o el contrato dependan de
-un frontend concreto se rechaza al verlo. Hoy el único manifiesto que declara `tauri` es
-`apps/desktop/src-tauri/Cargo.toml` (ADR-031, decisión 3), y el gate
-`cargo tree -p architecture-domain -i tauri` no lista ningún árbol: termina con el error
-`package ID specification 'tauri' did not match any packages` y exit 1, que es la misma prueba por
-el otro lado —`tauri` no está en el grafo de compilación del dominio— y no un gate roto.
+La regla dura: **un cambio que haga que el dominio, la capa de aplicación o el contrato dependan de un
+frontend concreto se rechaza al verlo.** No es preferencia de estilo: es la condición para que cambiar
+de cliente no sea reescribir el motor, y un borde que nadie ejecuta es una intención. Los bordes se
+prueban con los gates de grafo de crates que enumera la sección de verificación de `AGENTS.md`, que es
+la única lista de esa prueba.
 
-Estado de hoy, en la misma dirección: el transporte de negocio ya es gRPC y corre en el host
-(F6/F7), pero el WebView todavía no lo consume (F8) y el canal IPC del host sigue llevando 12
-comandos de negocio en ventana de deprecación más la demo de estadísticas. El gate estático que los
-retira es F9 (`docs/rfc/RFC-001-refactor-grpc.md` §11).
+## 5. Verificación antes de pedir revisión
 
-## 5. Unidades de revisión
-
-Un pull request ronda las 400 líneas cambiadas y cubre un solo asunto. Los tests y la
-documentación viajan con el comportamiento: no se dejan para el pull request siguiente.
-
-Un refactor que mezcla un renombre, una capacidad nueva y un cambio de autoridad se divide. Si una
-unidad de revisión pasa de largo ese tamaño, se dice en el documento de la tarea y se explica por
-qué, como hace `odd/tasks/phase-01-workspace-discovery.md` con dos de sus slices.
-
-La razón es el revisor: tiene que poder sostener el ramal entero en la cabeza para revisarlo con
-evidencia y no con confianza. Un pull request de 2000 líneas no es una cortesía con su tiempo, es
-una demanda de revisión superficial.
-
-## 6. Verificación antes de pedir revisión
-
-El repositorio no tiene CI: no existe archivo de workflow, así que ningún gate se ejecuta solo
-(RFC-001, hallazgo H15). Los gates se corren desde la raíz del repositorio antes de pedir
-revisión:
+Los gates se corren desde la raíz del repositorio antes de pedir revisión, y se reportan con su
+resultado observado:
 
 ```bash
 cargo test --workspace
@@ -109,57 +94,57 @@ bun run typecheck
 bun run lint
 ```
 
-La generación de proto se verifica aparte: `bun run proto:gen` dos veces, y la segunda corrida
-tiene que dejar limpio `git diff --exit-code -- src/lib/grpc/generated`, porque esa salida está
-commiteada y el build del frontend no depende de tener `protoc` instalado. Del lado de Rust el
-código generado no se commitea: lo produce el build, y el comando que lo demuestra es
-`cargo build -p architecture-transport-grpc`, que genera desde `proto/` (y por eso necesita `protoc`).
+La generación del contrato se verifica aparte, porque el código generado también es parte del cambio:
+`bun run proto:gen` dos veces y la segunda corrida tiene que dejar limpio
+`git diff --exit-code -- src/lib/grpc/generated`, porque esa salida está commiteada. Del lado de Rust,
+el generado no se commitea: lo produce el build, y el comando que lo prueba es
+`cargo build -p architecture-transport-grpc`, que necesita `protoc`.
 
-Los gates del grafo de crates —los `cargo tree` que prueban cada borde y cada borde prohibido— son
-los de `AGENTS.md` §6; este documento no fija una segunda lista.
+**La verificación es tuya antes del primer push.** Si el repositorio automatiza gates, es una segunda
+opinión sobre lo que ya corriste, no el primer lugar donde te enterás de que algo no compila. Y una
+corrida parcial no es el gate completo: un subagente usa `-p <crate>` y reporta qué corrió; el gate del
+workspace lo corre quien integra.
 
-Un subagente o una corrida parcial nunca ejecuta los comandos cargo de todo el workspace: usa
-`-p <crate>` y reporta exactamente lo que corrió y con qué resultado. La razón es que una corrida
-parcial no ve el workspace, así que su verde no es evidencia del gate completo; el gate completo lo
-corre quien integra, y es el único que puede afirmarlo.
+## 6. Unidades de revisión
+
+Un pull request ronda las 400 líneas cambiadas y cubre un solo asunto; un refactor que mezcla renombre,
+capacidad nueva y cambio de autoridad se divide. Los tests y la documentación viajan con el
+comportamiento. Si una unidad pasa de largo el tamaño, se dice en la tarea y se explica por qué.
+
+La razón es el revisor: tiene que sostener el ramal entero en la cabeza para revisarlo con evidencia y
+no con confianza. Dos mil líneas no son cortesía con su tiempo, son una demanda de revisión superficial.
 
 ## 7. Cómo se registra el trabajo
 
 El trabajo se registra en `odd/tasks/<feature>.md`, con la forma que ya tienen los documentos que
-están ahí:
-
-- `## Specs` — las especificaciones numeradas (S1, S2, …), citando el pedido verbatim cuando
-  corresponde.
-- `## Tasks` — las tareas numeradas, cada una apuntando a la spec que satisface.
-- `## Log` — una entrada por avance, con los comandos exactos y el resultado observado.
-- **El commit que sostiene cada tarea, como evidencia.** `odd/tasks/phase-01-workspace-discovery.md`
-  lo registra en su tabla `## Delivery slices` (commit, alcance y líneas de cada slice) y en el
-  `Commit: see Log` de su primera tarea.
+están ahí: `## Specs` con las especificaciones numeradas y el pedido verbatim cuando corresponde,
+`## Tasks` con las tareas numeradas apuntando a la spec que cumplen, y `## Log` con una entrada por
+avance, los comandos exactos y el resultado observado. **El commit que sostiene cada tarea es evidencia
+y se registra ahí**: qué commit, qué alcance y cuántas líneas. Un log sin commits es una narración.
 
 La razón: sin el registro, la revisión tiene que reconstruir por qué el cambio es el que es. El log
-es lo que permite leer una decisión sin la sesión que la produjo, y lo que hace verificable la
-frase "esto ya está hecho".
+permite leer una decisión sin la sesión que la produjo y hace verificable la frase "esto ya está
+hecho".
 
-## Dónde vive la autoridad
+## 8. Cuando el contrato no se cumple
 
-Este orden es el mismo de `AGENTS.md` §2; si una lectura de los dos no coincide, manda el de
-`AGENTS.md` §2 y esta tabla se corrige.
+Un pull request que salta la propuesta, o mezcla asuntos, o llega sin verificar, **se pide cambiar; no
+se mergea con una nota**. Eso no es una sanción, es la revisión funcionando: el revisor puede devolver
+el cambio, pedir el issue o el gate que falta, o pedir que el diseño se separe de la implementación.
 
-| Ruta | Qué manda |
-| --- | --- |
-| `proto/` | el contrato de negocio |
-| `docs/rfc/` | la serie de diseño: `docs/rfc/RFC-001-refactor-grpc.md` y `docs/rfc/f0.2/` para el transporte y las capas; `docs/rfc/RFC-002-canonical-ir.md` para el IR. RFC-003 (frontends de lenguaje), RFC-004 (análisis) y RFC-005 (proyecciones) tienen área asignada en `docs/rfc/RFC-SERIES-MAP.md` §3 y todavía no tienen documento; `docs/rfc/RFC-006-consumer-agnostic-contract.md` existe como `Proposed` y su área todavía no está asignada. |
-| `docs/bible/DECISIONS.md` + `docs/bible/decisions/` | el registro de decisiones. Desde ADR-030 el archivo y su fila comparten identificador; los archivos `ADR-001`..`ADR-007` usan una numeración propia que no coincide con las filas del registro que llevan esos mismos números, así que se cita la ruta del archivo. |
-| `odd/tasks/` | el registro de trabajo: `## Specs`, `## Tasks` y `## Log`, con los comandos exactos y lo medido |
-| `CONTRIBUTING.md` | las siete obligaciones, los gates y la forma de registrar el trabajo |
-| `docs/PRODUCT_BOUNDARY.md` | la frontera motor/consumidor y sus preguntas abiertas |
-| `docs/WAY-OF-WORKING.md` | el flujo —issue declarado, consenso, una rama por issue, el PR que lo cierra— como **proceso, no arquitectura**; las mecánicas del store son de `docs/ENGRAM.md`. |
-| `docs/bible/ROADMAP.md` | solo las fases de producto y la definición de release, que el resto no decide (`docs/rfc/RFC-SERIES-MAP.md` §6). No manda sobre el contrato ni sobre la arquitectura. |
+La razón: un merge con una nota deja en la historia un cambio que el contrato no autorizaba, y desde
+ahí el contrato describe lo que se toleró. La única forma de que una obligación siga siendo una
+obligación es que su incumplimiento tenga una consecuencia observable.
 
-El flujo no se reescribe acá: manda `docs/WAY-OF-WORKING.md` (issue, consenso, rama, PR), que la
-tabla lista como proceso, no como arquitectura. `docs/ENGRAM.md` fija las mecánicas del store y no
-tiene fila: por la misma razón, es proceso, igual que en `AGENTS.md` §2.
+## 9. Qué no decide este documento
 
-Todo lo demás es referencia sin autoridad. `docs/codegraph-vendored-subset.md` es un estudio de
-diseño que no se adoptó, y `docs/ARCHITECTURE.md` describe el layout previo al split en crates. Se
-leen, no se citan como decisión.
+Si una de estas preguntas aparece en una revisión, se responde con el documento que la posee: este no
+la responde ni la duplica, porque una segunda respuesta es una segunda verdad.
+
+- **El contexto del proyecto, la arquitectura y el estado actual**: `README.md` y `AGENTS.md`.
+- **Qué área de diseño decide qué, y quién la aprueba**: `docs/rfc/RFC-SERIES-MAP.md`.
+- **El estado de cada decisión y quién la cambia**: `docs/bible/DECISIONS.md` y
+  `docs/bible/decisions/`; las fases de producto y el release, `docs/bible/ROADMAP.md`.
+- **La mecánica del contrato**: `proto/README.md`.
+- **La frontera motor/consumidor y sus preguntas abiertas**: `docs/PRODUCT_BOUNDARY.md`.
+- **El flujo de trabajo**: `docs/WAY-OF-WORKING.md`; la mecánica del store, `docs/ENGRAM.md`.
