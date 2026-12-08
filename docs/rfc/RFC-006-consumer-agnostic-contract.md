@@ -1,16 +1,18 @@
 # RFC-006 — A consumer-agnostic contract
 
-**Status: Proposed. This document does not authorize implementation.** It records what the
-published contract would have to say so that a consumer that is not the current desktop
-application can use the engine, and it fixes the shape of that proposal — not a single `.proto`
-file changes until it is approved.
+**Status: Proposed — the seven questions of §10 are answered as of 2026-12-07.** Acceptance of the
+design is requested in the pull request that carries this change. Merging it authorizes the
+contract changes this document describes and **not** their implementation, which is tracked
+separately in issue #32. The document records what the published contract would have to say so
+that a consumer that is not the current desktop application can use the engine, and it fixes the
+shape of that proposal — not a single `.proto` file changes until the pull request is merged.
 
 ## 1. Metadata
 
 | Field | Value |
 | --- | --- |
-| Document | RFC-006, revision 1 |
-| Status | Proposed — no `.proto` change is approved by this document |
+| Document | RFC-006, revision 2 |
+| Status | **Proposed** — the seven questions of §10 are answered as of 2026-12-07; acceptance of the design is requested in the pull request that carries this change, and merging it authorizes the contract changes described here but **not** their implementation, which is tracked separately in issue #32 |
 | Date | 2026-12-07 |
 | Reference commit | `63602fc`, branch `docs/contribution-rules` — the audited code is unchanged from `6763ee6`: `git diff --name-only 6763ee6..63602fc -- crates proto apps` is empty, and the later commit adds only `AGENTS.md`, `CONTRIBUTING.md`, `docs/PRODUCT_BOUNDARY.md` and two `README.md` lines |
 | Contract audited | `proto/architecture/v1/{common,config,indexing,workspace}.proto` (four files, no `graph.proto`) |
@@ -79,6 +81,13 @@ authorization — said plainly because a sibling RFC can be accepted for what it
 this one cannot; a reader should not assume so. If the taxonomy later grows past the envelope into
 per-operation error catalogs or retry policy, it gets its own RFC then, as an extension of this one
 rather than a split of the same shape.
+
+> **Amended — 2026-12-07 (§10).** The record above describes the merge that created this document.
+> With all seven questions of §10 answered, the status block states the current rule: merging the
+> pull request that carries §10 authorizes the contract changes described here and **not** their
+> implementation, which is tracked separately in issue #32. "Does not authorize implementation" is
+> unchanged, the registration of `C-5` exists as of revision 2, and the status stays `Proposed`
+> until acceptance.
 
 ## 2. Context and problem
 
@@ -187,6 +196,10 @@ proposal-level: they fix a shape and a vocabulary, and they are not a `.proto` f
   `adapter_id`, and — under RFC-002 §8.4 — producer id and version. The contract carries the
   evidence record RFC-002 §8.4 defines, not today's optional-only version.
 
+  > **Answered — `Q-6` (§10.6):** the contract does **not** pre-empt RFC-002 §8.4. It carries the
+  > record shape that exists today and is extended when §8.4 lands, so the sentence above is the
+  > target and not this contract's commitment. `SL-1` publishes today's optional-only shape.
+
 Two ordering rules, both already true in the domain and both load-bearing on the wire: nodes are
 ordered by `NodeId` and edges by `EdgeId` (`graph_repository.rs:324-327`), and a `BTreeMap` is the
 storage (`graph.rs:22, 24`). A client may rely on that order instead of sorting, and the
@@ -251,6 +264,10 @@ structural rather than missing data.
   classifications is a decision this document deliberately does not make (§10, Q-3), because it
   interacts with RFC-003's per-language capability descriptors (a language frontend adds skip
   reasons, and `RFC-SERIES-MAP.md` §3 gives RFC-003 that area).
+
+  > **Answered — `Q-3` (§10.3):** the wire carries **both**, the classification and a typed reason.
+  > The initial reason vocabulary is the five codes the pipeline emits today (listed above), and
+  > RFC-003 extends it through its capability descriptors.
 - **The retention caveat, stated once.** The decision is computed *during a run* and is not
   retained: the coordinator keeps `file_entries` in the run, derives the snapshot, verifies it and
   then keeps only `snapshot.id` on the session (`indexing_coordinator.rs:536-545, 612-627, 641`).
@@ -317,6 +334,9 @@ contract states that de-duplication holds *within a bounded window the server do
 forever, because unbounded retention of request ids is a memory leak in a process that has no
 persistence (§8). A request id seen with a *different* request is a refusal, not a silent reuse —
 that refusal is `E-1`'s entry in the taxonomy of §6.
+
+> **Answered — `Q-4` (§10.4):** the bound is a server setting, configurable per client, with a
+> default of 30 seconds and an accepted range of 10 to 60 seconds.
 
 ### 5.2 `E-2` — a content-derived revision
 
@@ -489,6 +509,10 @@ which refusal codes exist, which family maps to which, and how a refusal carries
 detail — is not designed here (§10, Q-1), because it is the piece that cannot be corrected cheaply
 after it ships, and it deserves its own review pass with the families above in front of it.
 
+> **Answered — `Q-1` (§10.1):** the catalog is a shared `ErrorDetail` with the fields common to
+> every family plus a typed `oneof family`, and a **string** `code`. Decided 2026-12-07, in the
+> second pass over this section that this paragraph asked for.
+
 ### 6.4 Retryability is part of the contract
 
 A headless consumer retries automatically: a CI job, an agent loop or a second-language client has
@@ -566,6 +590,11 @@ The response is the same `Graph`-shaped answer `S-1` returns, plus its revision.
 response type: a consumer's question ("what does the engine see in this text?") is answered with the
 same vocabulary whatever the source was, which is the whole point of `D-CA-1`.
 
+> **Answered — `Q-7` (§10.7):** that single answer shape holds when the buffer corresponds to a real
+> file in a project. An unsaved file with no place in a project gets the typed refusal of §6
+> instead of a `Graph` whose fields are all empty, so a physical file to index against is a
+> precondition of a valid buffer answer.
+
 Two fields are deliberately absent. `size` and `modified` are attributes of a file, not of content;
 `SnapshotFileEntry` carries them as metadata that does not enter identity (`snapshot.rs:20-32` and
 its doc comment "Size, timestamps, language, parse state and skip reason are metadata and never
@@ -637,6 +666,9 @@ cache reuse, wrong for a fact scoped to one workspace. Keeping it makes `E-2` co
 workspace and useless *across* workspaces. Both are defensible and the choice belongs to RFC-002's
 owner; it is recorded as Q-2 (§10) rather than decided here, because a wrong answer either forks the
 fact scope or loses the reuse.
+
+> **Answered — `Q-2` (§10.2):** RFC-002's owner decided **workspace-scoped**. Cross-workspace
+> comparison is done on the content digest, which is global, and not on the snapshot identity.
 
 ## 8. What does not enter this document
 
@@ -762,53 +794,279 @@ round-trip test per new message in the existing style
 clients yields one revision"; `SL-4` is verifiable only once RFC-005 defines what a client is
 holding.
 
-## 10. Open questions
+The two `§10` dependencies named above are resolved, so neither slice waits on a question any more:
+`SL-2`'s taxonomy (§6.3, `Q-1`) is written in §10.1, and `SL-3`'s gate (`Q-2`) is decided in §10.2,
+which leaves `SL-3` gated on RFC-002's identity-scheme version (§7.2) rather than on an open answer.
 
-Things this document deliberately does not decide. Each names its owner, so an open question is a
-routing decision and not a gap.
+## 10. The seven questions, answered
 
-**Q-1 — The refusal catalog, and what a structured refusal looks like on the wire.** §6.3 names
-six error families, 23 variants and 8 emitted codes, and states the constraint (stable, additive,
-versioned). It does not choose the vocabulary: which refusal codes exist, how a code carries its
-structured detail (a `oneof` per family, a shared detail message, a typed payload beside the code),
-and which family maps to which code. **Owner:** this contract, in a second pass over §6, before
-`SL-2` is implemented. It is deliberately the hardest question here and the one most expensive to
-correct after shipping.
+This section used to be the list of things the document deliberately did not decide. On
+**2026-12-07** the owner answered all seven, and the section records the answers instead of the
+questions. Each subsection keeps its question as the heading, so a reader can still find what was
+asked, states the decision in one sentence, and then gives the reasons it was taken. The reasons
+are part of the record: a later reader who wants to reopen one of these has to answer them, and
+disagreeing with the sentence is not enough.
 
-**Q-2 — Is a snapshot identity workspace-scoped for a buffer?** §7.3. Keeping the workspace makes a
-revision correct within a workspace and unusable across them; dropping it makes the same text share
-one revision and forks the fact scope RFC-002 §8.7 defines. **Owner:** RFC-002.
+Two of the seven were never this contract's to decide. `Q-2` belongs to RFC-002's owner (§7.3) and
+`Q-6` to RFC-002's §8.4 landing order (§4.1); they are answered all the same, and §10.2 and §10.6
+say by whom.
 
-**Q-3 — The typed skip reason.** §4.4. `FileClassification` has nine values, the pipeline emits five
-reason codes, and `skip_reason` is free text today. Whether the wire carries the classification, a
-separate reason enum, or both — and whether a language frontend adds reasons — is a vocabulary
-question that meets RFC-003's capability descriptors. **Owner:** this contract plus RFC-003.
+Nothing here moves §1.2's three decisions, the six scenarios of §4 or the four slices of §9. What it
+moves is that `SL-2` and `SL-3` stop waiting on an answer (§9), and that the refusal shape of §6 is
+no longer described as undesigned.
 
-**Q-4 — How long a `request_id` is remembered.** §5.1 makes replay bounded but does not choose the
-bound, because the bound is a retention policy and nothing is persisted today. A short window is
-cheap and useless for a client that retried after a long timeout; a long one is a memory
-obligation in a process with no store. **Owner:** `SL-2`, with the number stated in the contract
-and justified by the client timeout budget rather than by convenience.
+### 10.1 `Q-1` — the refusal catalog, and what a structured refusal looks like on the wire
 
-**Q-5 — Is a revision acceptable as the *only* concurrency token?** `E-2` compares revisions and
-nothing else, so two clients can both read revision R, both compute, and both submit — the second
-write wins silently. `GraphRepositoryError::AlreadyExists`/`NotFound` catch element-level conflicts
-(`graph_repository.rs:154-160`), not "the graph moved under you". Whether a submit carries an
-"expected revision" that the server refuses to violate is a write-path question, and this document
-proposes no write operations at all. **Owner:** the first write operation, not this RFC.
+**Decision: the refusal carries a `code`, a human `message` and a structured `ErrorDetail`, and
+`ErrorDetail` holds the fields common to every error family plus a `oneof family` with one message
+per family; the `code` is a string.**
 
-**Q-6 — Does the contract carry the evidence record RFC-002 §8.4 defines, or today's?** §4.1 states
-the target (`producer` id and version, mode, rule id for derived relations) while the domain has
-`EvidenceRef` with optional `adapter_id` and `context` (`node.rs:202-213`). RFC-002 owns the record;
-this contract can only carry what exists. Publishing today's optional-only shape and extending it
-later is additive and safe, but it means two shape changes in the graph message's life. **Owner:**
-RFC-002's §8.4 landing order.
+Proposal-level shape, no field numbers, in §7.1's convention — this is not a `.proto` file:
 
-**Q-7 — Does a buffer answer include a `Graph` at all, or a per-source subgraph?** §7.1 returns the
-same shape as `S-1` on the grounds that one vocabulary is worth more than one perfect answer. A
-buffer has no project, no package and no manifests, so most `GraphNode` fields are empty and the
-consumer learns nothing from them. Whether a second, narrower shape is justified — and whether it
-would be a projection (RFC-005's) or a distinct message — is deliberately open. **Owner:** `SL-3`.
+```text
+ErrorDetail                    // grows from common.proto:67-70 (`ErrorCode code = 1`, `string message = 2`)
+  code: string                 // the wire vocabulary; §10.1 says why it is not an enum
+  message: string              // the human line; constants, as error_mapping.rs:89-102 already does
+  retryable: bool              // §6.4: a per-refusal property, not a client-side guess from a status
+  request_id: string           // `E-1` (§5.1): what makes a retry identifiable instead of new
+  documentation_url: string
+  oneof family                 // one message per family of §6.3's table
+    workspace | session | graph | identity | configuration | adapter
+```
+
+**The reasons, in the order the question raised them.**
+
+1. **A shared `ErrorDetail` is one stable extension point; a `oneof` of families at the root is
+   not.** With the families at the root of the error, every transversal field — the retry hint of
+   §6.4, the request id of `E-1`, a documentation link — is either duplicated inside each family
+   message or grown onto the root until the root is a second catalog. `ErrorDetail` holds them
+   once, and a family message holds only what belongs to that family.
+2. **A new family is a new field in the `oneof`, which is additive and wire-compatible.** An older
+   client ignores a member it does not know and still decodes `code` and `message`, so it can still
+   report something useful and still forward it. That is the property the field-numbering policy
+   already relies on (`proto/README.md:101-115`) and the reason §3's fourth consequence calls the
+   wire vocabulary part of the contract.
+3. **`google.protobuf.Any` was rejected because it destroys typing in generated clients.**
+   `ts-proto` emits `Any`, so a TypeScript consumer receives an opaque blob and loses the
+   discriminated union it needs in order to branch — exactly the structure §6.2 shows the current
+   contract destroying at the port and then at the transport.
+4. **`repeated KeyValue` was rejected because it gives back untyped strings.** A pair list is the
+   same defect `Q-3` is fixing elsewhere (§4.4): the values are present and nothing says what they
+   mean, so the consumer is back to parsing free text — §6.2's hole in a new field.
+5. **The `code` is a string, not an enum, deliberately.** An unknown enum value arrives at the
+   client as `UNRECOGNIZED`, and a client cannot even display that; an unknown string code can be
+   shown, logged and forwarded, which is what a consumer of a newer server needs. The vocabulary is
+   therefore stable **by convention and by test, not by the compiler**. The precedent is in this
+   repository and is named for the same reason: `EdgeKind::canonical_token()` returns a string
+   frozen by `test_edge_kind_canonical_tokens` and `test_edge_kind_canonical_tokens_are_distinct`
+   (`crates/architecture-domain/src/architecture/edge.rs:28-45`, `:238-262`), and
+   `NodeKind::canonical_token()` does the same (`node.rs:25-42`, tests at `:330-345`). In both cases
+   the wire meaning is a token fixed by a test, because the compiler cannot freeze a vocabulary and
+   a variant rename must not move an identity.
+
+**The 23 variants and the wire vocabulary are two different sets, and they stay two.** §6.3 counts
+six error families, 23 variants and 8 codes actually emitted (`error_mapping.rs:38-47`). The catalog
+does not publish 23 codes. The internal variants stay internal; the **wire vocabulary is the small
+stable set** — one `code` per client action — and the structure a variant carries goes in that
+family's message instead of into the code. The field stops being an enum, but the vocabulary does
+not change wording: the initial strings are the tokens that reach the wire today, spelled as the
+`error-code` metadata entry already spells them (`error_mapping.rs:29`), which the proto comment
+already calls "one fact, not two" (`common.proto:19-29`).
+
+**What still binds, from §6.3 and C-4.** The catalog is stable, additive and versioned like any
+message: a code is never reused with a new meaning, a new meaning gets a new code, and a new family
+gets a new `oneof` field. C-4's second criterion is met by the shape above: the detail carries
+**identifiers and counts**, plus the retry property §6.4 requires, never text copied from an
+adapter (`error_mapping.rs:7-16`). C-4's first criterion — that the refused case be structurally
+visible and not a member a client may ignore — is a constraint on where §6.1 places the payload in
+every response (§5.3 makes that placement uniform), not something the catalog's shape decides.
+
+**Owner:** this contract. Answered 2026-12-07, in the second pass over §6 that §6.3 asked for;
+`SL-2` implements the result (§9).
+
+### 10.2 `Q-2` — is a snapshot identity workspace-scoped for a buffer?
+
+**Decision: a snapshot identity is workspace-scoped.** Cross-workspace comparison is done on the
+**content digest**, which is global, and not on the snapshot identity. Decided by RFC-002's owner,
+the owner §7.3 routed the question to.
+
+**The reasons.**
+
+1. **The snapshot identity covers the full manifest, and the manifest is a determinism invariant of
+   this project.** The digest is taken over the workspace, the sorted per-source entries, the config
+   hash, the analyzer version, the sorted adapter versions and the schema version
+   (`crates/architecture-ir/src/identity.rs:223-274`, inputs at `:250-253`). Dropping the workspace
+   from those inputs would mean dropping one input that makes a revision a statement about an
+   *analysis* (§7.2's "what must stay unchanged").
+2. **The same text in two workspaces resolves against different manifests, and therefore produces
+   different facts.** A file's imports resolve against that workspace's manifests and configuration;
+   RFC-002 §8.7 scopes facts to a workspace on purpose, and §7.2 already records that `FactId` and
+   `EntityId` carry the workspace id.
+3. **A workspace-independent snapshot identity would make two different fact sets share one
+   identity**, which is precisely what an identity must never do. Two clients in two workspaces
+   would see one revision, ask for its graph, and get two different graphs under one name — a
+   silent divergence, and the failure mode §9 calls the highest risk of `SL-3` because nothing
+   errors.
+4. **Two identities exist and both are needed, because they answer two questions.** The content
+   digest answers *is this the same text?* and is global, so cross-workspace reuse and cache keys
+   are computed from it. The snapshot identity answers *is this the same fact?* and is
+   workspace-scoped. Collapsing them into one token would make the contract answer the second
+   question with the first one's answer.
+
+**The consequence for `E-2`, stated so it is not misread.** A revision stays correct *within* a
+workspace and is not the token for reuse *across* workspaces (§7.3). The reuse that section hoped
+for is delivered by the content digest, not by the revision: two clients that submit the same text
+agree on the digest, and each still gets the revision of its own workspace. That is the intended
+behaviour and not a limitation to be repaired later.
+
+**Owner:** RFC-002. Answered 2026-12-07.
+
+### 10.3 `Q-3` — the typed skip reason
+
+**Decision: the wire carries both — the classification and a typed skip reason.** The classification
+says what the file is; the reason says why it was skipped.
+
+**The reasons.**
+
+1. **They are orthogonal, and today they are collapsed into free text.** `FileClassification` has
+   nine values (`workspace/mod.rs:11-21`) and the pipeline emits five reason codes
+   (`indexing_coordinator.rs:113-176`, codes at `indexing.proto:102-126`), yet the entry carries
+   `skip_reason: Option<String>` filled with the classifier's own text or with
+   `format!("not analyzed: {:?}", classification)` (`indexing_coordinator.rs:228-229`, §4.4). One
+   fact therefore has two representations — one typed, one `Debug`-formatted — and a consumer can
+   read neither reliably: the classification cannot express *why*, and the reason string cannot be
+   branched on.
+2. **Choosing one instead of both loses an answer a consumer asks for separately.** A client that
+   filters "what was skipped and why" needs the reason; a client that colours a file tree needs the
+   classification. Making the reason replace the classification forces the reason vocabulary to
+   re-encode it, and making the classification replace the reason is what exists today.
+3. **The vocabulary is extensible by the rule that already governs the wire.** RFC-003 may extend
+   the reason set through its per-language capability descriptors (`RFC-SERIES-MAP.md` §3 gives
+   RFC-003 that area), and a new reason is an additive value under the numbering policy
+   (`proto/README.md:101-115`). The field is a member of `FileDecision` (§4.4), not a new operation,
+   so the extension costs no new surface.
+
+**The vocabulary, and how it grows.** Which five reasons the first version publishes against the
+nine classifications is §4.4's list, not a new vocabulary: the reason enum starts as the five codes
+the pipeline emits today, and RFC-003 adds to it. The retention caveat of §4.4 is untouched — the
+contract carries a typed reason when it can answer at all, and §8 `X-4` still governs whether a
+revision is retained.
+
+**Owner:** this contract plus RFC-003. Answered 2026-12-07.
+
+### 10.4 `Q-4` — how long a `request_id` is remembered
+
+**Decision: the retention window is configurable per client, with a server default of 30 seconds and
+an accepted range of 10 to 60 seconds.**
+
+**The reasons.**
+
+1. **The bound is justified by the client timeout budget, not by convenience.** §5.1's whole
+   value is that a request re-sent after a timeout is recognised; a window shorter than the client's
+   own timeout makes `E-1` decorative, because the retry arrives after the id was forgotten and is
+   indistinguishable from a fresh call — the duplicate session or duplicate snapshot §5.1 exists to
+   prevent. A client whose timeout exceeds the configured window must have the window raised, which
+   is why the setting is per client and not global.
+2. **It is a server setting, not a constant baked into the contract.** The contract fixes the
+   *policy* — the retention is bounded, per client, with a stated default and stated bounds — and a
+   deployment fixes the number inside that range. A future change of value is therefore a
+   configuration change, and only a change of the policy itself is a contract change.
+3. **The range's ceiling is the memory bound §5.1 names.** Retention of request ids is the one piece
+   of the envelope that accumulates in a process with no persistence (§8), and 60 seconds is the
+   stated limit of that obligation; the floor keeps a deployment from configuring a window that
+   cannot answer a retry.
+
+**What stays true.** §5.1's rule is unchanged: de-duplication holds *within a bounded window the
+server documents*, never forever, and a request id seen with a different request is a refusal. This
+section only gives the window a number, a default and a range instead of a footnote.
+
+**Owner:** `SL-2`. Answered 2026-12-07.
+
+### 10.5 `Q-5` — is a revision acceptable as the *only* concurrency token?
+
+**Decision: no. Every write carries an `expected_revision`, and the server refuses the write when it
+does not match.**
+
+**The reasons.**
+
+1. **A lost update is the default outcome without it.** Two clients can both read revision R, both
+   compute, and both submit; the second write wins silently and the first client's work is gone with
+   no error on either side. `E-2` compares revisions and nothing else (§5.2), so nothing in the
+   envelope notices.
+2. **The existing element-level errors catch a different conflict.**
+   `GraphRepositoryError::AlreadyExists`/`NotFound` (`graph_repository.rs:154-160`) report a
+   conflict on *one element*; they do not report "the graph moved underneath the element you sent",
+   which is the conflict two writers actually have.
+3. **A revision used only as a read token is not a concurrency control.** `E-2`'s optional
+   `revision` on a request means "answer from this state, or refuse"; a write needs the stronger
+   statement "apply this only if the state is still this one". Those are different questions and
+   they need different fields, which is why the write member is **required** and has its own name
+   instead of reusing `revision`.
+
+**What follows from the decision, and what does not change.** Reads are untouched: `revision` stays
+optional on a request and is always present on a response (§5.2), so `E-2`'s staleness answer is
+unchanged. A mismatch is a refusal and travels in the response body under §6.1, with the structured
+detail of §10.1. And the rule binds before the operation exists: this document proposes no write
+operation (§4's six scenarios are reads), so the rule is recorded here and the first write operation
+inherits it instead of choosing its own — which is what the question asked for when it named that
+operation as the owner.
+
+**Owner:** the first write operation implements it; the rule itself is decided 2026-12-07, here.
+
+### 10.6 `Q-6` — does the contract carry the evidence record RFC-002 §8.4 defines, or today's?
+
+**Decision: the contract does not pre-empt RFC-002.** It carries the record shape that exists today
+and is extended when RFC-002 §8.4 lands.
+
+**The reasons.**
+
+1. **Publishing an intermediate shape means two shape changes in the life of the graph message.**
+   One change when today's record is published, another when §8.4 arrives; each one is a `.proto`
+   diff, a codegen diff on both sides (§11 `C-2`) and a re-test of every client that reads evidence.
+2. **A shape change costs more than a value change.** Extending the record later is additive under
+   the numbering policy (`proto/README.md:101-115`) — a new field that starts being populated is a
+   *value* change, invisible to a client that ignores it, while a published intermediate shape is a
+   *shape* the contract must then also carry until it is retired.
+3. **This contract can only carry what exists.** The domain has `EvidenceRef` with `kind`,
+   `location`, optional `adapter_id` and optional `context` (`node.rs:202-213`); RFC-002 §8.4's
+   `producer` id and version, mode and rule id do not exist yet, and §3's third consequence forbids
+   publishing an operation with no existing type behind it.
+
+**Consequence for §4.1, recorded there as a pointer.** §4.1's sentence "The contract carries the
+evidence record RFC-002 §8.4 defines, not today's optional-only version" states the target, not this
+contract's commitment: `SL-1` publishes today's shape (`EvidenceRef` with `kind`, `location`,
+`adapter_id`, `context`) and §8.4's record arrives as an additive extension.
+
+**Owner:** RFC-002's §8.4 landing order. Answered 2026-12-07.
+
+### 10.7 `Q-7` — does a buffer answer include a `Graph` at all, or a per-source subgraph?
+
+**Decision: a buffer answer includes a `Graph` when, and only when, the buffer corresponds to a file
+that exists in a project.** When the buffer is a new, unsaved file with no place in a project, the
+server returns a **typed refusal**.
+
+**The reasons.**
+
+1. **When there is a real file, the metadata is the file's and only the content is new.** Project,
+   package and the manifests a file resolves against come from the workspace, not from the text the
+   client sent, so the answer uses the same shape as the single-workspace answer of `S-1` (§4.1) and
+   the consumer reads one vocabulary instead of two (§7.1). No second, narrower message is
+   introduced, which is why §7.1's "there is no second response type" still holds.
+2. **A graph whose fields are all empty teaches the consumer nothing and hides the real condition.**
+   For an unsaved file there is no project, no package and no manifest to resolve against, so every
+   such `GraphNode` field would be empty; a consumer cannot distinguish that from "analysed and
+   found nothing", which is the same silent-empty-answer defect §2 records against `get_warnings`.
+3. **The real condition is that there is nothing to index against, and a refusal says so.** A
+   refusal is the answer §6 exists to carry: it is decidable by the client, it names the condition
+   instead of impersonating success, and it does not invite a consumer to trust an empty graph.
+
+**The precondition, stated as a precondition.** A **physical file to index against is a precondition
+of a valid buffer answer.** `D-CA-1` is unchanged by this: the engine still accepts a source that is
+not a file, and its content is still analysable; what such a source cannot have is a graph answer,
+and §6's typed refusal is how the contract says that instead of returning empty fields. The refusal
+uses the payload of §10.1, so this decision adds no vocabulary of its own.
+
+**Owner:** `SL-3`. Answered 2026-12-07.
 
 ## 11. Consequences and risks
 
@@ -850,10 +1108,19 @@ constant is that the alternative names filesystem paths and RON fragments
 counts**, never free text copied from an adapter, or §6 re-opens the hole it closes. Both are
 review criteria for Q-1, not implementation details.
 
+> **Answered — `Q-1` (§10.1):** the second criterion is met by the catalog's shape: the detail
+> carries identifiers and counts — plus the retry property of §6.4 — never text copied from an
+> adapter. The first is still a constraint on where §6.1 places the payload in every response.
+
 **C-5 — The record is registered, not announced.** `RFC-SERIES-MAP.md` §5.6 requires a document to
-be registered in `docs/bible/DECISIONS.md` so an accepted outcome is findable. This document's
-status stays `Proposed` until that registration exists; the registration and any `DECISIONS.md` entry
-are a separate change and are not made by RFC-006 itself.
+be registered in `docs/bible/DECISIONS.md` so an accepted outcome is findable. The criterion is met
+as of revision 2: `RFC-SERIES-MAP.md` §3 gives this document the wire-contract area it owns and §2
+records that it is one of that map's documents and not one of its four, and its row in
+`docs/bible/DECISIONS.md` registers it as `Proposed`. Acceptance is the reviewer's act and is
+requested in the pull request that carries this change, so the status stays `Proposed` here until
+that acceptance lands and the registration records a proposal rather than an accepted outcome. The
+criterion stays in this section because its reason outlives the gap it named: a record nobody can
+find is not a record.
 
 ## 12. Verification list
 
@@ -881,7 +1148,8 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 This document proposes one contract change and three decisions it inherits. It does not change a
 `.proto` file, does not authorize `SL-1`, and does not settle the two questions that are not its
 own — the refusal catalog (`Q-1`) and the identity scheme for a source that is not a file (§7.2,
-RFC-002's).
+RFC-002's). **Both are settled as of 2026-12-07:** `Q-1` in §10.1 and `Q-2` in §10.2, the second by
+the owner of RFC-002 that §7.3 routed it to.
 
 Its testable claim is narrow: six consumer scenarios need no new engine capability, and the contract
 does not expose them. If a reviewer can find a seventh, §3's principle says it belongs here; if a

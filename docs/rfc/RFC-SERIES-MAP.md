@@ -1,6 +1,6 @@
 # RFC series map — the analysis and architecture-model series
 
-- **Status:** shared reference for RFC-002, RFC-003, RFC-004 and RFC-005
+- **Status:** shared reference for RFC-002, RFC-003, RFC-004, RFC-005 and RFC-006
 - **Date:** 2026-12-06
 - **Reference commit:** `33bb4eb` (`main` = `origin/main`), branch
   `refactor/layered-grpc`
@@ -8,7 +8,8 @@
   restating. It fixes who decides what, what blocks what, and how research effort is
   split. It decides nothing about the product model itself.
 - **Applies to:** `docs/rfc/RFC-002-canonical-ir.md` (this series' first document),
-  RFC-003, RFC-004, RFC-005.
+  RFC-003, RFC-004, RFC-005, and `docs/rfc/RFC-006-consumer-agnostic-contract.md`, a
+  contract document that cites this map without joining the four (§2).
 - **Not in this series:** `docs/rfc/RFC-001-refactor-grpc.md` and
   `docs/rfc/f0.2/*` are the transport/layering series from F0.2. They are upstream
   constraints and are cited, never renumbered or restated here.
@@ -22,7 +23,7 @@ kind has different evidence, different failure modes and different consumers, so
 gets its own RFC with its own review. The series map exists so that a decision made
 in one document can be traced to the document that owns it.
 
-## 2. The four RFCs
+## 2. The four RFCs and RFC-006
 
 ### RFC-002 — Canonical IR
 
@@ -39,6 +40,18 @@ Defines how IR facts become resolved semantic facts and how those facts are quer
 ### RFC-005 — Projections, multi-level architecture and scalability
 
 Defines how the canonical facts become views: projection APIs by level and viewpoint, aggregation and roll-up across levels, layout input contracts, and the scalability envelope (graph size, index size, streaming, memory, persistence). It owns the projection API and the service surface that exposes analysis results. RFC-005 may not introduce facts that do not exist upstream; a projection that needs new information is a request to RFC-002 or RFC-004.
+
+### RFC-006 — A consumer-agnostic contract, not one of the four
+
+`docs/rfc/RFC-006-consumer-agnostic-contract.md` is a **contract** document and not a
+member of the series: the four above answer what a fact is, how a language is parsed,
+how facts are analysed and how the result is shown, and none of them answers what a
+consumer that is not the desktop app may ask for. It fixes the shape of the operations
+such a consumer can call, takes its own row in §3 instead of taking one from the four,
+renumbers nothing, restates no upstream definition, and records a conflict request
+(§5.3) where a proposal of its own lands in an area an existing row already owns. It
+consumes RFC-002's identity and versioning decisions and RFC-001's transport and
+error-boundary decisions; it decides neither.
 
 ## 3. Ownership
 
@@ -62,8 +75,14 @@ settling it locally.
 | Projection APIs, viewpoint/level aggregation | RFC-005 | RFC-002, RFC-003, RFC-004 |
 | Public service surface for analysis results | RFC-005 | RFC-002, RFC-003, RFC-004 |
 | Scalability thresholds and persistence | RFC-005 | RFC-002, RFC-003, RFC-004 |
+| Wire-contract shape of any operation a consumer can call: the refusal vocabulary, the concurrency token a write carries, the semantics of an answer about a buffer | RFC-006 | RFC-002 (the identity scheme and the evidence record stay its own, §10.2 and §10.6 of that document), RFC-005 (projection APIs and the public service surface stay its own), RFC-001 + ADR-030..034 (transport, layering and the crate graph stay theirs) |
 | Transport, layering, crate graph of today's backend | RFC-001 + ADR-030..034 (F0.2) | the whole series (it may only record conflicts) |
 | Product phases and release definitions | `docs/bible/ROADMAP.md` | every RFC in this series |
+
+**Wire shape versus service surface — disjoint by construction.** The RFC-006 row owns the shape
+an operation takes on the wire and nothing about which analysis results are exposed: "Public
+service surface for analysis results" stays RFC-005's, and the raw-graph read path RFC-006
+publishes is the conflict request its §1.1 records under §5.3, not a second claim on that row.
 
 **Crate-graph outcome recorded 2026-12-06 — decided by the F0.2 owners, cited here.** RFC-002 §14.3 raised three decision requests, all three were resolved, and the owning documents were amended in place (log entry L7 in `odd/tasks/refactor-grpc-and-layering.md`). The series map records the outcome so no document in the series states a different architecture:
 
