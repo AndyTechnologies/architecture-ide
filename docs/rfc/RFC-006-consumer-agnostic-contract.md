@@ -62,6 +62,24 @@ compiles the other four files only (`crates/architecture-transport-grpc/src/gene
 the raw-graph use case is a stub (§2). The decision is unchanged — two services, two approvals — but
 the starting point is "nothing is published", not "the raw graph is published".
 
+### 1.3 Review record: accepted to merge whole
+
+Reviewed and accepted to merge **as one document, not split**, on 2026-12-07. The reading set a
+reviewer of this proposal is expected to cover is §2, §5, §6.5 and §7.2; the rest is reference
+material for the slices it describes.
+
+The reason is interdependence, not convenience: §5's envelope holds correlation, a content-derived
+revision and §6's taxonomy together, so a split that gave the taxonomy its own document would leave
+two documents whose shapes must agree with nothing enforcing the agreement — the desynchronisation
+this repository's process rules exist to prevent.
+
+Merging accepts neither the design nor implementation: the status stays `Proposed`, no `.proto`
+change is approved until the proposal is approved on its own, and each slice of §9 needs its own
+authorization — said plainly because a sibling RFC can be accepted for what it already built, while
+this one cannot; a reader should not assume so. If the taxonomy later grows past the envelope into
+per-operation error catalogs or retry policy, it gets its own RFC then, as an extension of this one
+rather than a split of the same shape.
+
 ## 2. Context and problem
 
 The contract was written when the only client was the desktop app. Each file was derived from an
