@@ -1,9 +1,17 @@
 # ADR-033 — gRPC-Web for the Tauri WebView
 
-- **Status:** Proposed — a decision recorded, not an implemented behaviour. The
-  single-listener result is observed only in the out-of-tree F0.2 spike; nothing
-  in this ADR exists in the product yet.
+- **Status:** Accepted with amendments (2026-12-08) — the server half is implemented in
+  `main`; the client half is not.
 - **Date:** 2026-12-06
+- **Accepted:** 2026-12-08 — F6 built the single listener with both mandatory flags and
+  F7 published the endpoint to the WebView. Measured:
+  `crates/architecture-transport-grpc/src/server/mod.rs:291` `.accept_http1(true)`,
+  `:295` `.layer(tonic_web::GrpcWebLayer::new())`, with the `CorsLayer` outside it at
+  `:294` and the order documented at `:250-263`; the explicit Origin/Host rejection is
+  `crates/architecture-transport-grpc/src/middleware/security.rs:86-118`; both CSP
+  strings carry the loopback wildcard (`apps/desktop/src-tauri/tauri.conf.json:25` for
+  `csp`, `:35` for `devCsp`). The amendments are the rows of "Amendments measured on
+  2026-12-08" below.
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/f0.2/GRPC-WEB-COMPATIBILITY.md`,
   `docs/rfc/f0.2/LOCAL-SERVER-SECURITY.md`,
@@ -59,6 +67,16 @@ the host, and the WebView's CSP currently allows only `ipc:` and
 9. Frontend scope is the client layer and streaming only. No new product UI; UI
    work is Phase 5 roadmap debt.
 
+## Amendments measured on 2026-12-08
+
+| # | Decision in this ADR | Built | Evidence | Owed |
+| --- | --- | --- | --- | --- |
+| 1 | Decision 1: gRPC-Web over HTTP/1.1, server-streaming only | Server side implemented | `crates/architecture-transport-grpc/src/server/mod.rs:291,294,295`; `proto/architecture/v1/indexing.proto:56` is the only streaming RPC and it is server streaming | Confirmed for the server; the client does not exist yet (row 2) |
+| 2 | Decision 2: the frontend gains one client layer under `src/lib/grpc/` — `client.ts`, `workspace.ts`, `config.ts`, `indexing.ts`, `errors.ts`, `types.ts` | **Not implemented.** Only the generated types are committed | `ls src/lib/grpc` → `generated`, `generated.test.ts`; none of the six files exists | **Not claimed.** This is F8, and F8 is explicitly not authorized by `docs/rfc/RFC-001-refactor-grpc.md` §1, §13 |
+| 3 | Decision 3: streaming consumers keep `lastSeenSeq` and reconnect from `lastSeenSeq + 1` | **Not implemented** — it is a client rule and there is no client | `ls src/lib/grpc/generated` contains the generated messages only; `grep -rn lastSeenSeq src` prints nothing | **Not claimed.** Depends on row 2; the resume semantics themselves are proved server-side (`crates/architecture-transport-grpc/tests/indexing_stream.rs`, the resume case at `:221-233`) |
+| 4 | Decisions 4–8: CSP in both strings, one listener, both flags mandatory, CORS not authorization, no two-listener fallback | Implemented | `apps/desktop/src-tauri/tauri.conf.json:25,35`; `server/mod.rs:250-263,291,294,295`; `middleware/security.rs:11` names `PERMISSION_DENIED` for a foreign `Host`/Origin, and `:171-207` tests it | Confirmed, no action |
+| 5 | Decision 9: no new product UI | Holds | no feature component consumes a transport client; the single remaining `invoke` is `src/lib/tauri/commands.ts:29` | Confirmed, no action |
+
 ## Alternatives considered
 
 - **Native gRPC from the WebView.** Rejected: it requires HTTP/2 with trailers in
@@ -110,9 +128,11 @@ the host, and the WebView's CSP currently allows only `ipc:` and
 
 ## Follow-up
 
-- F5 fixes the generated TypeScript client and its version; F8 implements the
-  client layer and the streaming consumers; F9 removes the business `invoke`.
+- F5 fixed the generated TypeScript client and its version; F6 built the server. F8 — the
+  client layer and the streaming consumers — has not run, so decisions 2 and 3 remain
+  unimplemented.
 - The D6 outcome is recorded here from the spike (`GRPC-WEB-COMPATIBILITY.md`
-  §5). F6 still owes the explicit Origin/Host rejection, the message and
-  connection limits and the ordered shutdown; those were observed in the spike
-  but are not implemented in the product.
+  §5). Of what F6 owed, the explicit Origin/Host rejection is implemented
+  (`crates/architecture-transport-grpc/src/middleware/security.rs:86-118`); the
+  connection limits and the ordered shutdown are still owed and are tabulated in
+  ADR-034 rows 3 and 4.

@@ -1,9 +1,18 @@
 # ADR-031 — Layered architecture and core isolation
 
-- **Status:** Proposed
+- **Status:** Accepted with amendments (2026-12-08)
 - **Date:** 2026-12-06
+- **Accepted:** 2026-12-08 — the split is in `main`, not a proposal: F1 created the
+  workspace, F4 moved the application behind ports
+  (`crates/architecture-application/src/ports.rs`) and F6/F7 built the transport and host
+  on top. Measured now: `cargo tree -p architecture-application --depth 1 -e normal`
+  lists `architecture-domain` alone, `cargo tree -p architecture-domain --depth 1 -e normal`
+  lists `serde` alone, `cargo tree -p architecture-domain -i tauri` answers
+  `package ID specification tauri did not match any packages`, and
+  `grep -rn architecture_infrastructure crates/architecture-application/src` is empty.
+  The amendments are the rows of "Divergences measured on 2026-12-08" below.
 - **Amended:** 2026-12-06 — supporting decision 1 (port placement) superseded in part by DR-002 (`docs/rfc/RFC-002-canonical-ir.md` §14.2 CF-02 / §14.3; log entry L7 in `odd/tasks/refactor-grpc-and-layering.md`).
-- **Amended:** 2026-12-06 — domain purity and crate count recorded by DR-004 (`docs/rfc/RFC-002-canonical-ir.md` §7.2 / §14.3; log entry L8 in `odd/tasks/refactor-grpc-and-layering.md`). `architecture-domain` depends on no crate outside itself except `serde` with `derive`, recorded as the single deliberate exception because the domain value objects need a stable canonical encoding and removing it would force every consumer to reimplement it; identity derivation (`NodeId::from_canonical_identity`, `EdgeId::from_parts`, `SnapshotId::from_manifest`, `WarningId::from_content`) is owned by `architecture-ir`, which carries `blake3` and `hex`; `chrono` is replaced by `Timestamp(u64)` epoch milliseconds supplied by the caller, so `Workspace::new()` no longer reads the wall clock. The same decision makes `architecture-ir` a crate of F1, so the split above creates six crates rather than five and `apps/desktop` depends on all six; the crate table rows and every original sentence remain as written.
+- **Amended:** 2026-12-06 — domain purity and crate count recorded by DR-004 (`docs/rfc/RFC-002-canonical-ir.md` §7.2 / §14.3; log entry L8 in `odd/tasks/refactor-grpc-and-layering.md`). `architecture-domain` depends on no crate outside itself except `serde` with `derive`, recorded as the single deliberate exception because the domain value objects need a stable canonical encoding and removing it would force every consumer to reimplement it; identity derivation (`NodeId::from_canonical_identity`, `EdgeId::from_parts`, `SnapshotId::from_manifest`, `WarningId::from_content`) is owned by `architecture-ir`, which carries `blake3` and `hex`; `chrono` is replaced by `Timestamp(u64)` epoch milliseconds supplied by the caller, so `Workspace::new()` no longer reads the wall clock. The same decision makes `architecture-ir` a crate of F1, so the split above creates six crates rather than five and `apps/desktop` depends on all six; the crate table rows and every original sentence remain as written. **Corrected 2026-12-08:** the "six crates" half stands and the "depends on all six" half is false. `apps/desktop` declares **five** path dependencies and receives `architecture-ir` only transitively: `cargo tree -p architecture-ide --depth 1 -e normal` lists `architecture-application`, `architecture-domain`, `architecture-infrastructure`, `architecture-models`, `architecture-transport-grpc` (plus `serde`, `serde_json`, `tauri`), and `cargo tree -p architecture-ide -i architecture-ir -e normal` shows the single path `architecture-ir` ← `architecture-infrastructure` ← `architecture-ide`. The host manifest is `apps/desktop/src-tauri/Cargo.toml`, which names no `architecture-ir` entry.
 - **Amended:** 2026-12-06 — domain metadata recorded as a typed closed model by DR-005 (`docs/rfc/RFC-002-canonical-ir.md` §8.12 / §14.3; log entry L9 in `odd/tasks/refactor-grpc-and-layering.md`). Domain metadata is a typed closed model — `MetadataMap` over `BTreeMap<String, MetadataValue>` with a closed value enum (`String`, `Int`, `Float`, `Bool`, `List`, `Nested`, explicit `Null`), finite floats only and a `METADATA_SCHEMA_VERSION` constant — and JSON conversion lives at the `architecture-models` boundary, so `serde_json` is 0 uses inside `architecture-domain` and the `architecture-domain` row above is satisfied by removing uses rather than by forbidding imports. Every original sentence and the crate table remain as written.
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/RFC-001-refactor-grpc.md`,
@@ -72,6 +81,22 @@ Supporting decisions:
    `indexing_coordinator_tests.rs:770, 791, 845`) are resolved without enlarging
    the public surface.
 
+## Divergences measured on 2026-12-08
+
+Each row states a claim this ADR makes, what the tree actually contains, and what is
+owed. Nothing below was resolved by rewriting the decision: the original wording stays
+visible above, and a row marked **open** needs its own authorization.
+
+| # | Claim in this ADR | Measured | Evidence | Owed |
+| --- | --- | --- | --- | --- |
+| 1 | The workspace has five library crates plus the desktop host | **Six** library crates plus the host; `architecture-ir` was added as a leaf after this ADR | `ls crates` → `architecture-application`, `architecture-domain`, `architecture-infrastructure`, `architecture-ir`, `architecture-models`, `architecture-transport-grpc`; root `Cargo.toml` `members = ["crates/*", "apps/desktop/src-tauri"]` | Recorded by the DR-004 amendment above (and its correction); no action |
+| 2 | `apps/desktop` may depend on "all five" and, per the DR-004 amendment, on all six | Five **direct** path dependencies; `architecture-ir` arrives transitively | `cargo tree -p architecture-ide --depth 1 -e normal`; `cargo tree -p architecture-ide -i architecture-ir -e normal` | Corrected in the DR-004 amendment bullet above; no action |
+| 3 | The `architecture-transport-grpc` row: may depend on application and models; **forbidden:** domain | The crate declares `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain`, and lists neither `architecture-infrastructure` nor `tauri` | **Open discrepancy.** The edge is recorded as an F6 amendment in `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:69,153,168` (log entry L32) and in the manifest comment, but this table and the gate `cargo tree -p architecture-transport-grpc --depth 1 -e normal  # no infrastructure, no domain` still say the opposite. Either the row is amended or the edge is removed; both are code-or-decision work outside a documentation pass |
+| 4 | Supporting decision 1, as superseded by DR-002: `ManifestAdapter`/`ManifestRegistry` leave Domain for `architecture-application::ports` | The trait and the registry are still in Domain | `crates/architecture-domain/src/project/mod.rs:242` (`pub trait ManifestAdapter`), registered at `crates/architecture-infrastructure/src/manifest.rs:6,431` | **Open execution item.** DR-002 was decided on 2026-12-06 and never executed; see the matching item in the ADR-030 Follow-up and in `## Follow-up` below |
+| 5 | Supporting decision 1's technical port list: `FileWalker`, `Hasher`, `ConfigStore`, `TaskExecutor`, `SessionStore` | Different names and granularity: the ports are the ones the services call after F4 | `crates/architecture-application/src/ports.rs:78` (`SessionCoordinator`), `:177` (`WorkspaceDiscovery`), `:207` (`ProjectConfigStore`), `:229` (`GlobalConfigStore`), each documented with its caller | Amendment: the list was a design sketch; the built port set is the one above |
+| 6 | Decision 2: "models exposes a sanitised `ErrorDto`" | `architecture-models` has no error type at all | `grep -rn "ErrorDto" crates/architecture-models/src` prints nothing; the sanitising conversion is `crates/architecture-transport-grpc/src/error_mapping.rs:1-31,225` (`ERROR_CODE_METADATA_KEY`, constant messages only) | Amendment: sanitisation is implemented in the transport, not as a models DTO |
+| 7 | Verification: `grep -rn "use super::*" crates/architecture-infrastructure/src  # empty` | Two matches, both inside a file-local test module | `crates/architecture-infrastructure/src/session_bus.rs:560` and `crates/architecture-infrastructure/src/config.rs:200`, each under `#[cfg(test)] mod tests` | Amendment: no module-level sibling glob remains; the gate as written needs the `#[cfg(test)]` exclusion |
+
 ## Alternatives considered
 
 - **Keep the single crate and rely on discipline.** Rejected: the current state
@@ -124,6 +149,11 @@ explicit review of any `pub` widened to satisfy tests.
 
 ## Follow-up
 
+- **DR-002 is decided and not executed (measured 2026-12-08).** Row 4 above: the
+  discovery and interpretation port still lives at
+  `crates/architecture-domain/src/project/mod.rs:242`, so the supersession recorded in
+  supporting decision 1 has not been carried out. Recorded so it cannot be forgotten;
+  not moved here.
 - F1 implements the seven slices; F4 replaces the eight infrastructure call sites
   with injected ports; F9 removes the business Tauri commands.
 - CI does not exist at the baseline, so the gates above are local until F10/F12
