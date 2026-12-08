@@ -10,6 +10,19 @@
 
 ---
 
+> **Historical phase report — it records Phase 1 as delivered, not the tree as it is.**
+> It was written with the Phase 1 work uncommitted on `main` at base commit `131bb81`
+> (the header above), describing a single-crate backend as `src-tauri/src/...` and its
+> 119-test gate. Phase 1 was merged afterwards (`0490972`, `ce2dee7`, `b733367`,
+> `7a0203f`, `33bb4eb`) and the backend was then split into a six-crate Cargo workspace
+> with a gRPC transport over F1–F7, so every path, module name and test count in the body
+> is pre-refactor.
+>
+> Superseded for the current implementation by `docs/rfc/RFC-001-refactor-grpc.md`
+> (Accepted 2026-12-07 for F1–F7), and for the refactor's own evidence by
+> `odd/tasks/refactor-grpc-and-layering.md`. The body is kept unedited: a historical
+> record of a phase is still evidence of how the project got here.
+
 ## 1. Real initial state
 
 Verified with `git show HEAD:src-tauri/src/lib.rs`, `git show HEAD:src-tauri/src/infrastructure/mod.rs`, `git show HEAD:src-tauri/src/application/mod.rs` and `git show HEAD:src-tauri/src/domain/architecture/identifiers.rs`.

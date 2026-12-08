@@ -1,5 +1,29 @@
 # Determinism & Source Snapshots
 
+> **Historical document for its file paths and symbol names only — §1 remains the
+> normative determinism contract, and §1–§9 hold as written.** What changed is where the
+> code lives and what the functions are called. §10 names `SnapshotId::from_manifest`
+> (below) as the implementation; that symbol no longer exists. The same digest is now
+> computed by `architecture_ir::identity::snapshot_id`
+> (`crates/architecture-ir/src/identity.rs:247-278`) from an explicit `SnapshotIdentity`,
+> and the caller stores the digest with `SnapshotId::from_bytes`
+> (`crates/architecture-infrastructure/src/indexing_coordinator.rs:573-585`). §10's
+> input list and hashing order are unchanged and still describe the implementation
+> exactly. The paths `domain/architecture/snapshot.rs` and
+> `domain/architecture/identifiers.rs` (§10.1 and the §10 closing paragraph) are now
+> `crates/architecture-domain/src/architecture/snapshot.rs` and
+> `.../identifiers.rs`; `infrastructure/indexing_coordinator_tests.rs` is
+> `crates/architecture-infrastructure/src/indexing_coordinator_tests.rs`.
+>
+> One consequence of DR-003 is worth naming without touching the invariants: the graph of
+> §1 item 3 is now a canonical **encoding derived from the canonical IR** rather than the
+> source of truth (ADR-030 decision 1, as amended). Determinism is unaffected: the
+> derivation takes only canonical inputs, and the manifest that identifies the snapshot is
+> the one §10 lists.
+>
+> Superseded for those paths and symbols by ADR-030 (decision 1) and
+> `docs/rfc/RFC-002-canonical-ir.md` §7.2. The body is kept unedited.
+
 ## 1. Normative determinism contract
 
 Given an identical source snapshot, effective configuration, adapter/grammar versions, analyzer implementation versions and graph/layout algorithm versions, architecture-ide must produce:

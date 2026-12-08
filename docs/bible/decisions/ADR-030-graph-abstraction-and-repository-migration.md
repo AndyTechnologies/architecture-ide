@@ -1,7 +1,23 @@
 # ADR-030 — Graph abstraction: value object plus a single repository contract
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-08)
 - **Date:** 2026-12-06
+- **Accepted:** 2026-12-08 — this design is implemented in `main`, not a proposal. F1
+  created the workspace it lives in, F2 added the contract and the Legacy backend
+  (`07abb75`), F3 added the Petgraph backend (`6c2803d`), and both backends are
+  interchangeable behind that one contract today. Measured: the contract is
+  `crates/architecture-domain/src/architecture/graph_repository.rs:226`, the two
+  implementations are
+  `crates/architecture-infrastructure/src/graph/repositories/legacy_repository.rs` and
+  `.../petgraph_repository.rs`, one Level A suite runs against both
+  (`crates/architecture-infrastructure/src/graph/contract_suite.rs`), decision 5 holds
+  (`grep -n "pub trait" crates/architecture-domain/src/architecture/graph.rs` prints
+  nothing) and decision 4 holds (`grep -rln -e NodeIndex -e EdgeIndex crates --include=*.rs`
+  matches only files under `architecture-infrastructure`). One consequence is not yet
+  observable: no application or transport consumer exists
+  (`grep -rln ArchitectureGraphRepository crates` lists only `architecture-domain` and
+  `architecture-infrastructure`), because `GraphService` is still deferred — see
+  Follow-up.
 - **Amended:** 2026-12-06 — decision 1 reworded by DR-003 (`docs/rfc/RFC-002-canonical-ir.md` §14.2 CF-03 / §14.3; log entry L7 in `odd/tasks/refactor-grpc-and-layering.md`).
 - **Amended:** 2026-12-06 — domain purity consequence recorded by DR-004 (`docs/rfc/RFC-002-canonical-ir.md` §7.2 / §14.3; log entry L8 in `odd/tasks/refactor-grpc-and-layering.md`). `architecture-domain` depends on no crate outside itself except `serde` with `derive`, recorded as the single deliberate exception because the domain value objects need a stable canonical encoding; identity derivation (`NodeId::from_canonical_identity`, `EdgeId::from_parts`, `SnapshotId::from_manifest`, `WarningId::from_content`) is owned by `architecture-ir`, which carries `blake3` and `hex`, so the graph value object's ids arrive as opaque domain types computed above; `chrono` is replaced by `Timestamp(u64)` epoch milliseconds supplied by the caller. Every original sentence above and in the decision remains as written.
 - **Amended:** 2026-12-06 — domain metadata recorded as a typed closed model by DR-005 (`docs/rfc/RFC-002-canonical-ir.md` §8.12 / §14.3; log entry L9 in `odd/tasks/refactor-grpc-and-layering.md`). Domain metadata is not a JSON blob: it is `MetadataMap` over `BTreeMap<String, MetadataValue>` with a closed value enum (`String`, `Int`, `Float`, `Bool`, `List`, `Nested`, explicit `Null`), finite floats only and a `METADATA_SCHEMA_VERSION` constant, and the JSON conversion lives at the `architecture-models` boundary, so `serde_json` is 0 uses inside `architecture-domain`. Every original sentence above and in the decision remains as written.
@@ -100,6 +116,18 @@ removed during the migration.
 
 ## Follow-up
 
+- **OPEN EXECUTION ITEM, measured 2026-12-08 — DR-002 is decided and not executed.**
+  DR-002 (option (a), `docs/rfc/RFC-002-canonical-ir.md` §14.2 CF-02 / §14.3; log entry
+  L7) moved `ManifestAdapter` and `ManifestRegistry` out of Domain into
+  `architecture-application::ports`, split into smaller capabilities. It was never
+  carried out: the trait is still
+  `crates/architecture-domain/src/project/mod.rs:242`, and its four implementations are
+  still registered into the domain registry at
+  `crates/architecture-infrastructure/src/manifest.rs:6,431`. This ADR's
+  Context sentence — "The only trait in the crate is `ManifestAdapter`
+  (`domain/project/mod.rs:242`)" — is therefore still literally true, and remains true
+  only while that move is unexecuted. Recorded here as an open item; nothing was moved,
+  because relocating a port is code work with its own authorization.
 - F2 fixes `DomainError` and the exact contract signatures; F3 confirms
   `StableGraph` versus `Graph` from evidence and implements the Petgraph
   repository.
