@@ -105,6 +105,10 @@ opinión sobre lo que ya corriste, no el primer lugar donde te enterás de que a
 corrida parcial no es el gate completo: un subagente usa `-p <crate>` y reporta qué corrió; el gate del
 workspace lo corre quien integra.
 
+**El store de Engram no se versiona.** `.engram/` está en `.gitignore` y no entra en el diff: la
+memoria se sincroniza entre las personas antes de abrir el pull request, y su mecánica es de
+`docs/ENGRAM.md`. Un store commiteado deja estado de runtime en el diff y en la historia.
+
 ## 6. Unidades de revisión
 
 Un pull request ronda las 400 líneas cambiadas y cubre un solo asunto; un refactor que mezcla renombre,
