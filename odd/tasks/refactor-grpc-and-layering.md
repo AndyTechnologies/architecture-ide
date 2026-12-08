@@ -5384,3 +5384,186 @@ proved versus not. It is a contract, not an implementation narrative.
    `/tmp/archide-bootstrap-script.js`, `/tmp/archide-script-dump.txt`,
    `/tmp/archide-guard-check.js`, `/tmp/archide-gate-*.log`. Nothing was written inside the
    repository by a run.
+
+### L37 — DR-002 executed: the manifest port and its registry leave the domain
+
+DR-002 was decided on 2026-12-06 and recorded as resolved in L7, but the code kept
+contradicting it: `ManifestAdapter` and `ManifestRegistry` still lived in
+`crates/architecture-domain/src/project/mod.rs`, a trait and a runtime container in the
+layer of pure values. This slice executes the decision. `FR-IR-013` is met: the domain
+keeps the project/package/manifest models unchanged in meaning, the discovery and
+interpretation port is Application's, and Infrastructure implements it. No `.proto` file,
+no transport file and no RFC text was touched. Nothing staged, no commit, no push.
+
+**(a) The port, and why it is one trait rather than four.**
+
+`architecture_application::ports::ManifestAdapter` is declared beside
+`SessionCoordinator`, `WorkspaceDiscovery`, `ProjectConfigStore` and `GlobalConfigStore`.
+It carries the same five methods the domain trait had — `id`, `manifest_patterns`,
+`detect_projects`, `extract_packages`, `extract_dependencies` — with the same signatures
+(`&Path`, `&Project`, `&Package`, owned `Vec` results), so every implementor and every
+call was a mechanical re-path, not a rewrite. It is `Send + Sync` and object safe like the
+other ports, because the registry stores `Box<dyn ManifestAdapter>`.
+
+RFC-002 §14.3 (DR-002) and G-08 record the port as **split into smaller capabilities**.
+The code does not justify that split and this slice does not perform it. The unit of
+selection is the manifest format — a file belongs to exactly one adapter — and the adapter
+that declared the pattern is the same object the discovery service then asks for projects
+and packages. Splitting pattern declaration from project detection would hand one consumer
+two trait objects for one adapter, and no consumer here owns an object that needs only one
+capability: the registry needs `id` + `manifest_patterns` from the object it will later
+call `detect_projects` on, and `extract_dependencies` has no non-test caller at all. The
+split therefore stays available for the day a real consumer needs it, recorded here rather
+than silently diverging from the register.
+
+The port's caller is **below** it, and that is deliberate, not an unused abstraction: the
+infrastructure discovery adapter implements `WorkspaceDiscovery` over it. Application
+services call none of these methods; the trait is here because DR-002 says manifest
+discovery and interpretation are an Application concern, and because a
+`BTreeMap<String, Box<dyn ManifestAdapter>>` can never be encoded, compared or
+snapshotted — it cannot live where only values live even though every value it returns is
+a domain value. `architecture-application/src/lib.rs` used to say the manifest registry
+"stays with the concrete the composition root wires"; that sentence is now wrong and was
+corrected to name this port as the one whose caller sits below.
+
+**(b) The registry infrastructure now owns.**
+
+`ManifestRegistry` is now defined in `crates/architecture-infrastructure/src/manifest.rs`,
+beside the four adapters it holds: `BTreeMap<String, Box<dyn ManifestAdapter>>` keyed by
+`id`, with `new`, `register`, `get`, `find_for_file` and `all`. The bodies are the ones the
+domain had, verbatim, including `find_for_file`'s first-match-in-key-order walk, so the
+same adapters are tried in the same order for the same file. `register_default_adapters`
+is unchanged apart from the type it takes. `get` keeps a `dead_code` allowance because no
+non-test caller reads by id; `all` is the deterministic-order surface the registry tests
+use.
+
+No second edge appears: infrastructure already depended on `architecture-application` for
+`SessionCoordinator` (P1, L33). `ManifestAdapter` is the same edge, not a new one, and the
+registry holds port objects rather than reaching back to a domain trait.
+
+**(c) The signature that stopped naming a domain type.**
+
+`WorkspaceDiscoveryService::discover_projects` keeps its shape —
+`(&self, workspace: &Workspace, manifest_registry: &ManifestRegistry)` — and changes only
+the type that `ManifestRegistry` now names: `crate::manifest::ManifestRegistry`, this
+crate's container of application-port objects, instead of the domain type. The application
+port `WorkspaceDiscovery` never had a registry parameter (`open_workspace(PathBuf)` and
+`resolve_root(PathBuf)` take a path), so there was no port signature to change and no
+reason to invent a second, registry-shaped port for one caller.
+
+Callers updated, all of them:
+
+| Caller | Change |
+| --- | --- |
+| `composition::DiscoveryAdapter::open_workspace` (`apps/desktop/src-tauri/src/composition.rs`) | passes the `Arc<ManifestRegistry>` it already held; the type it names changed, the call did not |
+| `workspace_discovery_tests::tests::{test_discover_projects_cargo_single,cargo_workspace,inferred}` | same construction, one `use` line |
+| `manifest_adapters_tests` (registry lookup + deterministic order) | same construction, two `use` lines |
+
+`IndexingCoordinator` also changed type rather than shape: its `manifest_registry:
+Arc<ManifestRegistry>`, `with_registry`, `new` and `manifest_registry()` now speak the
+infrastructure container, and `IndexingCoordinator::new` still registers the four default
+adapters into it. `AppComposition`'s public field and its one sharing assertion kept their
+meaning, so discovery and indexing still share exactly one registry instance
+(`std::ptr::eq` in `test_composition_registers_default_manifest_adapters`).
+
+**(d) What the domain kept.**
+
+Nothing moved out of the domain except the trait and the container. `Project`, `Package`,
+`PackageDependency`, `ProjectKind`, `DependencyKind`, `ManifestInputs` and the identity
+types around them are untouched; the only edits in
+`crates/architecture-domain/src/project/mod.rs` delete the trait, delete the registry and
+drop the now-unused `std::collections::BTreeMap` import, and
+`crates/architecture-domain/src/lib.rs` drops the same two names from its `project`
+re-export while keeping the other six. The domain gained no dependency and lost none, so
+the `serde`-only rule still holds by `cargo tree`, not by argument. The RFC's own criterion
+is now literal: the grep in (f) finds no mention of either name anywhere under the domain.
+
+**(e) The composition root.**
+
+`apps/desktop/src-tauri/src/composition.rs` keeps its wiring exactly: build one registry,
+register the defaults, hand the same `Arc` to `IndexingCoordinator::with_registry` and to
+`DiscoveryAdapter`, and keep it on `AppComposition` for the command layer. What changed is
+the path it imports the registry from — `architecture_infrastructure::manifest`, where the
+container lives now — and the `architecture_domain` import that no longer names it. The
+object graph and the sharing are the pre-move ones.
+
+**(f) The three read-only checks, pasted.**
+
+```text
+$ cargo tree -p architecture-domain --depth 1 -e normal
+architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
+└── serde v1.0.229
+
+$ cargo tree -p architecture-application --depth 1 -e normal
+architecture-application v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-application)
+└── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
+
+$ grep -rn 'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/
+(no output; exit 1)
+```
+
+The domain tree lists `serde` and no workspace crate; the application tree lists the domain
+and nothing else; the domain source no longer contains either name.
+
+**(g) Tests, and what was not added.**
+
+The move is behaviour-preserving, so the existing suites are the proof, and they are
+unchanged in substance: `workspace_discovery_tests.rs` changed one `use` line and no
+assertion, and `manifest_adapters_tests.rs` changed two `use` lines and no assertion. No
+test was added. No rule is left unproven: adapter output per manifest kind, registry lookup,
+deterministic iteration order and end-to-end discovery already have tests, and the refactor
+changed which module a type is declared in, not what any of them does. A new test asserting
+that "the type now lives elsewhere" would pin a file layout, not behaviour.
+
+| Suite | Result |
+| --- | --- |
+| `cargo test -p architecture-domain` | **41 passed, 0 failed** (+ 0 doc-tests) |
+| `cargo test -p architecture-application` | **23 passed, 0 failed** (+ 0 doc-tests) |
+| `cargo test -p architecture-infrastructure` | **141 passed, 0 failed** unit + **4 passed, 0 failed** `petgraph_equivalence` |
+| `cargo test -p architecture-ide` | **33 passed, 0 failed** (lib) + 0 (bin, doc-tests) |
+
+Counts are identical to the pre-move suites because no test was added, removed or
+rewritten.
+
+**(h) Gate.**
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p architecture-domain` | exit 0 — 41 passed |
+| `cargo test -p architecture-application` | exit 0 — 23 passed |
+| `cargo test -p architecture-infrastructure` | exit 0 — 141 + 4 passed |
+| `cargo test -p architecture-ide` | exit 0 — 33 passed |
+| `cargo clippy -p architecture-domain --all-targets -- -D warnings` | exit 0, zero diagnostics |
+| `cargo clippy -p architecture-application --all-targets -- -D warnings` | exit 0, zero diagnostics |
+| `cargo clippy -p architecture-infrastructure --all-targets -- -D warnings` | exit 0, zero diagnostics |
+| `cargo clippy -p architecture-ide --all-targets -- -D warnings` | exit 0, zero diagnostics |
+| `cargo fmt --all -- --check` | exit 0 |
+| the two `cargo tree` commands and the domain `grep` in (f) | as pasted |
+
+No workspace-wide cargo command was run: the parent owns those. No scratch directory was
+created outside the worktree; the tests that need one use their own temp directories.
+
+**(i) Two edits outside the brief's first surface list, granted before they were made.**
+
+The move could not compile without them, and both were approved with exactly the lines
+stated:
+
+- `crates/architecture-domain/src/lib.rs` — only the `pub use project::{…}` line, drop the
+  two names. Without it the domain crate root fails with `E0432`.
+- `crates/architecture-infrastructure/src/manifest_adapters_tests.rs` — only the two
+  `use` lines, because a test file that imports the moved types from `architecture_domain`
+  is part of the seam. Every test body and assertion is byte-identical.
+
+**(j) Carried forward, recorded not hidden.**
+
+1. **The register still says "four ports".** RFC-002 §14.3 and G-08 describe the port as
+   split into four capabilities; the tree has one trait with four methods, and this entry
+   records the divergence with its reason instead of amending the RFC. The RFC is ratified
+   in a later step; if the owner wants the register to match the tree, that is a text
+   decision, not a code one.
+2. **`extract_dependencies` still has no non-test caller.** It is carried because the port
+   keeps the four capabilities the domain trait had, and because the dependency reader is
+   part of manifest interpretation. A future consumer (the IR's declared facts) is the one
+   that will exercise it; nothing here should be read as proof that it is used today.
+3. **`ManifestRegistry::get` is still test-only.** It keeps its allowance and its
+   behaviour; if a consumer appears it loses the allowance without another change.

@@ -3,7 +3,6 @@
 use crate::architecture::identifiers::{PackageId, ProjectId, WorkspaceId};
 use crate::architecture::node::SourceLocation;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// Project kind based on manifest type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -235,69 +234,4 @@ pub enum DependencyKind {
     Build,
     Peer,
     Optional,
-}
-
-/// Manifest adapter trait for discovering projects/packages.
-#[allow(dead_code, reason = "api")]
-pub trait ManifestAdapter: Send + Sync {
-    /// Unique identifier for this adapter.
-    fn id(&self) -> &str;
-
-    /// File patterns this adapter recognizes.
-    fn manifest_patterns(&self) -> &[&str];
-
-    /// Detect projects from a manifest file.
-    fn detect_projects(
-        &self,
-        manifest_path: &std::path::Path,
-        workspace_root: &std::path::Path,
-    ) -> Vec<Project>;
-
-    /// Extract packages from a project.
-    fn extract_packages(&self, project: &Project) -> Vec<Package>;
-
-    /// Extract dependencies from a package.
-    fn extract_dependencies(&self, package: &Package) -> Vec<PackageDependency>;
-}
-
-/// Registry of manifest adapters.
-/// Uses BTreeMap for deterministic iteration order.
-#[derive(Default)]
-#[allow(dead_code, reason = "api")]
-pub struct ManifestRegistry {
-    adapters: BTreeMap<String, Box<dyn ManifestAdapter>>,
-}
-
-impl ManifestRegistry {
-    #[allow(dead_code, reason = "api")]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[allow(dead_code, reason = "api")]
-    pub fn register(&mut self, adapter: Box<dyn ManifestAdapter>) {
-        self.adapters.insert(adapter.id().to_string(), adapter);
-    }
-
-    #[allow(dead_code, reason = "api")]
-    pub fn get(&self, id: &str) -> Option<&dyn ManifestAdapter> {
-        self.adapters.get(id).map(|b| b.as_ref())
-    }
-
-    #[allow(dead_code, reason = "api")]
-    pub fn find_for_file(&self, path: &std::path::Path) -> Option<&dyn ManifestAdapter> {
-        for adapter in self.adapters.values() {
-            for pattern in adapter.manifest_patterns() {
-                if path.ends_with(pattern) {
-                    return Some(adapter.as_ref());
-                }
-            }
-        }
-        None
-    }
-
-    #[allow(dead_code, reason = "public API method")]
-    pub fn all(&self) -> impl Iterator<Item = &dyn ManifestAdapter> {
-        self.adapters.values().map(|b| b.as_ref())
-    }
 }

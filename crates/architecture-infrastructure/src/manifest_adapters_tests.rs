@@ -5,9 +5,9 @@ mod tests {
     use super::super::manifest::{
         CargoManifestAdapter, NpmManifestAdapter, PnpmManifestAdapter, TsConfigManifestAdapter,
     };
+    use crate::manifest::ManifestRegistry;
     use crate::manifest::register_default_adapters;
-    use architecture_domain::ManifestRegistry;
-    use architecture_domain::project::ManifestAdapter;
+    use architecture_application::ports::ManifestAdapter;
     use std::fs;
     use std::path::PathBuf;
     use tempfile::TempDir;

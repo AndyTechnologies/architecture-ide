@@ -6,9 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{GlobalConfig, ProjectConfig};
 use crate::error::AppError;
-use architecture_domain::{
-    ManifestRegistry, Project, ProjectId, ProjectKind, Timestamp, Workspace, WorkspaceId,
-};
+use crate::manifest::ManifestRegistry;
+use architecture_domain::{Project, ProjectId, ProjectKind, Timestamp, Workspace, WorkspaceId};
 
 /// Read the wall clock and express it as the domain instant.
 ///
