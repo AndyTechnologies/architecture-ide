@@ -5,54 +5,40 @@ produjo.
 
 ## 1. Propuesta antes de implementar
 
-Ninguna funcionalidad se implementa sin una propuesta documentada y aprobada antes de escribir
-código. El artefacto es un RFC en `docs/rfc/` cuando es un diseño —siguiendo la serie existente, con
-su lugar asignado en `docs/rfc/RFC-SERIES-MAP.md`— o un ADR en `docs/bible/decisions/` con su fila
-en `docs/bible/DECISIONS.md` cuando es una decisión y no un diseño.
+El flujo —declarar el issue, acordar el diseño ahí, escribir la propuesta, aprobarla en su PR y recién
+entonces implementar— es de `docs/WAY-OF-WORKING.md` (§1, §3 y §6). Acá queda lo que ese documento no
+puede decidir: qué artefacto toma una propuesta en este repositorio.
 
-Un pull request no es una aprobación: manda el estado del documento. `RFC-001` y `RFC-002` llevan en
-su cabecera que están `Proposed` y que no autorizan implementación, así que un documento que nadie
-revisó no cuenta como acuerdo y "as discussed" no es una respuesta. Quién aprueba qué está en
-`docs/rfc/RFC-002-canonical-ir.md` §14.4, y `docs/bible/DECISIONS.md` registra el resultado tanto en
-su tabla como en `## Change policy`, que exige llevar todo cambio de una decisión aceptada al dueño
-del proyecto antes de implementarlo. Una propuesta rechazada o todavía en discusión no es un permiso
-implícito para empezar: se sigue discutiendo hasta que hay una respuesta, y la respuesta es lo que
-habilita el código. El tamaño pequeño no es una excepción: un cambio de veinte líneas que decide
-algo sin documento también invierte el orden.
+**Un diseño** es un RFC en `docs/rfc/` que sigue la serie existente y tiene su lugar asignado en
+`docs/rfc/RFC-SERIES-MAP.md` §3. **Una decisión** es un ADR en `docs/bible/decisions/` con su fila en
+`docs/bible/DECISIONS.md`, cuyo `## Change policy` fija quién aprueba y quién autoriza cambiar una
+decisión ya aceptada; para los RFC, quién aprueba qué está en
+`docs/rfc/RFC-002-canonical-ir.md` §14.4.
 
-La razón es este repositorio, no una ceremonia. Acá hay una serie de RFCs con propiedad por área
-(`docs/rfc/RFC-SERIES-MAP.md` §3), un IR canónico todavía en diseño
-(`docs/rfc/RFC-002-canonical-ir.md`) y una tesis de determinismo que el contrato tiene que
-sostener. El código que llega antes que su diseño obliga al diseño a parecerse al código, y desde
-ese momento el documento deja de ser la decisión y pasa a ser su descripción.
+**Una propuesta no es una licencia para implementar.** Manda el estado del documento, no el pull
+request que lo abre ni la frase "as discussed": `RFC-001` y `RFC-002` dicen en su cabecera que están
+`Proposed` y que no autorizan implementación, `RFC-006` está `Proposed` sin área asignada, y que el
+código exista no aprueba nada — el refactor de RFC-001 corre hasta F7 en el árbol mientras su
+documento sigue `Proposed`, con la autorización de esas fases fuera del RFC. Las deudas con nombre
+están en `AGENTS.md` §5, puntos 4 y 5.
 
-Dos hechos de hoy, para que la regla no se lea como si describiera algo ya resuelto.
-`docs/rfc/RFC-006-consumer-agnostic-contract.md` también está `Proposed`, y no es uno de los cuatro
-documentos de la serie porque `docs/rfc/RFC-SERIES-MAP.md` no le asignó área. Y el refactor de
-RFC-001 está implementado hasta F7 en el árbol mientras su documento sigue `Proposed`: la autorización
-que habilitó esas fases no está registrada en el RFC, y la decisión 4 de L3 de
-`odd/tasks/refactor-grpc-and-layering.md` solo autoriza F0.2 "with no code change". Que el código
-exista no convierte la propuesta en aprobada; la deuda con nombre está en `AGENTS.md` §5, punto 4.
+La razón es este repositorio: una serie de RFCs con propiedad por área
+(`docs/rfc/RFC-SERIES-MAP.md` §3), un IR todavía en diseño (`docs/rfc/RFC-002-canonical-ir.md`) y una
+tesis de determinismo que el contrato tiene que sostener. El código que llega antes que su diseño
+obliga al diseño a parecerse al código, y desde ese momento el documento deja de ser la decisión y
+pasa a ser su descripción.
 
 ## 2. Sync de Engram antes de abrir un pull request
 
-Todo pull request corre el sync de Engram antes de abrirse, para que todo el equipo trabaje sobre el
-mismo contexto del proyecto:
+Cuándo se sincroniza —`engram sync --import` después de `git pull`, `engram sync` antes de abrir el
+PR— está en `docs/WAY-OF-WORKING.md` §5. Acá queda lo que ese documento no decide: **el store no se
+versiona**. `.engram/` está en `.gitignore`, el store local es de cada persona y no viaja dentro de
+los commits. Las mecánicas —qué escribe `engram sync`, el checklist del PR y las reglas de
+privacidad— son de `docs/ENGRAM.md`.
 
-```bash
-engram sync --import        # al empezar, después de git pull
-engram sync                 # al terminar
-git add .engram/ && git commit -m "sync engram memories"
-engram sync --status        # sin chunks pendientes de importar
-```
-
-`.engram/` viaja en el commit de la rama, y `.engram/chunks/` y `.engram/manifest.json` no se
-editan a mano. El workflow completo, el checklist de PR y las reglas de privacidad están en
-`docs/ENGRAM.md`.
-
-La razón: la memoria del proyecto se versiona en el repositorio, y lo que no viaja al repositorio
-no existe para el resto del equipo. Un pull request sin el sync llega a revisión sin el contexto
-en el que se tomó la decisión.
+La razón: la memoria se sincroniza entre las personas, no se commitea, porque lo que se commitea deja
+estado de runtime en el diff y en la historia de Git. Un pull request sin el sync llega a revisión sin
+el contexto en el que se tomó la decisión.
 
 ## 3. El contrato es de este repositorio
 
@@ -166,7 +152,12 @@ Este orden es el mismo de `AGENTS.md` §2; si una lectura de los dos no coincide
 | `odd/tasks/` | el registro de trabajo: `## Specs`, `## Tasks` y `## Log`, con los comandos exactos y lo medido |
 | `CONTRIBUTING.md` | las siete obligaciones, los gates y la forma de registrar el trabajo |
 | `docs/PRODUCT_BOUNDARY.md` | la frontera motor/consumidor y sus preguntas abiertas |
+| `docs/WAY-OF-WORKING.md` | el flujo —issue declarado, consenso, una rama por issue, el PR que lo cierra— como **proceso, no arquitectura**; las mecánicas del store son de `docs/ENGRAM.md`. |
 | `docs/bible/ROADMAP.md` | solo las fases de producto y la definición de release, que el resto no decide (`docs/rfc/RFC-SERIES-MAP.md` §6). No manda sobre el contrato ni sobre la arquitectura. |
+
+El flujo no se reescribe acá: manda `docs/WAY-OF-WORKING.md` (issue, consenso, rama, PR), que la
+tabla lista como proceso, no como arquitectura. `docs/ENGRAM.md` fija las mecánicas del store y no
+tiene fila: por la misma razón, es proceso, igual que en `AGENTS.md` §2.
 
 Todo lo demás es referencia sin autoridad. `docs/codegraph-vendored-subset.md` es un estudio de
 diseño que no se adoptó, y `docs/ARCHITECTURE.md` describe el layout previo al split en crates. Se

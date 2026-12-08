@@ -32,6 +32,9 @@ Ante un choque del mismo nivel gana el documento que registra la enmienda con fe
 4. `odd/tasks/*.md` — `## Specs`, `## Tasks` y `## Log`, con los comandos exactos y lo medido.
 5. `CONTRIBUTING.md` — las siete obligaciones y la razón de cada una.
 6. `docs/PRODUCT_BOUNDARY.md` — la frontera motor/consumidor, con sus preguntas abiertas.
+7. `docs/WAY-OF-WORKING.md` — el flujo: issue declarado, consenso, una rama por issue y el PR que lo
+   cierra; las mecánicas del store son de `docs/ENGRAM.md`. Es **proceso, no arquitectura**: manda en
+   cómo se trabaja, no sobre el contrato ni sobre la serie de RFCs.
 
 `docs/bible/ROADMAP.md` manda solo en fases de producto y release (`docs/rfc/RFC-SERIES-MAP.md` §6).
 
