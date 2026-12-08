@@ -11,7 +11,7 @@ shape of that proposal — not a single `.proto` file changes until the pull req
 
 | Field | Value |
 | --- | --- |
-| Document | RFC-006, revision 1 |
+| Document | RFC-006, revision 2 |
 | Status | **Proposed** — the seven questions of §10 are answered as of 2026-12-07; acceptance of the design is requested in the pull request that carries this change, and merging it authorizes the contract changes described here but **not** their implementation, which is tracked separately in issue #32 |
 | Date | 2026-12-07 |
 | Reference commit | `63602fc`, branch `docs/contribution-rules` — the audited code is unchanged from `6763ee6`: `git diff --name-only 6763ee6..63602fc -- crates proto apps` is empty, and the later commit adds only `AGENTS.md`, `CONTRIBUTING.md`, `docs/PRODUCT_BOUNDARY.md` and two `README.md` lines |
@@ -86,7 +86,8 @@ rather than a split of the same shape.
 > With all seven questions of §10 answered, the status block states the current rule: merging the
 > pull request that carries §10 authorizes the contract changes described here and **not** their
 > implementation, which is tracked separately in issue #32. "Does not authorize implementation" is
-> unchanged, and the status stays `Proposed` until acceptance and the registration of `C-5` exist.
+> unchanged, the registration of `C-5` exists as of revision 2, and the status stays `Proposed`
+> until acceptance.
 
 ## 2. Context and problem
 
@@ -1112,9 +1113,14 @@ review criteria for Q-1, not implementation details.
 > adapter. The first is still a constraint on where §6.1 places the payload in every response.
 
 **C-5 — The record is registered, not announced.** `RFC-SERIES-MAP.md` §5.6 requires a document to
-be registered in `docs/bible/DECISIONS.md` so an accepted outcome is findable. This document's
-status stays `Proposed` until that registration exists; the registration and any `DECISIONS.md` entry
-are a separate change and are not made by RFC-006 itself.
+be registered in `docs/bible/DECISIONS.md` so an accepted outcome is findable. The criterion is met
+as of revision 2: `RFC-SERIES-MAP.md` §3 gives this document the wire-contract area it owns and §2
+records that it is one of that map's documents and not one of its four, and its row in
+`docs/bible/DECISIONS.md` registers it as `Proposed`. Acceptance is the reviewer's act and is
+requested in the pull request that carries this change, so the status stays `Proposed` here until
+that acceptance lands and the registration records a proposal rather than an accepted outcome. The
+criterion stays in this section because its reason outlives the gap it named: a record nobody can
+find is not a record.
 
 ## 12. Verification list
 
