@@ -421,8 +421,7 @@ la tabla de estado de arriba, no en este párrafo.
 
 Antes de contribuir, leé [`CONTRIBUTING.md`](CONTRIBUTING.md): están las obligaciones del repositorio y la razón de cada una.
 
-Abrí un issue o un pull request con un caso concreto y su evidencia: un workspace, una entrada, el resultado observado y el esperado. Todos los RFC publicados —001, 002 y 006— están en estado `Proposed`, así que una crítica al diseño que nombre el documento y la sección es más útil que una opinión general. No hay CLA ni gobernanza formal: la revisión es técnica y se apoya en los tests. Si cambiás comportamiento, agregá el test que lo cubre y actualizá la documentación que lo describe. La memoria del proyecto se versiona en `.engram/` y se mantiene sincronizada: un pull request sin el sync al día llega a revisión sin el contexto en el que se tomó la decisión. El workflow exacto, el checklist de PR y las reglas de privacidad están en [`docs/ENGRAM.md`](docs/ENGRAM.md).
-
+Abrí un issue o un pull request con un caso concreto y su evidencia: un workspace, una entrada, el resultado observado y el esperado. Todos los RFC publicados —001, 002 y 006— están en estado `Proposed`, así que una crítica al diseño que nombre el documento y la sección es más útil que una opinión general. No hay CLA ni gobernanza formal: la revisión es técnica y se apoya en los tests. Si cambiás comportamiento, agregá el test que lo cubre y actualizá la documentación que lo describe. La memoria del proyecto se sincroniza con Engram antes de abrir un pull request, y el store (`.engram/`) no se versiona: un pull request sin el sync al día llega a revisión sin el contexto en el que se tomó la decisión. El workflow exacto, el checklist de PR y las reglas de privacidad están en [`docs/ENGRAM.md`](docs/ENGRAM.md).
 ---
 
 ## Licencia

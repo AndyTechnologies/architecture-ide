@@ -37,3 +37,6 @@ coverage
 
 # Local tooling cache (CodeGraph DB, daemon sockets/logs)
 .codegraph/
+
+# Engram store: runtime state, not source. Synced with `engram sync`, never committed.
+.engram/
