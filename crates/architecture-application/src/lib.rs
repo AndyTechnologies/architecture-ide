@@ -21,10 +21,15 @@
 //! `testing` module holds them, so application tests construct no infrastructure at
 //! all.
 //!
-//! Each port declares only what [`application`] calls. A capability that nothing
-//! calls — the manifest registry, the shared thread pool — stays with the concrete
-//! the composition root wires, because declaring it here would create an abstraction
-//! with no real consumer. Two methods have a consumer outside this crate.
+//! Most ports declare only what [`application`] calls. A capability that nothing
+//! calls and no layer needs through a port — the shared thread pool — stays with the
+//! concrete the composition root wires, because declaring it here would create an
+//! abstraction with no real consumer. [`ports::ManifestAdapter`] is the one port whose
+//! caller sits below rather than above: DR-002 places manifest discovery and
+//! interpretation in this layer, so the infrastructure discovery adapter implements
+//! this crate's trait over the concrete parsers and owns the registry that holds them,
+//! which is a runtime container rather than a domain value. Two methods have a
+//! consumer outside this crate.
 //! [`ports::SessionCoordinator::run_indexing`] is a blocking operation: the transport
 //! calls it inside `spawn_blocking`, so the async runtime is never blocked, and the
 //! desktop host calls it on the same engine, so there is one behaviour and two

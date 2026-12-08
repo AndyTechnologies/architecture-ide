@@ -4,14 +4,15 @@ use crate::error::AppError;
 use crate::filesystem;
 use crate::hashing;
 use crate::ignore::WorkspaceIgnore;
+use crate::manifest::ManifestRegistry;
 use crate::session_bus::SessionBus;
 use crate::walker::{self, ClassifiedFile, DiscoveryDiagnostic};
 use architecture_application::ports::{PortError, SessionCoordinator};
 use architecture_application::session_event::{SessionWatch, WatchError};
 use architecture_domain::{
     AnalysisWarning, CancellationToken, IndexingConfig, IndexingProgress, IndexingSession,
-    IndexingStatus, ManifestRegistry, SessionId, Severity, SnapshotId, SourceSnapshot, Timestamp,
-    WarningCode, WarningId, WorkspaceId, workspace::FileClassification,
+    IndexingStatus, SessionId, Severity, SnapshotId, SourceSnapshot, Timestamp, WarningCode,
+    WarningId, WorkspaceId, workspace::FileClassification,
 };
 use architecture_ir::identity::{SnapshotFileIdentity, SnapshotIdentity, WarningIdentity};
 use rayon::ThreadPoolBuilder;

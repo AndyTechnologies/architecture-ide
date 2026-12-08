@@ -26,11 +26,11 @@ use architecture_application::ports::{
     GlobalConfigStore as GlobalConfigStorePort, PortError, ProjectConfigStore, SessionCoordinator,
     WorkspaceDiscovery,
 };
-use architecture_domain::{IgnoreConfig, ManifestRegistry, ProjectRef, Workspace};
+use architecture_domain::{IgnoreConfig, ProjectRef, Workspace};
 use architecture_infrastructure::config::{GlobalConfig, GlobalConfigStore, ProjectConfig};
 use architecture_infrastructure::error::AppError;
 use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
-use architecture_infrastructure::manifest::register_default_adapters;
+use architecture_infrastructure::manifest::{ManifestRegistry, register_default_adapters};
 use architecture_infrastructure::workspace_discovery::WorkspaceDiscoveryService;
 use architecture_transport_grpc::server::{GrpcServer, ServerSettings};
 use std::path::{Path, PathBuf};

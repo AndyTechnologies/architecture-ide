@@ -21,6 +21,9 @@
 //! F6b-1 `IndexingCoordinator` implements `SessionCoordinator` directly and
 //! publishes the `session_event` vocabulary into `session_bus` (log entry L33) —
 //! before that, the desktop host carried the only adapter and the edge was absent.
+//! Since DR-002 the same edge carries `ManifestAdapter`: the four parsers in `manifest`
+//! implement the port application declares, and `manifest::ManifestRegistry` is this
+//! crate's own runtime container for them (log entry L37).
 //! It must never depend on `architecture-transport-grpc` nor on `tauri`, which is
 //! confined to the desktop host. `architecture-ir` is here because the indexing
 //! coordinator's session identity tests exercise the canonical derivation through

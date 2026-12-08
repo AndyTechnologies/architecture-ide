@@ -32,7 +32,8 @@
 
 use crate::session_event::{SessionWatch, WatchError};
 use architecture_domain::{
-    GlobalConfig, IgnoreConfig, IndexingConfig, IndexingSession, SessionId, Workspace, WorkspaceId,
+    GlobalConfig, IgnoreConfig, IndexingConfig, IndexingSession, Package, PackageDependency,
+    Project, SessionId, Workspace, WorkspaceId,
 };
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -195,6 +196,43 @@ pub trait WorkspaceDiscovery: Send + Sync {
     /// The returned workspace owns its projects: the application stores it as-is
     /// and never asks the adapter about it again.
     fn open_workspace(&self, root_path: PathBuf) -> Result<Workspace, PortError>;
+}
+
+/// Discovers and interprets the manifests a workspace declares.
+///
+/// One trait with four capabilities — manifest patterns, project detection, package
+/// reading and dependency reading — because the unit of selection is the manifest
+/// format: a file belongs to exactly one adapter, and the adapter that declared the
+/// pattern is the object the discovery service then asks for projects and packages.
+/// A per-capability split would hand one consumer four trait objects for one adapter,
+/// and no consumer here owns an object that needs only one capability. RFC-002 §14.3
+/// records four ports; the code does not justify that split today, so it stays
+/// available for the day a consumer needs it.
+///
+/// **Callers:** none inside `architecture-application`. The consumer is the
+/// infrastructure discovery adapter that implements [`WorkspaceDiscovery`]: it selects
+/// an adapter with [`Self::manifest_patterns`] (through the registry that holds these
+/// objects) and then calls [`Self::detect_projects`] and [`Self::extract_packages`];
+/// [`Self::extract_dependencies`] is the fourth capability of that same selected
+/// object. Declaring the trait here and not below is DR-002: a registry of
+/// `Box<dyn ManifestAdapter>` is a runtime container that can never be encoded,
+/// compared or snapshotted, so it cannot live in the layer of pure values even though
+/// every value the adapters return is a domain value.
+pub trait ManifestAdapter: Send + Sync {
+    /// Unique identifier for this adapter.
+    fn id(&self) -> &str;
+
+    /// File patterns this adapter recognizes.
+    fn manifest_patterns(&self) -> &[&str];
+
+    /// Detect projects from a manifest file.
+    fn detect_projects(&self, manifest_path: &Path, workspace_root: &Path) -> Vec<Project>;
+
+    /// Extract packages from a project.
+    fn extract_packages(&self, project: &Project) -> Vec<Package>;
+
+    /// Extract dependencies from a package.
+    fn extract_dependencies(&self, package: &Package) -> Vec<PackageDependency>;
 }
 
 /// Reads and writes the project configuration stored under a workspace root.
