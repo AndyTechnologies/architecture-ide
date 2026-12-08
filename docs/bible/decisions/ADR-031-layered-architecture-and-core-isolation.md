@@ -40,7 +40,7 @@ Split the backend into a workspace with enforced compilation edges:
 | `architecture-models` | domain | infrastructure, application |
 | `architecture-application` | domain, models | infrastructure, transport, tauri, petgraph, tonic, prost, rayon |
 | `architecture-infrastructure` | domain, application | transport, tauri |
-| `architecture-transport-grpc` | application, models | infrastructure, domain, tauri |
+| `architecture-transport-grpc` | application, models, domain | infrastructure, tauri |
 | `apps/desktop` | all five | — (only crate allowed to use tauri) |
 
 `architecture-ir` (RFC-002 §7.2) is added by RFC-002 as a leaf consumed by
@@ -91,7 +91,7 @@ visible above, and a row marked **open** needs its own authorization.
 | --- | --- | --- | --- | --- |
 | 1 | The workspace has five library crates plus the desktop host | **Six** library crates plus the host; `architecture-ir` was added as a leaf after this ADR | `ls crates` → `architecture-application`, `architecture-domain`, `architecture-infrastructure`, `architecture-ir`, `architecture-models`, `architecture-transport-grpc`; root `Cargo.toml` `members = ["crates/*", "apps/desktop/src-tauri"]` | Recorded by the DR-004 amendment above (and its correction); no action |
 | 2 | `apps/desktop` may depend on "all five" and, per the DR-004 amendment, on all six | Five **direct** path dependencies; `architecture-ir` arrives transitively | `cargo tree -p architecture-ide --depth 1 -e normal`; `cargo tree -p architecture-ide -i architecture-ir -e normal` | Corrected in the DR-004 amendment bullet above; no action |
-| 3 | The `architecture-transport-grpc` row: may depend on application and models; **forbidden:** domain | The crate declares `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain`, and lists neither `architecture-infrastructure` nor `tauri` | **Open discrepancy.** The edge is recorded as an F6 amendment in `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:69,153,168` (log entry L32) and in the manifest comment, but this table and the gate `cargo tree -p architecture-transport-grpc --depth 1 -e normal  # no infrastructure, no domain` still say the opposite. Either the row is amended or the edge is removed; both are code-or-decision work outside a documentation pass |
+| 3 | **Originally:** the `architecture-transport-grpc` row: may depend on application and models; **forbidden:** domain | The crate declares `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain`, and lists neither `architecture-infrastructure` nor `tauri` | **Closed 2026-12-08.** The row changed and the edge stayed: application's public surface is domain typed, so a transport that converts protobuf into `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` must name them (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36`); naming the domain's public value types consumes the contract those types are made of rather than reaching into domain **internals**, and a declared edge the gate can check is better than the same type forwarded through `architecture-models`. The crate table row and the gate below now say so |
 | 4 | Supporting decision 1, as superseded by DR-002: `ManifestAdapter`/`ManifestRegistry` leave Domain for `architecture-application::ports` | The trait and the registry are still in Domain | `crates/architecture-domain/src/project/mod.rs:242` (`pub trait ManifestAdapter`), registered at `crates/architecture-infrastructure/src/manifest.rs:6,431` | **Open execution item.** DR-002 was decided on 2026-12-06 and never executed; see the matching item in the ADR-030 Follow-up and in `## Follow-up` below |
 | 5 | Supporting decision 1's technical port list: `FileWalker`, `Hasher`, `ConfigStore`, `TaskExecutor`, `SessionStore` | Different names and granularity: the ports are the ones the services call after F4 | `crates/architecture-application/src/ports.rs:78` (`SessionCoordinator`), `:177` (`WorkspaceDiscovery`), `:207` (`ProjectConfigStore`), `:229` (`GlobalConfigStore`), each documented with its caller | Amendment: the list was a design sketch; the built port set is the one above |
 | 6 | Decision 2: "models exposes a sanitised `ErrorDto`" | `architecture-models` has no error type at all | `grep -rn "ErrorDto" crates/architecture-models/src` prints nothing; the sanitising conversion is `crates/architecture-transport-grpc/src/error_mapping.rs:1-31,225` (`ERROR_CODE_METADATA_KEY`, constant messages only) | Amendment: sanitisation is implemented in the transport, not as a models DTO |
@@ -105,8 +105,9 @@ visible above, and a row marked **open** needs its own authorization.
   has already failed once.
 - **Extract only a transport crate** (gRPC next to the monolith). Rejected: it
   would put the transport in the same crate as infrastructure and `tauri`, so the
-  transport→infrastructure/domain edge could not be forbidden and D12's mapping
-  could not be enforced.
+  transport→infrastructure edge could not be forbidden, the transport's use of the
+  domain's public value types could not be separated from access to domain internals,
+  and D12's mapping could not be enforced.
 - **Two crates only (core + shell).** Rejected: it cannot separate domain from
   models or infrastructure from application, so the dependency gates that motivate
   the split would not exist.
@@ -126,6 +127,10 @@ visible above, and a row marked **open** needs its own authorization.
   after F2), and the static Rayon pool is replaced by an injected executor.
 - `models` becomes the only vocabulary transport may see, which forces application
   to return models types at its boundary.
+
+  **Corrected 2026-12-08.** `models` is not the only vocabulary the transport may
+  see: application returns domain value types at its boundary, and the crate row
+  above now permits the declared transport→domain edge for those public value types.
 - The `core` module and `StatisticsSummaryDTO` (the `models → core` edge) have no
   home in the target architecture; they stay in `apps/desktop` until D3 deletes
   them with `StatisticsDemo` in F9.
@@ -136,7 +141,7 @@ visible above, and a row marked **open** needs its own authorization.
 
 ```text
 cargo tree -p architecture-application --depth 1 -e normal     # no infrastructure
-cargo tree -p architecture-transport-grpc --depth 1 -e normal  # no infrastructure, no domain
+cargo tree -p architecture-transport-grpc --depth 1 -e normal  # no infrastructure, no tauri
 cargo tree -p architecture-domain -i tauri                     # empty
 grep -rn architecture_infrastructure crates/architecture-application  # empty
 grep -rn "use super::\*" crates/architecture-infrastructure/src       # empty

@@ -33,6 +33,20 @@ possible, and the business surface cannot be versioned independently.
 2. `architecture-transport-grpc` depends on **application and models only**, never
    on infrastructure or domain. Application therefore returns `models` types at its
    boundary, and models exposes a sanitised `ErrorDto`.
+
+   **Amendment 2026-12-08.** The transport may also name `architecture-domain`
+   **public value types**. Application's public surface is domain typed — its ports
+   take and return `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` — so a
+   transport that converts protobuf into that surface must name those types, which is
+   what `crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36` does. The
+   edge was forbidden to stop the transport reaching into domain **internals**;
+   naming the domain's public value types is not reaching into its internals, it is
+   consuming the contract those types are made of. The only alternative was to
+   re-export them through `architecture-models`, which would make the crate graph
+   claim `models` owns a vocabulary it merely forwards and would hide a dependency
+   instead of declaring it; a declared edge that the gate can check is better than a
+   forwarded type that it cannot. Decision 2 is kept as written above and the
+   infrastructure prohibition stands unchanged.
 3. Services: `WorkspaceService` (`OpenWorkspace`, `CloseWorkspace`,
    `ListWorkspaces`), `ConfigService` (`GetGlobalConfig`, `SaveGlobalConfig`,
    `GetProjectConfig`, `SaveProjectConfig`), `IndexingService` (`StartIndexing`,
@@ -81,7 +95,7 @@ here.
 
 | # | Decision in this ADR | Built | Evidence | Owed |
 | --- | --- | --- | --- | --- |
-| 1 | Decision 2: the transport depends on **application and models only**, never on infrastructure or domain | The crate names `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` and neither `architecture-infrastructure` nor `tauri` | **Open discrepancy.** Recorded as an F6 amendment in `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:69,153,168` (log entry L32): application's public surface is domain typed, so conversion must name `Workspace`, `WorkspaceId`, `ProjectRef`, `Timestamp` (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36`). Either decision 2 is amended or the boundary is re-exported; a documentation pass does neither |
+| 1 | Decision 2: the transport depends on **application and models only**, never on infrastructure or domain | The crate names `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` and neither `architecture-infrastructure` nor `tauri` | **Closed 2026-12-08.** Decision 2 is amended above rather than rewritten: the transport may also name `architecture-domain` public value types because application's public surface is domain typed, so conversion must name `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36`); the prohibition was aimed at domain internals, a declared edge the gate can check beats a type forwarded through `architecture-models`, and the infrastructure and `tauri` prohibitions stand |
 | 2 | Decision 2: "models exposes a sanitised `ErrorDto`" | No such type; the sanitisation lives in the transport | `grep -rn "ErrorDto" crates/architecture-models/src` prints nothing; `crates/architecture-transport-grpc/src/error_mapping.rs:1-31` (constant messages, allowlisted codes) and `:225` (the table test) | Amendment: sanitisation is implemented at the transport boundary, not as a models DTO |
 | 3 | Decision 3: `ConfigService` with four RPCs — `GetGlobalConfig`, `SaveGlobalConfig`, `GetProjectConfig`, `SaveProjectConfig` | Two RPCs, `GetConfig` and `UpdateConfig`, with the scope in the request | `proto/architecture/v1/config.proto:100,104` and its header (`:3-9`): `ConfigScope` selects global or project, so a new scope is an enum value, not an RPC | Amendment (F6c): the four operations collapse to two plus a `ConfigTarget`; `WorkspaceService` and `IndexingService` match decision 3 method for method (`workspace.proto:29,38,46`; `indexing.proto:29,34,37,44,50,56`) |
 | 4 | Decision 4: `WatchIndexingSession` is **server streaming only** | Server streaming only | `proto/architecture/v1/indexing.proto:56` `returns (stream IndexingEvent)`; no client-streaming or bidirectional RPC exists anywhere in `proto/` | Confirmed, no action |
@@ -131,8 +145,9 @@ here.
 
 - Level B: transport against the real application for every RPC; error mapping
   table test; streaming tests ST-1…ST-10 of `STREAMING-PROTOCOL.md`.
-- Level C: no transport→infrastructure/domain edge; generated protobuf up to date;
-  no business Tauri command or `invoke` after F9.
+- Level C: no transport→infrastructure edge and no `tauri` in the transport, and no
+  transport→domain edge beyond the public value types decision 2's amendment permits;
+  generated protobuf up to date; no business Tauri command or `invoke` after F9.
 - The compatibility matrix must show a recorded source for each version before F5
   starts; `GRPC-WEB-COMPATIBILITY.md` §4 is that matrix, and the versions quoted
   above are its observed rows, not a pin.
