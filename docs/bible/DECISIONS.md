@@ -47,7 +47,7 @@ This register summarizes the product decisions approved for architecture-ide v1.
 | Topic | Current recommendation | Required validation |
 |---|---|---|
 | SQLite Rust binding | Evaluate `rusqlite` first | Cross-platform build, transactions, thread model, bundled/system SQLite trade-off. |
-| Graph algorithm library | Keep domain-owned types; evaluate `petgraph` | Stable deterministic algorithms, traversal ordering, memory profile. |
+| Graph algorithm library | Decided: `petgraph` 0.8.3 with `StableGraph`, behind `ArchitectureGraphRepository`; the domain keeps its own graph value object for snapshot and transfer (ADR-030; `docs/rfc/f0.2/PETGRAPH-EVALUATION.md` §6) | Closed in F2/F3: one Level A contract suite runs against both backends and `crates/architecture-infrastructure/tests/petgraph_equivalence.rs` proves them equivalent; only `architecture-infrastructure` may name `petgraph`. |
 | Canvas renderer | Evaluate `@xyflow/react` first | Large graph rendering, grouping, routing, viewport performance and replaceability. |
 | Layout algorithm | Deterministic hierarchical/layered layout | Stable geometry across runs and supported platforms. |
 | Session controller | Explicit state enum/coordinator first | Add Statig only if state complexity justifies it. |

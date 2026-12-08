@@ -1,7 +1,15 @@
 # ADR-032 — gRPC transport and Protocol Buffers
 
-- **Status:** Proposed
+- **Status:** Accepted with amendments (2026-12-08)
 - **Date:** 2026-12-06
+- **Accepted:** 2026-12-08 — implemented in `main` across F5 (the `.proto` contract and
+  both code generations), F6 (the server, its security and the three services) and F7
+  (the host that starts it). Measured: `grep -n "^service " proto/architecture/v1/*.proto`
+  prints exactly `ConfigService`, `IndexingService` and `WorkspaceService`, so no
+  `GraphService` and no statistics service exist; the error discriminator is
+  `ERROR_CODE_METADATA_KEY = "error-code"`
+  (`crates/architecture-transport-grpc/src/error_mapping.rs:29`). The amendments are the
+  rows of "Amendments measured on 2026-12-08" below.
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/RFC-001-refactor-grpc.md`,
   `docs/rfc/f0.2/STREAMING-PROTOCOL.md`, `docs/rfc/f0.2/ERROR-BOUNDARIES.md`,
@@ -65,6 +73,22 @@ These are the versions selected outside this repository by the spike's own
 showed that one listener needs no version-specific workaround, so nothing here
 constrains the later choice beyond the `accept_http1` + CORS flags in ADR-033.
 
+## Amendments measured on 2026-12-08
+
+Each row states what this ADR decided, what was built, and what is owed. The decision
+text above is left exactly as written; a row marked **open discrepancy** is not resolved
+here.
+
+| # | Decision in this ADR | Built | Evidence | Owed |
+| --- | --- | --- | --- | --- |
+| 1 | Decision 2: the transport depends on **application and models only**, never on infrastructure or domain | The crate names `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` and neither `architecture-infrastructure` nor `tauri` | **Open discrepancy.** Recorded as an F6 amendment in `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:69,153,168` (log entry L32): application's public surface is domain typed, so conversion must name `Workspace`, `WorkspaceId`, `ProjectRef`, `Timestamp` (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36`). Either decision 2 is amended or the boundary is re-exported; a documentation pass does neither |
+| 2 | Decision 2: "models exposes a sanitised `ErrorDto`" | No such type; the sanitisation lives in the transport | `grep -rn "ErrorDto" crates/architecture-models/src` prints nothing; `crates/architecture-transport-grpc/src/error_mapping.rs:1-31` (constant messages, allowlisted codes) and `:225` (the table test) | Amendment: sanitisation is implemented at the transport boundary, not as a models DTO |
+| 3 | Decision 3: `ConfigService` with four RPCs — `GetGlobalConfig`, `SaveGlobalConfig`, `GetProjectConfig`, `SaveProjectConfig` | Two RPCs, `GetConfig` and `UpdateConfig`, with the scope in the request | `proto/architecture/v1/config.proto:100,104` and its header (`:3-9`): `ConfigScope` selects global or project, so a new scope is an enum value, not an RPC | Amendment (F6c): the four operations collapse to two plus a `ConfigTarget`; `WorkspaceService` and `IndexingService` match decision 3 method for method (`workspace.proto:29,38,46`; `indexing.proto:29,34,37,44,50,56`) |
+| 4 | Decision 4: `WatchIndexingSession` is **server streaming only** | Server streaming only | `proto/architecture/v1/indexing.proto:56` `returns (stream IndexingEvent)`; no client-streaming or bidirectional RPC exists anywhere in `proto/` | Confirmed, no action |
+| 5 | Decisions 5 and 6: `GraphService` is not in F6 and `calculate_statistics` gets no service | Both hold | `grep -n "^service " proto/architecture/v1/*.proto` names three services; `calculate_statistics` is still a Tauri command at `apps/desktop/src-tauri/src/commands/mod.rs:184` | Confirmed, no action |
+| 6 | Decision 1: "business IPC is retired in F9", and decision 6: `calculate_statistics` "stays a Tauri command until F9, then is deleted" | Still before F9: thirteen commands remain registered | `grep -c "#\[tauri::command\]" apps/desktop/src-tauri/src/commands/mod.rs` → 13; `generate_handler!` at `apps/desktop/src-tauri/src/lib.rs:69` | Scheduled, not contradicted: F8/F9 are explicitly not authorized by RFC-001 (`docs/rfc/RFC-001-refactor-grpc.md` §1, §13) |
+| 7 | Decision 8 and the spike note: "No crate version is chosen in this ADR" and "`src-tauri/Cargo.toml` still declares no transport dependency" | The versions are chosen and pinned in the workspace manifest, and the host depends on the transport | Root `Cargo.toml` `[workspace.dependencies]`: `tonic = "0.14.9"`, `tonic-prost = "0.14.9"`, `tonic-web = "0.14.9"`, `prost = "0.14.6"`; `apps/desktop/src-tauri/Cargo.toml` names `architecture-transport-grpc` | Amendment: F5 made the choice and the pin lives in the manifest, so this ADR still records no version — as decision 8 requires. The "still declares no transport dependency" sentence described the F0.2 baseline and is now false |
+
 ## Alternatives considered
 
 - **Keep Tauri IPC as the only transport.** Rejected: it cannot serve a second
@@ -115,7 +139,8 @@ constrains the later choice beyond the `accept_http1` + CORS flags in ADR-033.
 
 ## Follow-up
 
-- F5 adds `proto/architecture/v1/*.proto` and codegen; F6 implements the server for
-  Workspace, Config and Indexing plus security; F9 retires business IPC and deletes
-  `StatisticsDemo`.
-- `GraphService` is revisited after F4.
+- F5 added `proto/architecture/v1/*.proto` and codegen, F6 implemented the server for
+  Workspace, Config and Indexing plus security, and F7 started it from the host. F9 —
+  retiring business IPC — has not run.
+- `GraphService` is revisited after F4; F4 has landed and no `GraphService` exists, so it
+  is still deferred rather than merely unbuilt.

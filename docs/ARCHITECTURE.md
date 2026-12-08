@@ -1,5 +1,21 @@
 # Architecture Documentation
 
+> **Historical document — it describes the single-crate era and no longer matches the
+> tree.** It was written while the whole backend was one crate, so it documents the
+> layers as module paths under `src-tauri/src/` (`commands/`, `application/`, `domain/`,
+> `infrastructure/`, `core/`, `models/`, `error.rs` — see "Backend Responsibilities"
+> below), and it states as the key principle that there is "No HTTP, no WebSockets, no
+> local server" ("Overview", below). Neither is true now: the backend is a Cargo workspace
+> of six crates under `crates/` plus the host at `apps/desktop/src-tauri/`, and the
+> business transport is a local gRPC server (`proto/architecture/v1/*.proto`,
+> `crates/architecture-transport-grpc/`); `invoke` survives only as the deprecated
+> business channel that F9 retires, plus the host plumbing that publishes the server
+> endpoint. The `SessionManager` described below was deleted in F1.
+>
+> Superseded by `docs/rfc/RFC-001-refactor-grpc.md` (Accepted 2026-12-07 for F1–F7),
+> ADR-030 … ADR-034 and `docs/rfc/f0.2/DEPENDENCY-GRAPH.md`. The body is kept unedited:
+> it is the record of how the project got here.
+
 ## Overview
 
 `architecture-ide` is a Tauri v2 desktop application foundation using React + TypeScript (frontend) and Rust (backend) with a clean separation of concerns. The architecture follows a **core-first, IPC-thin** pattern: business logic lives in pure Rust modules, Tauri commands act only as thin adapters, and the frontend communicates via a typed IPC layer.

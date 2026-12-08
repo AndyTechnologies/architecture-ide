@@ -5,6 +5,27 @@
 **Product version target:** 1.0  
 **Current implementation status:** Foundation only; the architecture-analysis product is planned, not yet implemented.
 
+> **Partially historical: the product contract below still stands; its §7 transport and
+> one §8 row do not.** The document was written as the v1.0 product and MVP architecture
+> baseline while the backend was a single crate whose only transport was Tauri IPC. Two
+> present-tense claims are no longer true:
+>
+> - **§7 System architecture** draws `Tauri IPC / Commands + Channels` as the only edge
+>   between frontend and backend, and **§7.1** says to "request graph projections and
+>   analysis results through typed IPC wrappers". The business transport is gRPC over
+>   Protocol Buffers with gRPC-Web for the WebView (ADR-032, ADR-033, ADR-034);
+>   `proto/architecture/v1/*.proto` is the contract; `invoke` still carries the deprecated
+>   business commands until F9.
+> - **§8 Technology baseline**, row *Graph algorithms*: "`petgraph` is a candidate —
+>   Provisional". It is decided: root `Cargo.toml` pins `petgraph = "0.8.3"`, only
+>   `architecture-infrastructure` may name it, and the choice is recorded in
+>   `docs/rfc/f0.2/PETGRAPH-EVALUATION.md` §6 and ADR-030.
+>
+> Superseded for those parts by ADR-030 … ADR-034 and
+> `docs/rfc/RFC-001-refactor-grpc.md` (Accepted 2026-12-07 for F1–F7). Everything else —
+> the product definition, principles, scope, viewpoints, safety boundaries and release
+> criteria — remains in force. The body is kept unedited.
+
 ## 1. Product definition
 
 `architecture-ide` is a desktop development environment centered on understanding, visualizing and eventually evolving software architecture. It is deliberately **not a traditional source-code editor**.

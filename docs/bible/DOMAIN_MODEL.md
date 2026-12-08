@@ -1,5 +1,23 @@
 # Domain Model — architecture-ide
 
+> **Historical document for its file paths and symbol names; §1–§10 remain the target
+> contract.** §11 places the implemented code in `src-tauri/src/domain/` and §11.2 names
+> `WarningId::from_content` in `domain/architecture/identifiers.rs`. Neither path exists:
+> the domain is the `architecture-domain` crate (`crates/architecture-domain/src/`), and
+> identity derivation is owned by `architecture-ir` (DR-004) — the functions are
+> `node_id`, `edge_id`, `snapshot_id` and `warning_id` in
+> `crates/architecture-ir/src/identity.rs:122,175,247,303`, and the domain identifiers
+> are opaque newtypes built through `from_bytes`
+> (`crates/architecture-domain/src/architecture/identifiers.rs:201-215` for `NodeId`,
+> `:303-310` for `SnapshotId`). `SnapshotId::from_manifest` no longer exists. §11 also
+> describes `ManifestAdapter` as a domain trait; DR-002 decided it moves to
+> `architecture-application::ports` and that move is still open
+> (`crates/architecture-domain/src/project/mod.rs:242`).
+>
+> Superseded for those paths and symbols by ADR-031 (whose supporting decision 1 carries
+> DR-004) and `docs/rfc/RFC-002-canonical-ir.md` §7.2; the model in §1–§10 is unchanged and
+> still authoritative. The body is kept unedited.
+
 ## 1. Core rule
 
 The canonical domain model is independent of Tree-sitter, Tauri, React Flow, SQLite and any particular renderer. It records structural facts about a workspace. Parsing libraries and manifest adapters produce evidence; extractors map that evidence into domain entities and relationships.
