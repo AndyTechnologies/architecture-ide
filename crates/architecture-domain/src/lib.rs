@@ -67,6 +67,5 @@ pub use time::Timestamp;
 
 #[allow(unused_imports, reason = "public API exports for downstream consumers")]
 pub use project::{
-    DependencyKind, ManifestAdapter, ManifestInputs, ManifestRegistry, Package, PackageDependency,
-    Project, ProjectKind,
+    DependencyKind, ManifestInputs, Package, PackageDependency, Project, ProjectKind,
 };

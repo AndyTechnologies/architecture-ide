@@ -4,8 +4,8 @@
 mod tests {
     use super::super::workspace_discovery::{WorkspaceDiscoveryService, WorkspaceManager};
     use crate::config::GlobalConfig;
+    use crate::manifest::ManifestRegistry;
     use crate::manifest::register_default_adapters;
-    use architecture_domain::ManifestRegistry;
     use std::fs;
     use std::path::PathBuf;
     use tempfile::TempDir;

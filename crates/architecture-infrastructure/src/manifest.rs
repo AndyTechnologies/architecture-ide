@@ -1,11 +1,10 @@
 //! Manifest adapter implementations.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use architecture_domain::{
-    ManifestAdapter, ManifestRegistry, Package, PackageDependency, Project, ProjectKind,
-    WorkspaceId,
-};
+use architecture_application::ports::ManifestAdapter;
+use architecture_domain::{Package, PackageDependency, Project, ProjectKind, WorkspaceId};
 
 /// Cargo.toml manifest adapter.
 pub struct CargoManifestAdapter;
@@ -424,6 +423,50 @@ impl ManifestAdapter for TsConfigManifestAdapter {
 
     fn extract_dependencies(&self, _package: &Package) -> Vec<PackageDependency> {
         Vec::new()
+    }
+}
+
+/// Registry of manifest adapters, keyed by the identifier each adapter reports.
+///
+/// A runtime container, not a value object: it owns `Box<dyn ManifestAdapter>` and can
+/// never be encoded, compared or snapshotted, which is why it lives in the adapter
+/// layer and not in the domain (DR-002). `BTreeMap` keeps iteration deterministic, so
+/// the same adapters are tried in the same order on every run.
+#[derive(Default)]
+pub struct ManifestRegistry {
+    adapters: BTreeMap<String, Box<dyn ManifestAdapter>>,
+}
+
+impl ManifestRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, adapter: Box<dyn ManifestAdapter>) {
+        self.adapters.insert(adapter.id().to_string(), adapter);
+    }
+
+    #[allow(
+        dead_code,
+        reason = "registry lookup is exercised by tests and diagnostics"
+    )]
+    pub fn get(&self, id: &str) -> Option<&dyn ManifestAdapter> {
+        self.adapters.get(id).map(|b| b.as_ref())
+    }
+
+    pub fn find_for_file(&self, path: &Path) -> Option<&dyn ManifestAdapter> {
+        for adapter in self.adapters.values() {
+            for pattern in adapter.manifest_patterns() {
+                if path.ends_with(pattern) {
+                    return Some(adapter.as_ref());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &dyn ManifestAdapter> {
+        self.adapters.values().map(|b| b.as_ref())
     }
 }
 
