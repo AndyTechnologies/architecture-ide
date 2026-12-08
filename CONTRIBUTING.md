@@ -16,11 +16,12 @@ decisión ya aceptada; para los RFC, quién aprueba qué está en
 `docs/rfc/RFC-002-canonical-ir.md` §14.4.
 
 **Una propuesta no es una licencia para implementar.** Manda el estado del documento, no el pull
-request que lo abre ni la frase "as discussed": `RFC-001` y `RFC-002` dicen en su cabecera que están
-`Proposed` y que no autorizan implementación, `RFC-006` está `Proposed` sin área asignada, y que el
-código exista no aprueba nada — el refactor de RFC-001 corre hasta F7 en el árbol mientras su
-documento sigue `Proposed`, con la autorización de esas fases fuera del RFC. Las deudas con nombre
-están en `AGENTS.md` §5, puntos 4 y 5.
+request que lo abre ni la frase "as discussed": `RFC-002` dice en su cabecera que está `Proposed` y
+que no autoriza implementación, `RFC-006` está `Proposed` sin área asignada, y `RFC-001` está
+`Accepted` solo para F1–F7 —el alcance que corre hoy en el árbol— y no autoriza F8–F12. Que el código
+exista no aprobó nada: la aceptación es un acto del dueño posterior al código, con el registro de cómo
+se llegó ahí —y de los cinco puntos donde esa cadena es delgada— en el §13 del RFC. Las deudas con
+nombre están en `AGENTS.md` §5, puntos 4 y 5.
 
 La razón es este repositorio: una serie de RFCs con propiedad por área
 (`docs/rfc/RFC-SERIES-MAP.md` §3), un IR todavía en diseño (`docs/rfc/RFC-002-canonical-ir.md`) y una

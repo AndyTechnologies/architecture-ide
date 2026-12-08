@@ -10,8 +10,9 @@ para proyectarla en vistas físicas y lógicas por nivel de proyecto y de módul
 en Rust, sin LLM ni APIs externas, y determinista. Los seis crates están en `crates/`; `apps/desktop`
 es el cliente actual (Tauri v2 + React 19), que arranca el servidor gRPC del motor y todavía consume
 el negocio por IPC de Tauri; `docs/rfc/RFC-001-refactor-grpc.md` describe ese refactor (capas con
-bordes de compilación verificables y transporte gRPC), en estado `Proposed`, y F8/F9 son las fases que
-faltan para que el cliente hable gRPC y el IPC de negocio se retire. La frontera no cambia con eso:
+bordes de compilación verificables y transporte gRPC), aceptado el 2026-12-07 para F1–F7 y sin
+autorizar F8–F12, y F8/F9 son las fases que faltan para que el cliente hable gRPC y el IPC de negocio
+se retire. La frontera no cambia con eso:
 **el producto es el motor; la interfaz es un consumidor entre varios posibles**
 (`docs/PRODUCT_BOUNDARY.md`). Qué de todo eso está implementado y qué no, en `README.md`,
 «Estado actual»: este archivo no repite ese estado.
@@ -23,10 +24,11 @@ Ante un choque del mismo nivel gana el documento que registra la enmienda con fe
 1. `proto/architecture/v1/*.proto` — el contrato de negocio y su única fuente (`proto/README.md`).
 2. `docs/rfc/RFC-001-refactor-grpc.md` y `docs/rfc/f0.2/*` para transporte, capas y grafo de crates;
    `docs/rfc/RFC-002-canonical-ir.md` para el IR, y el resto de `docs/rfc/RFC-0*.md` para el área que
-   `docs/rfc/RFC-SERIES-MAP.md` §3 le asigna. Los `Proposed` mandan sobre el diseño, no autorizan
-   implementar. `docs/rfc/RFC-006-consumer-agnostic-contract.md` existe también como `Proposed` y **no**
-   es uno de los cuatro documentos de la serie: el mapa no le asigna área (§5), así que se lee como
-   propuesta del consumidor, nunca como autoridad de un área.
+   `docs/rfc/RFC-SERIES-MAP.md` §3 le asigna. RFC-001 está `Accepted` para F1–F7 y su autoridad llega
+   hasta ahí (`docs/rfc/RFC-001-refactor-grpc.md` §13.5); los `Proposed` mandan sobre el diseño y no
+   autorizan implementar. `docs/rfc/RFC-006-consumer-agnostic-contract.md` existe también como
+   `Proposed` y **no** es uno de los cuatro documentos de la serie: el mapa no le asigna área (§5), así
+   que se lee como propuesta del consumidor, nunca como autoridad de un área.
 3. `docs/bible/DECISIONS.md` y `docs/bible/decisions/`: desde ADR-030 fila y archivo comparten
    identificador, y `ADR-001` a `ADR-007` numeran distinto que las filas: citá la ruta del archivo.
 4. `odd/tasks/*.md` — `## Specs`, `## Tasks` y `## Log`, con los comandos exactos y lo medido.
@@ -147,27 +149,31 @@ documentación (`CONTRIBUTING.md` §1).
    no tiene.
 3. **`architecture-transport-grpc` también nombra el dominio.** Hecho:
    `crates/architecture-transport-grpc/Cargo.toml` declara `architecture-domain` además de
-   `application` y `models`. Dice otra cosa: la tabla de aristas de
-   `docs/rfc/RFC-001-refactor-grpc.md` §6.2, que lista solo `application` y `models`. La enmienda está
-   registrada fuera del RFC, en `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 (fila de tabla y tabla de
-   enmiendas) y en el log L32, porque `docs/rfc/RFC-SERIES-MAP.md` §5.5 prohíbe reescribir el RFC en
-   su lugar. **Hoy manda el código con su enmienda**: `application`, `models` y `domain`; nunca
-   `infrastructure` ni `tauri`. Falta que RFC-001 registre la enmienda en su propio texto cuando su
-   dueño lo revise.
-4. **La autorización que habilitó F1..F7 no está escrita en ningún documento.** Hecho: el árbol
-   contiene F1..F7 —seis crates, el servidor gRPC y el host que lo arranca— y
-   `odd/tasks/refactor-grpc-and-layering.md` registra cada slice con sus comandos y sus resultados.
-   Dicen otra cosa: `CONTRIBUTING.md` §1 y la cabecera de `docs/rfc/RFC-001-refactor-grpc.md`, que
-   siguen diciendo que `Proposed` no autoriza implementar; la decisión 4 de L3 autoriza F0.2, "with no
-   code change". **Hoy manda el código**: existe y está medido. Falta que el dueño registre qué
-   autorizó cada fase (cambio de estado del RFC o una entrada de log con fecha), para que la regla de
-   `CONTRIBUTING.md` §1 no quede como letra muerta.
-5. **RFC-006 existe y su área no está asignada.** Hecho:
-   `docs/rfc/RFC-006-consumer-agnostic-contract.md` existe, está `Proposed` y todavía no está
-   commiteado (`git status` lo muestra sin seguimiento). Dicen otra cosa: `docs/rfc/RFC-SERIES-MAP.md` §1/§2 enumera cuatro RFCs y su §3 no le asigna
-   área; `CONTRIBUTING.md` nombra solo RFC-003, RFC-004 y RFC-005 como documentos que faltan. **Hoy
-   manda el código y el contrato actual**: RFC-006 no autoriza ningún cambio de `.proto` (su §1).
-   Falta que el mapa le asigne un área —o le niegue una— y que el registro lo liste.
+   `application` y `models`. Decía otra cosa: la tabla de aristas de
+   `docs/rfc/RFC-001-refactor-grpc.md` §6.2, que listaba solo `application` y `models`. La enmienda se
+   registró primero fuera del RFC, en `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 (fila de tabla y tabla de
+   enmiendas) y en el log L32, porque `docs/rfc/RFC-SERIES-MAP.md` §5.5 prohíbe reescribir el RFC en su
+   lugar y solo su dueño lo enmienda. **Hoy manda el código con su enmienda**: `application`, `models`
+   y `domain`; nunca `infrastructure` ni `tauri`. El propio RFC-001 la registra desde el 2026-12-07
+   (§6.2, enmienda fechada con el log L32): documento y código coinciden y la contradicción queda
+   cerrada.
+4. **La autorización que habilitó F1..F7 no estaba escrita en ningún documento, y se cerró el
+   2026-12-07.** Hecho: el árbol contiene F1..F7 —seis crates, el servidor gRPC y el host que lo
+   arranca— y `odd/tasks/refactor-grpc-and-layering.md` registra cada slice con sus comandos y sus
+   resultados. Decían otra cosa: `CONTRIBUTING.md` §1 y la cabecera de
+   `docs/rfc/RFC-001-refactor-grpc.md`, que sostenían que `Proposed` no autoriza implementar, y la
+   decisión 4 de L3, que solo autorizaba F0.2 "with no code change". **Resuelto**: ese RFC pasó a
+   `Accepted` para F1–F7 y su §13 es ahora el registro de autorización —el asiento de cada slice, los
+   cinco puntos donde esa cadena es delgada (§13.4) y la aceptación misma (§13.5), que excluye
+   F8–F12—. Lo que queda es más pequeño que lo que había: ningún asiento del log cita el `S#`/`D#` que
+   implementa, así que la autorización existe y la cadena de cita desde el log sigue sin cerrarse.
+5. **RFC-006 está publicado y su área no está asignada.** Hecho:
+   `docs/rfc/RFC-006-consumer-agnostic-contract.md` existe, está commiteado y su cabecera lo deja en
+   `Proposed` —no autoriza ningún cambio de `.proto`—. Dicen otra cosa:
+   `docs/rfc/RFC-SERIES-MAP.md` §1/§2 enumera cuatro RFCs y su §3 no le asigna área; `CONTRIBUTING.md`
+   nombra solo RFC-003, RFC-004 y RFC-005 como documentos que faltan. **Hoy manda el código y el
+   contrato actual**: RFC-006 no autoriza ningún cambio de `.proto` (su §1). Falta que el mapa le
+   asigne un área —o le niegue una— y que el registro lo liste.
 
 ## 6. Cómo verificar antes de decir que algo funciona
 

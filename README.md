@@ -120,8 +120,8 @@ Los documentos que poseen cada tema, que este README no duplica:
 | Proceso, obligaciones y gates | `CONTRIBUTING.md` |
 | Cómo trabajar acá como agente | `AGENTS.md` |
 
-RFC-001, RFC-002 y RFC-006 están en estado `Proposed`: mandan sobre el diseño y no autorizan
-implementar (`AGENTS.md` §2).
+RFC-001 está `Accepted` desde el 2026-12-07 para F1–F7 y no autoriza F8–F12; RFC-002 y RFC-006
+están en estado `Proposed`: mandan sobre el diseño y no autorizan implementar (`AGENTS.md` §2).
 
 ---
 
@@ -383,7 +383,7 @@ Cada tema tiene un dueño; el índice de arriba dice cuál. Los documentos que u
 va a querer abrir:
 
 - [`proto/README.md`](proto/README.md) — el contrato de negocio: servicios y RPC, reglas de los `.proto` y por qué `graph.proto` no existe.
-- [`docs/rfc/RFC-001-refactor-grpc.md`](docs/rfc/RFC-001-refactor-grpc.md) — refactor a capas y transporte gRPC, con las fases F1..F12. Estado: Proposed.
+- [`docs/rfc/RFC-001-refactor-grpc.md`](docs/rfc/RFC-001-refactor-grpc.md) — refactor a capas y transporte gRPC, con las fases F1..F12. Estado: Accepted para F1..F7 (2026-12-07); F8..F12 no autorizadas.
 - [`docs/rfc/RFC-002-canonical-ir.md`](docs/rfc/RFC-002-canonical-ir.md) — IR canónico, identidad y procedencia. Estado: Proposed.
 - [`docs/rfc/RFC-006-consumer-agnostic-contract.md`](docs/rfc/RFC-006-consumer-agnostic-contract.md) — qué tendría que decir el contrato para un consumidor que no es esta app. Estado: Proposed.
 - [`docs/rfc/RFC-SERIES-MAP.md`](docs/rfc/RFC-SERIES-MAP.md) — mapa de la serie, dependencias y propiedad de cada área.
@@ -421,7 +421,7 @@ la tabla de estado de arriba, no en este párrafo.
 
 Antes de contribuir, leé [`CONTRIBUTING.md`](CONTRIBUTING.md): están las obligaciones del repositorio y la razón de cada una.
 
-Abrí un issue o un pull request con un caso concreto y su evidencia: un workspace, una entrada, el resultado observado y el esperado. Todos los RFC publicados —001, 002 y 006— están en estado `Proposed`, así que una crítica al diseño que nombre el documento y la sección es más útil que una opinión general. No hay CLA ni gobernanza formal: la revisión es técnica y se apoya en los tests. Si cambiás comportamiento, agregá el test que lo cubre y actualizá la documentación que lo describe. La memoria del proyecto se sincroniza con Engram antes de abrir un pull request, y el store (`.engram/`) no se versiona: un pull request sin el sync al día llega a revisión sin el contexto en el que se tomó la decisión. El workflow exacto, el checklist de PR y las reglas de privacidad están en [`docs/ENGRAM.md`](docs/ENGRAM.md).
+Abrí un issue o un pull request con un caso concreto y su evidencia: un workspace, una entrada, el resultado observado y el esperado. De los RFC publicados, RFC-001 está aceptado para F1–F7 y no autoriza el resto de sus fases, mientras RFC-002 y RFC-006 siguen en estado `Proposed` y no autorizan implementar, así que una crítica al diseño que nombre el documento y la sección es más útil que una opinión general. No hay CLA ni gobernanza formal: la revisión es técnica y se apoya en los tests. Si cambiás comportamiento, agregá el test que lo cubre y actualizá la documentación que lo describe. La memoria del proyecto se sincroniza con Engram antes de abrir un pull request, y el store (`.engram/`) no se versiona: un pull request sin el sync al día llega a revisión sin el contexto en el que se tomó la decisión. El workflow exacto, el checklist de PR y las reglas de privacidad están en [`docs/ENGRAM.md`](docs/ENGRAM.md).
 ---
 
 ## Licencia
