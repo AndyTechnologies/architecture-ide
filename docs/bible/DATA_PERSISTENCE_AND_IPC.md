@@ -1,5 +1,30 @@
 # Data, Persistence & IPC
 
+> **Historical document for what it says about transport and the session API; §2, §8, §9.1, §9.2
+> and §9.5 still describe the tree.** It was written as Phase 1 closed (`e797fb4`, 2026-12-04),
+> when the backend was a single crate and business traffic ran over Tauri IPC. What is no longer
+> true: §6.2 and §7 make a per-session Tauri `Channel` the progress mechanism, and §9.4 attributes
+> it to `SessionManager`, deleted in F1 (`grep -rn SessionManager --include=*.rs` returns nothing);
+> §9.3 presents the IPC commands as the business API, which is now the gRPC contract of
+> `proto/README.md`, and the WebView channel survives only as the deprecated path with a single
+> final message (`apps/desktop/src-tauri/src/commands/mod.rs:233`) while progress travels the
+> session bus to the `WatchIndexingSession` stream
+> (`proto/architecture/v1/indexing.proto:56`).
+>
+> What still holds: §2 and §9.1 — RON in the platform config directory and in
+> `<workspace>/.architecture-ide/config.ron`, neither carrying `schema_version`, plus
+> `.archide.ignore` created once with `create_new` — is what
+> `crates/architecture-infrastructure/src/config.rs` and `ignore.rs` do; §9.2 — no SQLite yet,
+> snapshots in memory only, the workspace's only two writes — because `persistence.rs` returns
+> `"not implemented - Phase 7"`; §8, one shared Rayon pool; §9.5, with its four tests in
+> `crates/architecture-infrastructure/src/indexing_coordinator_tests.rs`. §1, §4 and §5 stay
+> unmarked on purpose: they state unimplemented goals (SQLite, incremental cache), which are neither
+> a description of the tree nor stale.
+>
+> Superseded by `docs/HOW-IT-WORKS.md` (how indexing runs today and how progress reaches a client),
+> `docs/rfc/RFC-001-refactor-grpc.md` (the transport change) and `proto/README.md` (the contract).
+> The body is kept as written.
+
 ## 1. Data categories and storage locations
 
 | Data | Format/store | Location | Purpose |
