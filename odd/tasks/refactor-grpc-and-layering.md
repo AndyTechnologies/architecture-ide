@@ -5567,3 +5567,145 @@ stated:
    that will exercise it; nothing here should be read as proof that it is used today.
 3. **`ManifestRegistry::get` is still test-only.** It keeps its allowance and its
    behaviour; if a consumer appears it loses the allowance without another change.
+
+### L38 — The register lost five rows to two merges, and the rule that catches it
+
+The five rows `ADR-030` to `ADR-034` of `docs/bible/DECISIONS.md` read `Proposed` while their ADR
+files read `Accepted` and `Accepted with amendments (2026-12-08)`. PR #34 (`68bd3de`, 2026-12-07)
+had put them in their final state; two merges reverted them and the result reached `main` in the
+merge of PR #35 (`8f19da9`, 2026-12-08). Nobody saw it because a merge resolution is not read as a
+diff, and because the file that lost the content was documentation.
+
+**(a) What was lost, and which merge lost it.**
+
+| Commit | What it is | `ADR-030` state in the file |
+| --- | --- | --- |
+| `68bd3de` | squash of PR #34 into `main`: the good state | `Accepted (2026-12-08)` |
+| `cc2d0fc` | RFC-006 branch opened before #34; adds the `RFC-006` row | `Proposed` |
+| `a470412` | `Merge branch 'main' into docs/rfc-006-answers`; parents `cc2d0fc` and `68bd3de` | `Proposed` — **first loss** |
+| `176fbb1` | #36 branch created on `68bd3de`; corrects the ADR-031 and ADR-032 cells | `Accepted (2026-12-08)` |
+| `f7b1267` | merge of #36 into `main` | `Accepted (2026-12-08)` |
+| `743bbd9` | `Merge branch 'main' into docs/rfc-006-answers`; parents `a470412` and `f7b1267` | `Proposed` — **second loss, with the good parent in front of it** |
+| `8f19da9` | merge of PR #35 into `main`; today it is `origin/main` | `Proposed` |
+
+`a470412` had the good content in its second parent (`68bd3de`) and resolved the file from the
+first. `743bbd9` had it in front again, this time in `f7b1267`, and kept the reverted side once
+more: not a single accident, but the same resolution applied twice, the second time choosing the
+tree the first had already lost.
+
+**(b) The evidence, as measured.**
+
+```text
+$ for c in 68bd3de cc2d0fc a470412 176fbb1 f7b1267 743bbd9 8f19da9; do printf '%-9s ' $c; \
+    git show $c:docs/bible/DECISIONS.md | grep '^| ADR-030' | awk -F'|' '{print $4}'; done
+68bd3de    Accepted (2026-12-08)
+cc2d0fc    Proposed
+a470412    Proposed
+176fbb1    Accepted (2026-12-08)
+f7b1267    Accepted (2026-12-08)
+743bbd9    Proposed
+8f19da9    Proposed
+
+$ git diff 68bd3de 8f19da9 -- docs/bible/DECISIONS.md | grep '^-' | grep -v '^---' | cut -c1-68
+-| ADR-030 | ArchitectureGraph is a domain value object and Architec
+-| ADR-031 | Layered Cargo workspace with a domain that cannot depen
+-| ADR-032 | gRPC over Protocol Buffers as the business transport, w
+-| ADR-033 | gRPC-Web as the WebView transport, served by the same s
+-| ADR-034 | Local gRPC server binds loopback only with an ephemeral
+```
+
+The two merges that carried the loss towards `main` show no diff for that file:
+`git show 743bbd9 -- docs/bible/DECISIONS.md` and `git show 8f19da9 -- docs/bible/DECISIONS.md`
+return 0 lines each, because the result matches one of their parents and a merge's combined diff
+suppresses that file. There is the hole: the commit that deleted the rows has no diff to review.
+
+**(c) What the restoration contains.**
+
+The five rows, status and consequence cell, copied from
+`git show 68bd3de:docs/bible/DECISIONS.md`, which is the source and not memory. The restore itself
+touched nothing else in that file: `git diff --stat` over it is five lines replaced, and
+`git diff 68bd3de -- docs/bible/DECISIONS.md` leaves **one single insertion**, the `RFC-006` row a
+later PR added and which is kept (`grep -c '^| RFC-006'` = 1, same as `origin/main`).
+`grep -c 'Accepted' docs/bible/DECISIONS.md` goes from **29** to **34**. A verbatim restore brings
+back claims that were true at the source, so every restored consequence cell was then read against
+the tree; two clauses had stopped being true and were corrected in place, so `ADR-030` and
+`ADR-031` are the only rows that differ from `68bd3de` at all — see (f).
+
+**(d) The second file that was still describing the loss.**
+
+The banner of `docs/bible/DOMAIN_MODEL.md` said DR-002 moved `ManifestAdapter` to
+`architecture-application::ports` and that the move was still open, citing
+`crates/architecture-domain/src/project/mod.rs:242`. That line no longer exists: DR-002 was executed
+on 2026-12-08 (`164678f`, L37), the port is at
+`crates/architecture-application/src/ports.rs:221`, the four adapters and their `ManifestRegistry`
+at `crates/architecture-infrastructure/src/manifest.rs:436`, and nothing of the dead reference
+remains. The banner keeps its shape and its voice: only the fact changed.
+
+**(e) The rule that prevents the third time.**
+
+`docs/WAY-OF-WORKING.md` gains §7, «Un archivo de registro no se fusiona a ciegas», and a row in
+the §5 table. A register-style file is worth its rows — a decision register, a series map, an
+index, an ADR table — and the merge can resolve it from one side leaving no diff. Before opening
+the PR the lines the branch deletes relative to `main` in those files are read and each one is
+justified:
+
+```bash
+git diff origin/main -- docs/bible/DECISIONS.md docs/rfc/RFC-SERIES-MAP.md | grep '^-' | grep -v '^---'
+```
+
+Output in this restoration, where the five deleted lines are the deliberate substitution
+(`Proposed` → `Accepted` rows), and where the series map prints nothing because the branch does
+not touch it:
+
+```text
+$ git diff origin/main -- docs/bible/DECISIONS.md docs/rfc/RFC-SERIES-MAP.md \
+    | grep '^-' | grep -v '^---' | cut -c1-68
+-| ADR-030 | ArchitectureGraph is a domain value object and Architec
+-| ADR-031 | Layered Cargo workspace with a domain that cannot depen
+-| ADR-032 | gRPC over Protocol Buffers as the business transport, w
+-| ADR-033 | gRPC-Web as the WebView transport, served by the same s
+-| ADR-034 | Local gRPC server binds loopback only with an ephemeral
+```
+
+The lines are cut at 68 columns so they can be read here; the §7 command cuts nothing. Applied to
+the incident, the same check names the five rows `main` lost (`git diff 68bd3de 8f19da9 …` in (b)).
+A row another PR added shows up as `-` and cannot be justified: it is restored before opening.
+
+**(f) The restored cells that had stopped being true.**
+
+A row faithful to its source and false to the tree is the same defect this entry exists to fix, so
+each restored consequence cell was checked. Two clauses failed, both in cells whose facts moved
+between `68bd3de` and `8f19da9`:
+
+| Cell | Clause as restored from `68bd3de` | Why it is false today | Corrected to |
+| --- | --- | --- | --- |
+| `ADR-030` | "DR-002 … is decided and still unexecuted — open item in the ADR's Follow-up" | DR-002 was executed in `164678f` (L37) | executed on 2026-12-08, naming `crates/architecture-application/src/ports.rs:221` and `crates/architecture-infrastructure/src/manifest.rs:436` |
+| `ADR-031` | "Open: the transport→domain edge and the unexecuted DR-002 port move, both tabulated in the ADR" | the transport→domain edge was ratified on 2026-12-08 (ADR-031 row 3, "Closed 2026-12-08"; `crates/architecture-transport-grpc/Cargo.toml` declares `architecture-domain`) and DR-002 was executed | the edge is declared and limited to domain public value types (2026-12-08), and DR-002 executed with the port and the registry named |
+
+The other three were left byte-identical, because nothing they claim moved in the interval. What
+moved in it is the whole story: `git diff --stat 68bd3de HEAD -- crates apps proto src Cargo.toml
+package.json` is 11 files, all of them DR-002 — the port, the registry, its callers and
+`crates/architecture-domain/src/project/mod.rs` — and no `.proto`, no transport file, no frontend
+file.
+
+| Cell | Clause checked | Evidence |
+| --- | --- | --- |
+| `ADR-032` | three services over `proto/`; `protoc` an external requirement; the transport depends on domain; `ConfigService` two scoped RPCs; business IPC stays F9 | `grep -n '^service ' proto/architecture/v1/*.proto` → `ConfigService`, `IndexingService`, `WorkspaceService`; `crates/architecture-transport-grpc/build.rs:7-14`; the transport `Cargo.toml` lists `architecture-domain`; `service ConfigService` declares only `GetConfig` and `UpdateConfig`; `src/lib/tauri/commands.ts` still carries the business commands |
+| `ADR-033` | the listener half is in `main`; the client layer under `src/lib/grpc/` is not built | `server/mod.rs:291` (`accept_http1(true)`), `:293` (`cors_layer` applied outside `GrpcWebLayer` at `:295`); `tauri.conf.json` `connect-src` ends `http://127.0.0.1:*`; `diff <(git ls-tree -r --name-only 68bd3de -- src/lib/grpc \| sort) <(find src/lib/grpc -type f \| sort)` → identical, and the tree is `generated/` plus `generated.test.ts` only |
+| `ADR-034` | loopback `:0`; 32-byte CSPRNG token compared in constant time; explicit Origin/Host rejection; shutdown invalidates the credential; three items owed | `server/settings.rs:123,259` (`127.0.0.1:0`); `server/token.rs:29` (`TOKEN_BYTES = 32`) and `:159` (`constant_time_eq`); `middleware/security.rs:93,112`; `server/mod.rs:331`; the owed list is unchanged — `settings.rs:40` still calls the per-platform list unobserved, `grep -rn 'concurrency_limit\|max_connection\|max_stream' crates/architecture-transport-grpc/src` prints nothing, and ADR-034 row 4 records the drain as not built |
+
+One clause deserves naming although it did not move: `ADR-032`'s "`ErrorDto` lives in the
+transport" names a type that exists nowhere in the tree. ADR-032 row 6 already records it as an
+amendment — "No such type; the sanitisation lives in the transport", at
+`crates/architecture-transport-grpc/src/error_mapping.rs:1-31,225` — and it read the same way at
+`68bd3de`, so it is a pre-existing shorthand and not a regression, and it was left alone.
+
+**(g) Still open, said and not hidden.**
+
+1. **The ADR pass this entry owed was done in the same change.** ADR-030's Follow-up (lines 119
+   and 129) and ADR-031's row 4, row 5 and `## Follow-up` still called DR-002 unexecuted; each
+   original sentence is kept and closed in place with a dated `**Closed 2026-12-08.**` correction
+   naming the port, the registry and L37. ADR-031's row 5 port line numbers were corrected too,
+   because DR-002 shifted them.
+2. **Nothing prevents a third merge like this.** The §7 check is manual and does not run in CI; if
+   nobody runs it before opening the PR, the hole stays open.
