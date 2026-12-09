@@ -1,6 +1,8 @@
 # Capas — las cuatro capas y el grafo de crates
 
-> **Estado: propuesta.** Se aprueba o se corrige en su PR. Hasta que se acepte, es una propuesta más, no una regla impuesta.
+> **Estado: aceptada — 2026-12-09.** Vinculante desde su aceptación: es la autoridad del vocabulario
+> de capas. Se propuso el 2026-12-08 y el owner la aceptó el 2026-12-09; la propuesta queda como
+> historia, no como estado.
 
 - **Issue:** #38 — el vocabulario de capas no tenía documento canónico.
 - **Base:** `main` — `68bd3de` al escribirse, `8f19da9` tras rebasear. Las salidas de §4 se corrieron
@@ -13,11 +15,9 @@
   en el gate, con las rutas relativas al clon: `cargo tree … | sed "s|$PWD/||g"`. `cargo tree` imprime
   la ruta absoluta de quien lo corre; sin ese `sed`, la salida citada depende del checkout. Las
   versiones son las que resuelve el `Cargo.lock` de la base.
-- **Relación con la PR #18:** `AGENTS.md` —el mapa de agentes— y `CONTRIBUTING.md` todavía no están en
-  `main`; viven en esa PR. Este documento aporta el vocabulario de capas que ese mapa va a citar, y
-  `AGENTS.md` §4 es el lugar donde se lee. El orden de merge importa: si #18 entra primero, el
-  vocabulario de §1 y §7 se revisa contra las palabras que use `AGENTS.md`; si entra después, la
-  entrada que la cierra incluye el enlace desde `AGENTS.md` §4.
+- **Relación con la PR #18:** `AGENTS.md` —el mapa de agentes— y `CONTRIBUTING.md` están en `main`
+  desde que la PR #18 se mergeó, el 2026-12-09. Este documento sigue siendo el vocabulario de capas
+  que ese mapa cita, y `AGENTS.md` §4 es el lugar donde se lee.
 - **Alcance:** las cuatro capas, qué crate vive en cada una, la regla de dirección y un gate por regla. No cambia código, manifiestos, protos ni ninguna tabla de aristas existente.
 - **Autoridad de lo que se cita:** `docs/rfc/RFC-SERIES-MAP.md` §3 decide quién es dueño de qué; ADR-031 y `docs/rfc/RFC-001-refactor-grpc.md` §6.2 son dueños de las aristas de compilación; `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 es el grafo medido del refactor.
 
@@ -480,7 +480,7 @@ Un revisor reconoce una violación por la arista, no por el diagrama. Las formas
   tabla que va a divergir.
 - Un cambio de capa —mover una crate, agregar una, retirar una arista— se hace en el mismo PR que
   actualiza la tabla de §2, el gate de §4 que corresponda, la tabla dueña de la arista y el mapa de
-  agentes (`AGENTS.md` §4, hoy en la PR #18). Un gate que falla es una arista real, no un documento
+  agentes (`AGENTS.md` §4). Un gate que falla es una arista real, no un documento
   desactualizado.
 - Los cuatro textos de §1 son del owner. Se citan literalmente; no se parafrasean ni se corrigen las
   tildes.
