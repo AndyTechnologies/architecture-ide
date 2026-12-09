@@ -265,6 +265,7 @@ architecture-ide/
 
 ## Documentación
 
+- [`docs/HOW-IT-WORKS.md`](docs/HOW-IT-WORKS.md) — **empezá por acá**: el flujo completo explicado desde cero, con diagramas. Qué hace el producto, cómo indexa, cómo deriva la identidad y cómo sale del motor.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — arquitectura de la base, responsabilidades por capa y flujo IPC. Describe el layout previo al split en crates.
 - [`docs/bible/PROJECT_BIBLE.md`](docs/bible/PROJECT_BIBLE.md) — definición del producto, principios y límites.
 - [`docs/bible/ROADMAP.md`](docs/bible/ROADMAP.md) — fases, criterios de aceptación y estado de entrega.
