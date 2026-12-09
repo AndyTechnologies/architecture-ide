@@ -1,9 +1,9 @@
 //! `architecture-ir` — canonical identity kernel of the Architecture IDE.
 //!
 //! Responsibility: derive the deterministic architecture identities (node, edge,
-//! snapshot and warning) from primitives-only inputs. This crate owns the hashing
-//! and the canonical encodings; the domain owns the identifier newtypes and stays
-//! hashing-free.
+//! snapshot, warning and fact) from primitives-only inputs. This crate owns the
+//! hashing and the canonical encodings; the domain owns the identifier newtypes and
+//! stays hashing-free.
 //!
 //! Dependency direction: a leaf. It depends on **no workspace crate** and, in
 //! particular, never on `architecture-domain` — DR-001 forbids the edge in both
@@ -17,10 +17,12 @@
 //!
 //! It also owns the canonical IR document (RFC-002 §11 IR-1): the versioned
 //! [`fact::FactSet`] envelope, its typed attributes (§8.12) and the canonical byte
-//! encoding the determinism contract compares (FR-IR-017). The steps RFC-002 §11
-//! schedules beyond IR-1 — fact-level identity derivation, the version tuple and
-//! `IrDocumentId`, the evidence record, the relation core, derived relations and the
-//! migration bridge — do not exist here, and each module names the step that adds it.
+//! encoding the determinism contract compares (FR-IR-017); and, from IR-2, the
+//! derivation of a fact's identity from its own content (§8.7), so a producer can mint
+//! a [`fact::FactId`] instead of being handed 32 bytes. The steps RFC-002 §11
+//! schedules beyond that — the version tuple and `IrDocumentId`, the evidence record,
+//! the relation core, derived relations and the migration bridge — do not exist here,
+//! and each module names the step that adds it.
 
 pub mod attribute;
 pub mod canonical;
