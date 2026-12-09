@@ -6,7 +6,7 @@
 | --- | --- |
 | Id | RFC-003 |
 | Title | Parsing and language frontends — from source bytes to IR facts |
-| Status | **Proposed.** This document decides a design; it authorizes no implementation until the owner approves it (§12). |
+| Status | **Accepted (2026-12-09)** — of the design. Proposed and accepted the same day, by the owner. This document decides a design: it authorizes no implementation of §10's steps and amends nothing upstream. Acceptance was possible once DR-LF-04 was answered by splitting ROADMAP Phase 2 into 2a and 2b (`docs/bible/ROADMAP.md` §5), which made the multi-language criteria belong to a slice that meets them (§12). |
 | Date | 2026-12-09 |
 | Reference commit | `dbd3d93` (`main` = `origin/main` = `dbd3d93`, "docs(rfc): correct three line citations the audit could not re-run (#52)") |
 | Branch | `rfc/24-parsing-frontends`, created from `dbd3d93` |
@@ -16,7 +16,7 @@
 | Relations to RFC-001 / ADR-030..034 | cites and does not decide: the crate graph (§7.2 here = RFC-001 §6.2 + ADR-031), the port-inversion direction, and `docs/LAYERS.md` §2/§3 for which crate may name which |
 | Relations to RFC-006 | cites §10.6 (`Q-6`: the wire carries today's evidence record until RFC-002 §8.4 lands) and §10.7 (`Q-7`: an all-empty answer must not impersonate success — the same principle §8.7 of this document applies to a failed parse). Decides neither |
 | Measurement record | `docs/rfc/rfc-003/PARSER-EVIDENCE.md`. Every **measured** number this document quotes — counts, timings, sizes, dependency counts, corpus statistics — is carried there with the command that produced it, and not one is restated here as if this document had measured it. Numbers that are not measurements are line citations of this tree (`fact.rs:276`) or section references of other RFCs, and both are verifiable by reading the thing cited. |
-| Decision requests | DR-LF-01 (RFC-002: seven kinds leave the core), DR-LF-02 (RFC-002: an additive per-source parse record in the document), DR-LF-03 (RFC-004: the resolution contract the two gated kinds need), DR-LF-04 (ROADMAP: no phase change, an ordering inside Phase 2) — §12 |
+| Decision requests | DR-LF-01 (RFC-002: seven kinds leave the core), DR-LF-02 (RFC-002: an additive per-source parse record in the document), DR-LF-03 (RFC-004: the resolution contract the two gated kinds need), DR-LF-04 (ROADMAP: Phase 2 splits into 2a and 2b — **resolved 2026-12-09**) — §12 |
 | In scope | the parser choice and its evidence; the frontend port and its layer; which facts a frontend emits and which it must refuse; the fact shape per Rust construct; the attribute namespaces; how a frontend is versioned; what a file that does not compile produces; Rust-first sequencing |
 | Out of scope | the fact model itself (RFC-002), name resolution and ambiguity semantics (RFC-004), projections and scalability (RFC-005), transport and the refactor schedule (RFC-001, F0.2), the manifest adapters (already Application ports, issue #37) |
 
@@ -626,12 +626,14 @@ unimplemented (`RFC-002 §11`, state-of-the-tree row IR-8), and it becomes imple
 the TypeScript frontend's first facts exist. A fixture written before then would test one
 language against itself.
 
-**Nothing here redefines Phase 2.** ROADMAP §5 lists Rust, TypeScript, TSX, JavaScript and JSX
-in its work items and mixed-language workspaces in its acceptance criteria. This document
+**Nothing here redefines Phase 2 by itself.** ROADMAP §5 lists Rust, TypeScript, TSX, JavaScript
+and JSX in its work items and mixed-language workspaces in its acceptance criteria. This document
 renumbers no phase, narrows no criterion, and does not claim Phase 2 is met by a Rust-only
 frontend: the ordering of languages is an ordering **inside this RFC's own slices** (§10),
-which `RFC-SERIES-MAP.md` §6 explicitly allows an RFC to have. Phase 2's multi-language
-criteria stay open after the Rust slice, and DR-LF-04 records exactly that.
+which `RFC-SERIES-MAP.md` §6 explicitly allows an RFC to have. That left a criterion the Rust
+slice does not meet, which is what DR-LF-04 asked about; on 2026-12-09 its owner split Phase 2
+into **2a** (the Rust frontend this document plans) and **2b** (the remaining grammars and
+mixed-language workspaces). The criterion moved to 2b; it was not deleted.
 
 ## 9. Gap analysis
 
@@ -654,13 +656,13 @@ serves (`RFC-SERIES-MAP.md` §6).
 
 | Step | Content | ROADMAP phase | Gate before the next step |
 | --- | --- | --- | --- |
-| **LF-1** | The `LanguageFrontend` port in Application: id, version, descriptors, `extract`, and the `Extracted` shape. No implementation. | Phase 2 — Language parsing, extraction and resolution | the port declares no parser, grammar, node or capture type; `cargo tree -p architecture-application -i tree-sitter` empty |
-| **LF-2** | `tree-sitter` + `tree-sitter-rust` in Infrastructure, and the typed wrapper over only the node kinds the extractors use | Phase 2 | NFR-LF-004's three `cargo tree` gates; the wrapper-vocabulary test (NFR-LF-003) |
-| **LF-3** | Emission of the four ungated kinds: `Contains`, `Declares`, `Implements`, `Imports`-with-a-package-entity | Phase 2 → Phase 3 — Canonical Architecture Graph | a Rust fixture produces exactly that kind set; the malformed fixture produces facts for its well-formed items |
-| **LF-4** | The parse section of §8.7: three states, byte ranges, keyed by path, outside identity | Phase 2 | a partial record carries ranges; changing only a parse record changes no `FactId` and no `SnapshotId` |
-| **LF-5** | The frontend's `(id, version)` in `SnapshotIdentity.adapters` | Phase 2 → Phase 7 — Persistence and incremental indexing | version-only change: new `SnapshotId`, unchanged fact ids |
+| **LF-1** | The `LanguageFrontend` port in Application: id, version, descriptors, `extract`, and the `Extracted` shape. No implementation. | Phase 2a — Rust frontend, end to end | the port declares no parser, grammar, node or capture type; `cargo tree -p architecture-application -i tree-sitter` empty |
+| **LF-2** | `tree-sitter` + `tree-sitter-rust` in Infrastructure, and the typed wrapper over only the node kinds the extractors use | Phase 2a | NFR-LF-004's three `cargo tree` gates; the wrapper-vocabulary test (NFR-LF-003) |
+| **LF-3** | Emission of the four ungated kinds: `Contains`, `Declares`, `Implements`, `Imports`-with-a-package-entity | Phase 2a → Phase 3 — Canonical Architecture Graph | a Rust fixture produces exactly that kind set; the malformed fixture produces facts for its well-formed items |
+| **LF-4** | The parse section of §8.7: three states, byte ranges, keyed by path, outside identity | Phase 2a | a partial record carries ranges; changing only a parse record changes no `FactId` and no `SnapshotId` |
+| **LF-5** | The frontend's `(id, version)` in `SnapshotIdentity.adapters` | Phase 2a → Phase 7 — Persistence and incremental indexing | version-only change: new `SnapshotId`, unchanged fact ids |
 | **LF-6** | The two gated kinds, `Calls` and `Creates`, once RFC-004 can name their far end | Phase 3 | the unresolved attribute of §8.5 no longer appears for a resolved construct |
-| **LF-7** | The TypeScript frontend, and with it RFC-002 §11 **IR-8** | Phase 2 (multi-language acceptance) | IR-8's own criterion, one fixture per row of RFC-002 §8.10 |
+| **LF-7** | The TypeScript frontend, and with it RFC-002 §11 **IR-8** | Phase 2b (multi-language acceptance) | IR-8's own criterion, one fixture per row of RFC-002 §8.10 |
 
 Ordering constraints: LF-1 before LF-2; LF-3 before LF-4 (there must be facts before there is
 a record about how complete they are); LF-5 after LF-3; LF-6 and LF-7 last and independent of
@@ -691,14 +693,22 @@ this change; the two that touch RFC-002 are explicitly deferred to their own PR.
 | **DR-LF-01** | RFC-002 §8.3's review condition asks for an outcome per core kind now that RFC-003 has landed. | (a) keep all thirteen with a plan per kind · (b) keep six with a named producer, defer seven out of the core, remove none · (c) remove the seven from the vocabulary entirely | **(b)**, recorded in §8.2 with the reason per kind. The amendment to RFC-002 §8.3 is requested **after this document is accepted**, in its own PR, citing RFC-003 as its evidence. | RFC-002 |
 | **DR-LF-02** | Where does a partial parse get recorded, and is that addition compatible with §8.6's version rule? | (a) a warning in the diagnostics channel · (b) an additive parse section in `FactSet`, keyed by path, outside fact and snapshot identity, schema stays `1` · (c) a new fact class for "the parser gave up" | **(b)**, §8.7. (a) cannot be queried; (c) makes a diagnostic supersedable as if it were evidence and gives it an identity it does not have. | RFC-002 |
 | **DR-LF-03** | The two gated kinds (`Calls`, `Creates`) need a resolution contract to be emitted at all. | (a) the frontend emits them with a synthetic target · (b) they stay gated until RFC-004 publishes resolution status and ambiguity handling · (c) they are withdrawn until a later review | **(b)**, §8.2 and §8.5. This is a request for a contract, not for a code change: RFC-004 need only state what "resolved enough to name the far end" means. | RFC-004 |
-| **DR-LF-04** | ROADMAP Phase 2's acceptance criteria include mixed-language workspaces; a Rust-first slice does not meet them. | (a) treat RFC-003 as narrowing Phase 2 · (b) treat the language order as an ordering inside RFC-003's own slices, leaving Phase 2's criteria untouched and open · (c) split Phase 2 | **(b)**, §8.9. This is a recorded note, not a roadmap change: no phase is renumbered, split or redefined. | ROADMAP |
+| **DR-LF-04** | ROADMAP Phase 2's acceptance criteria include mixed-language workspaces; a Rust-first slice does not meet them. | (a) treat RFC-003 as narrowing Phase 2 · (b) treat the language order as an ordering inside RFC-003's own slices, leaving Phase 2's criteria untouched and open · (c) split Phase 2 | **Resolved 2026-12-09 as (c).** `docs/bible/ROADMAP.md` §5 splits Phase 2 into **Phase 2a — Rust frontend, end to end** and **Phase 2b — TypeScript, TSX, JavaScript and JSX, and mixed-language workspaces**: the mixed-language and mixed-manifest criterion moved to 2b, and 2a is the scope this document serves. The proposal recorded in §8.9 was (b); this decision supersedes it and keeps it as history. | ROADMAP |
+
+**The kind outcome, and the `DependsOn` Phase 3 needs.** The request above leaves six core kinds
+with a producer and defers seven out of the *parser* core (§8.2). `DependsOn` is one of the
+seven, and "removed from the parser's core" is not "removed from the vocabulary": a dependency
+declared for a package is not a parser fact at all. It comes from the manifest, the manifest
+adapters are its producer candidate — already Application ports, issue #37 — and Phase 3
+therefore still requires `Contains`, `Imports` **and** `DependsOn` for the MVP. The parser was
+never the producer that could prove the third, so nothing in Phase 3 depends on it.
 
 **What approval of this document does and does not do.** It approves a design: the parser
 choice, the port placement, the emitted kind set, the attribute registry, the versioning
 mechanism and the parse record. It authorizes none of §10's steps, it does not amend RFC-002,
 and it does not decide RFC-004's resolution semantics or RFC-005's incrementality. DR-LF-01
-and DR-LF-02 are requests to RFC-002's owner and are answered there; DR-LF-03 and DR-LF-04 are
-notes to RFC-004's and ROADMAP's owners.
+and DR-LF-02 are requests to RFC-002's owner and are answered there; DR-LF-03 is a note to
+RFC-004's owner, and DR-LF-04 was a note to ROADMAP's owner, answered there on 2026-12-09.
 
 ## 13. Where each acceptance question is answered
 

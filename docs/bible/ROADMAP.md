@@ -96,23 +96,36 @@ Not delivered in Phase 1 and still owned by later phases: parsing/extraction/res
 
 ## 5. Phase 2 — Language parsing, extraction and resolution
 
-### Work
+**Split into 2a and 2b on 2026-12-09.** RFC-003 decided the parser and the frontend port, and it chose **Rust first, end to end**, with TypeScript afterwards as the proof that the fact model is language-neutral (`docs/rfc/RFC-003-parsing-and-language-frontends.md` §8.9). Its DR-LF-04 asked what happens to a Phase 2 acceptance criterion that the Rust slice does not meet. the answer here: the criterion belongs in the slice that meets it, so the phase splits. Phase 2 is 2a plus 2b — no phase is renumbered, and no criterion is narrowed or deleted; the mixed-language criterion moved to 2b, and the per-language fixture criterion stays in 2a as written, worded for any language, so 2b's grammars are held to it too.
 
-- Tree-sitter parser registry and grammar modes for Rust, TypeScript, TSX, JavaScript and JSX.
+### Phase 2a — Rust frontend, end to end
+
+#### Work
+
+- Tree-sitter parser registry and its grammar modes for Rust.
 - Language capability descriptors.
 - Physical hierarchy extraction.
 - Logical modules, package/workspace ownership and manifest dependency extraction.
 - Rust module/import resolution within documented scope.
-- TypeScript/JavaScript path, alias, re-export and package resolution within documented scope.
 - Structured warnings, parser coverage and source evidence.
 
-### Acceptance
+#### Acceptance
 
 - Per-language fixtures pass exact expected extraction/resolution outputs.
-- Mixed-language and mixed-manifest workspaces work.
 - Unsupported/computed/ambiguous references remain warnings and do not create false confirmed edges.
 - Malformed files do not abort indexing of unrelated files.
 - Source locations map to the exact content hash analyzed.
+
+### Phase 2b — TypeScript, TSX, JavaScript and JSX, and mixed-language workspaces
+
+#### Work
+
+- Grammar modes and registration for TypeScript, TSX, JavaScript and JSX.
+- TypeScript/JavaScript path, alias, re-export and package resolution within documented scope.
+
+#### Acceptance
+
+- Mixed-language and mixed-manifest workspaces work.
 
 ## 6. Phase 3 — Canonical Architecture Graph
 
