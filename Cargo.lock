@@ -126,7 +126,6 @@ version = "0.1.0"
 dependencies = [
  "architecture-application",
  "architecture-domain",
- "architecture-models",
  "getrandom 0.3.4",
  "http",
  "prost",

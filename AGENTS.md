@@ -61,10 +61,11 @@ se convierte en propuesta (§1). Las verdades parciales están en §5.
    tiempo entra como valor, `Timestamp(u64)` en milisegundos (`.../src/time.rs`); los metadatos son
    `MetadataMap` sobre `BTreeMap` con `METADATA_SCHEMA_VERSION` (`.../src/metadata.rs`).
 3. **La dirección de dependencias se verifica, no se supone.** `architecture-domain` no depende de
-   ningún crate del workspace, `application` no ve `infrastructure`, `transport-grpc` ve `application`,
-   `models` y `domain` (enmienda F6a, log L32) y nunca `infrastructure` ni `tauri`; `tauri` solo
-   aparece en `apps/desktop/src-tauri/Cargo.toml`, y los comandos que lo prueban están en §6. El mapa
-   por capa y la regla general están en `docs/LAYERS.md` §2 y §3, con un gate por regla en su §4.
+   ningún crate del workspace, `application` no ve `infrastructure`, `transport-grpc` ve `application`
+   y `domain` (enmienda F6a, log L32; la arista a `models` se retiró el 2026-12-09, issue #40/Q1) y
+   nunca `infrastructure` ni `tauri`; `tauri` solo aparece en `apps/desktop/src-tauri/Cargo.toml`, y
+   los comandos que lo prueban están en §6. El mapa por capa y la regla general están en
+   `docs/LAYERS.md` §2 y §3, con un gate por regla en su §4.
 4. **El código generado no se edita y los `.proto` son la única fuente.** Rust: lo genera
    `crates/architecture-transport-grpc/build.rs` en `OUT_DIR` y no se commitea; el comando es
    `cargo build -p architecture-transport-grpc` y necesita `protoc` (acá `libprotoc 36.1`).
@@ -170,7 +171,8 @@ quedan anotadas con su resolución, porque el documento que decía otra cosa sig
    lugar y solo su dueño lo enmienda. **Hoy manda el código con su enmienda**: `application`, `models`
    y `domain`; nunca `infrastructure` ni `tauri`. El propio RFC-001 la registra desde el 2026-12-07
    (§6.2, enmienda fechada con el log L32): documento y código coinciden y la contradicción queda
-   cerrada.
+   cerrada. **Actualizado el 2026-12-09:** la arista a `models` que esta entrada daba por declarada se
+   retiró (issue #40, Q1), así que hoy el manifiesto declara `application` y `domain`.
 4. **La autorización que habilitó F1..F7 no estaba escrita en ningún documento, y se cerró el
    2026-12-07.** Hecho: el árbol contiene F1..F7 —seis crates, el servidor gRPC y el host que lo
    arranca— y `odd/tasks/refactor-grpc-and-layering.md` registra cada slice con sus comandos y sus
@@ -203,7 +205,7 @@ bun run test && bun run typecheck && bun run lint
 cargo tree -p architecture-domain --depth 1 -e normal          # serde y nada más
 cargo tree -p architecture-ir --depth 1 -e normal              # serde, blake3, hex, thiserror
 cargo tree -p architecture-application --depth 1 -e normal     # sin architecture-infrastructure
-cargo tree -p architecture-transport-grpc --depth 1 -e normal  # application, models, domain; sin infrastructure ni tauri
+cargo tree -p architecture-transport-grpc --depth 1 -e normal  # application y domain; sin models, sin infrastructure ni tauri
 cargo tree -p architecture-domain -i tauri                     # exit 1: "package ID specification 'tauri' did not match any packages" — no está en el grafo del dominio
 
 # contrato generado: el Rust no se commitea, el TypeScript sí

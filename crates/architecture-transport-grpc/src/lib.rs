@@ -5,11 +5,14 @@
 //! and the application layer, and the transport-level error mapping to gRPC status
 //! codes.
 //!
-//! Permitted dependency direction: `architecture-application`,
-//! `architecture-models` and — since F6, as a recorded amendment — the domain
-//! vocabulary the application's public surface is typed with (log entry L32,
-//! `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3). It must never depend on
-//! `architecture-infrastructure` or on `tauri`, nor on `petgraph` or a parser.
+//! Permitted dependency direction: `architecture-application` and — since F6, as a
+//! recorded amendment — the domain vocabulary the application's public surface is
+//! typed with (log entry L32, `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3). The
+//! `architecture-models` edge this crate declared from F6 was **removed on
+//! 2026-12-09** (issue #40, Q1): no file under `src/` ever named the crate, and the
+//! DTOs are the vocabulary of the host that consumes the wire, not of this crate. It
+//! must never depend on `architecture-infrastructure` or on `tauri`, nor on
+//! `petgraph` or a parser.
 //!
 //! # What F6 delivers
 //!
