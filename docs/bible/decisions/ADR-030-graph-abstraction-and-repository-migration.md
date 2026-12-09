@@ -120,8 +120,8 @@ removed during the migration.
   DR-002 (option (a), `docs/rfc/RFC-002-canonical-ir.md` §14.2 CF-02 / §14.3; log entry
   L7) moved `ManifestAdapter` and `ManifestRegistry` out of Domain into
   `architecture-application::ports`, split into smaller capabilities. It was never
-  carried out: the trait is still
-  `crates/architecture-domain/src/project/mod.rs:242`, and its four implementations are
+  carried out: the trait is still in
+  `crates/architecture-domain/src/project/mod.rs`, line 242, and its four implementations are
   still registered into the domain registry at
   `crates/architecture-infrastructure/src/manifest.rs:6,431`. This ADR's
   Context sentence — "The only trait in the crate is `ManifestAdapter`
@@ -130,7 +130,7 @@ removed during the migration.
   because relocating a port is code work with its own authorization.
 
   **Closed 2026-12-08.** The measurement above was correct on the day it was taken and
-  the move landed afterwards, the same day (`164678f`; log entry L37): the port is
+  the move landed afterwards, the same day (issue #37; `164678f`; log entry L37): the port is
   `crates/architecture-application/src/ports.rs:221` and `ManifestRegistry` is
   `crates/architecture-infrastructure/src/manifest.rs:436`. The Context sentence is
   therefore no longer literally true and no longer waits on an unexecuted move: the

@@ -286,7 +286,7 @@ supersession is auditable.
 
 **Corrected 2026-12-07 against the code: C6 was recorded but not carried out.**
 `ManifestAdapter` and `ManifestRegistry` are still in the domain —
-`crates/architecture-domain/src/project/mod.rs:242` and `:267` — the four manifest
+`crates/architecture-domain/src/project/mod.rs`, lines 242 and 267 — the four manifest
 adapters in `architecture-infrastructure` implement that domain trait
 (`manifest.rs:6, 11`), and no manifest port exists in
 `architecture-application::ports`. What F4 did instead was give discovery a single
@@ -561,7 +561,7 @@ ports now — S12 forbids abstractions without a consumer — so both are record
 shape that exists.
 
 **The manifest contract never left Domain.** DR-002 recorded C6 as adopted; the code
-kept `ManifestAdapter` (`crates/architecture-domain/src/project/mod.rs:242`) and
+kept `ManifestAdapter` (`crates/architecture-domain/src/project/mod.rs`, line 242) and
 `ManifestRegistry` (`:267`) in the domain, with the four adapters implementing the trait
 from `architecture-infrastructure/src/manifest.rs`. That is the one place where §5's P1
 supersession and §6.2's rows disagree with the tree, and it is recorded here rather than

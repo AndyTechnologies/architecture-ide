@@ -21,7 +21,7 @@ the mapping in both directions):
 |---|---|---|---|---|
 | 1 | register row status disagrees with its ADR file | caught | C1 | test_class_01_register_row_status_disagreeing_with_its_adr_file_is_caught |
 | 2 | register row missing, duplicated, or an ADR file with no row | caught | C2 | test_class_02_register_integrity_defects_are_caught |
-| 3 | a `path:line` citation that no longer resolves | caught (only with --enforce-c3; the default run reports it and exits 0) | C3 | test_class_03_dead_citation_is_caught_only_when_c3_is_enforced |
+| 3 | a `path:line` citation that no longer resolves | caught (by default; `--report-c3` reports it and exits 0) | C3 | test_class_03_dead_citation_is_caught |
 | 4 | a document declaring itself a proposal while others cite it as binding | not caught | none | test_class_04_self_declared_proposal_cited_as_binding_is_not_caught |
 | 5 | a document asserting repository state that is false | not caught | none | test_class_05_false_repository_state_claim_is_not_caught |
 | 6 | an author date presented as a merge date | not caught | none | test_class_06_date_disagreement_is_not_caught |
@@ -155,9 +155,9 @@ class CoverageTest(unittest.TestCase):
             f"{label}: the gate did not complete an evaluation in {mode} mode",
         )
 
-    def assertNotCaughtInEitherMode(self, number, defect):
+    def assertNotCaughtInBothModes(self, number, defect):
         self.assertNotCaught(number, defect, "default", self.run_gate())
-        self.assertNotCaught(number, defect, "enforced", self.run_gate("--enforce-c3"))
+        self.assertNotCaught(number, defect, "report", self.run_gate("--report-c3"))
 
     # -- 1: register row status disagrees with its ADR file --------------------
 
@@ -222,20 +222,22 @@ class CoverageTest(unittest.TestCase):
 
     # -- 3: dead path:line citation --------------------------------------------
 
-    def test_class_03_dead_citation_is_caught_only_when_c3_is_enforced(self):
+    def test_class_03_dead_citation_is_caught(self):
         self.base_tree()
         self.write("crates/demo/src/lib.rs", "one\ntwo\n")
         self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:9`.\n")
 
         default = self.run_gate()
-        self.assertEqual(default.returncode, 0, default.stdout + default.stderr)
+        self.assertCaught(3, "a dead path:line citation", "C3", default)
         self.assertIn("crates/demo/src/lib.rs:9", default.stdout)
-        self.assertIn("1..2", default.stdout)
-        self.assertIn("report mode", default.stdout)
+        self.assertIn("the document cites a line that does not exist", default.stdout)
+        self.assertIn("the file has 2 line(s)", default.stdout)
 
-        enforced = self.run_gate("--enforce-c3")
-        self.assertCaught(3, "a dead path:line citation", "C3", enforced)
-        self.assertIn("crates/demo/src/lib.rs:9", enforced.stdout)
+        # The explicit opt-out still reports the same finding and exits 0.
+        report = self.run_gate("--report-c3")
+        self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+        self.assertIn("crates/demo/src/lib.rs:9", report.stdout)
+        self.assertIn("report mode", report.stdout)
 
     # -- 4: self-declared proposal cited as binding ----------------------------
 
@@ -252,7 +254,7 @@ class CoverageTest(unittest.TestCase):
             "The vocabulary of layers is owned by docs/LAYERS.md and is binding on every "
             "change: read it before you touch a crate boundary.\n",
         )
-        self.assertNotCaughtInEitherMode(
+        self.assertNotCaughtInBothModes(
             4, "a document declaring itself a proposal while others cite it as binding"
         )
 
@@ -266,7 +268,7 @@ class CoverageTest(unittest.TestCase):
             "Two files named the crate before the split; neither of them is on main today, "
             "so the rename is still pending in this branch.\n",
         )
-        self.assertNotCaughtInEitherMode(
+        self.assertNotCaughtInBothModes(
             5, "a document asserting repository state that is false"
         )
 
@@ -284,7 +286,7 @@ class CoverageTest(unittest.TestCase):
             "docs/MERGE.md",
             "# Merge log\n\nADR-031 was merged on 2026-12-08.\n",
         )
-        self.assertNotCaughtInEitherMode(6, "an author date presented as a merge date")
+        self.assertNotCaughtInBothModes(6, "an author date presented as a merge date")
         # Evidence for why: the gate compares the pair and deliberately drops the date.
         result = self.run_gate()
         self.assertIn("C1 status parity: 1 ADR file(s) compared, 0 violation(s)", result.stdout)
@@ -309,7 +311,7 @@ class CoverageTest(unittest.TestCase):
                 ),
             ),
         )
-        self.assertNotCaughtInEitherMode(
+        self.assertNotCaughtInBothModes(
             7, "a register row omitting an amendment its ADR file records"
         )
 
@@ -326,11 +328,11 @@ class CoverageTest(unittest.TestCase):
             "/// See crates/nowhere/src/lib.rs:7 for the old wiring.\n"
             "pub fn demo() {}\n",
         )
-        self.assertNotCaughtInEitherMode(
+        self.assertNotCaughtInBothModes(
             8, "a false claim about the tree inside a code doc-comment"
         )
         # Evidence for why: the gate never opens a .rs file, not even for citations.
-        result = self.run_gate("--enforce-c3")
+        result = self.run_gate()
         self.assertNotIn("crates/nowhere", result.stdout)
 
     # -- 9: volatile PR/branch reference ---------------------------------------
@@ -345,7 +347,7 @@ class CoverageTest(unittest.TestCase):
             "(today in PR #39 on branch fix/manifest-port).\n",
         )
         # The citation resolves, so C3 is silent; the volatile reference is invisible.
-        self.assertNotCaughtInEitherMode(
+        self.assertNotCaughtInBothModes(
             9, "a volatile reference naming a PR or branch instead of the thing"
         )
 
@@ -361,7 +363,7 @@ class CoverageTest(unittest.TestCase):
             "docs/B.md",
             "# Host dependencies\n\nThe host declares five library crates as path dependencies.\n",
         )
-        self.assertNotCaughtInEitherMode(
+        self.assertNotCaughtInBothModes(
             10, "the same claim copied into several places, corrected in some"
         )
 
