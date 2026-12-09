@@ -1,0 +1,2 @@
+# Bytecode cache produced by running scripts/check-docs.py or its tests.
+__pycache__/
