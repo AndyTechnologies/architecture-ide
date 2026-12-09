@@ -3,8 +3,18 @@
 > **Estado: propuesta.** Se aprueba o se corrige en su PR. Hasta que se acepte, es una propuesta más, no una regla impuesta.
 
 - **Issue:** #38 — el vocabulario de capas no tenía documento canónico.
-- **Commit de referencia:** `68bd3de`, rama `docs/architecture-layers`.
+- **Base:** `main` — `68bd3de` al escribirse, `8f19da9` tras rebasear. Las salidas de §4 se corrieron
+  sobre la base y se re-corrieron después del rebase: no cambiaron.
 - **Fecha:** 2026-12-08.
+- **Cómo se reproduce una salida de §4:** desde la raíz del repositorio, el mismo comando que figura
+  en el gate, con las rutas relativas al clon: `cargo tree … | sed "s|$PWD/||g"`. `cargo tree` imprime
+  la ruta absoluta de quien lo corre; sin ese `sed`, la salida citada depende del checkout. Las
+  versiones son las que resuelve el `Cargo.lock` de la base.
+- **Relación con la PR #18:** `AGENTS.md` —el mapa de agentes— y `CONTRIBUTING.md` todavía no están en
+  `main`; viven en esa PR. Este documento aporta el vocabulario de capas que ese mapa va a citar, y
+  `AGENTS.md` §4 es el lugar donde se lee. El orden de merge importa: si #18 entra primero, el
+  vocabulario de §1 y §7 se revisa contra las palabras que use `AGENTS.md`; si entra después, la
+  entrada que la cierra incluye el enlace desde `AGENTS.md` §4.
 - **Alcance:** las cuatro capas, qué crate vive en cada una, la regla de dirección y un gate por regla. No cambia código, manifiestos, protos ni ninguna tabla de aristas existente.
 - **Autoridad de lo que se cita:** `docs/rfc/RFC-SERIES-MAP.md` §3 decide quién es dueño de qué; ADR-031 y `docs/rfc/RFC-001-refactor-grpc.md` §6.2 son dueños de las aristas de compilación; `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 es el grafo medido del refactor.
 
@@ -37,7 +47,7 @@ prueba.
 | --- | --- | --- | --- |
 | 0 | `architecture-domain` | Define los tipos y las reglas del negocio —los value objects del grafo, los identificadores, el contrato `ArchitectureGraphRepository`— y no depende de ninguna capa superior, que es exactamente S1. | `crates/architecture-domain/src/lib.rs:1-27`; `crates/architecture-domain/Cargo.toml` (una sola dependencia normal, `serde`); G1 |
 | 0 | `architecture-ir` | Es la rama de identidad de la fuente de la verdad: deriva las identidades canónicas (nodo, arista, snapshot, warning) a partir de primitivas y es una hoja. Existe separada para que `architecture-domain` no cargue `blake3` ni `hex`. | `crates/architecture-ir/src/lib.rs:1-15`; `crates/architecture-ir/Cargo.toml` (`serde`, `blake3`, `hex`, `thiserror`, ningún crate del workspace); G2 |
-| 1 | `architecture-application` | Declara los casos de uso y los puertos técnicos; orquesta valores del dominio a través de puertos inyectados y no nombra al consumidor ni al transporte. Es el núcleo de S2 en su mitad de contrato. | `crates/architecture-application/src/ports.rs:78,177,207,229`; `crates/architecture-application/Cargo.toml:7` (sólo `architecture-domain`); G3 |
+| 1 | `architecture-application` | Declara los casos de uso y los puertos técnicos; orquesta valores del dominio a través de puertos inyectados y no nombra al consumidor ni al transporte. Es el núcleo de S2 en su mitad de contrato. | `crates/architecture-application/src/ports.rs:79,178,221,245,267` (los cinco puertos, incluido `ManifestAdapter`, que se movió desde el dominio el 2026-12-08, log L37); `crates/architecture-application/Cargo.toml:7` (sólo `architecture-domain`); G3 |
 | 1 | `architecture-infrastructure` | Implementa los puertos que declara la capa 1: persistencia, filesystem, configuración, indexación y el backend `petgraph`. Es el motor concreto, no un adapter de transporte, y no conoce al consumidor. | `crates/architecture-infrastructure/Cargo.toml:13-15` (application, domain, ir; sin `architecture-models`, sin `architecture-transport-grpc`); `crates/architecture-infrastructure/src/indexing_coordinator.rs`, `src/graph/`; G4 |
 | 2 | `architecture-models` | Es exactamente lo que S3 describe como "definiciones extras tipo domain pero que solo aplican al transporte": DTOs, la conversión JSON de `MetadataMap` y el render RFC3339 de `Timestamp`. Es vocabulario de frontera, no el modelo interno. | `crates/architecture-models/src/models.rs`, `crates/architecture-models/src/metadata.rs`; `crates/architecture-models/Cargo.toml:7,16-20` (domain; `architecture-ir` sólo como dev-dependency); G5 |
 | 2 | `architecture-transport-grpc` | Es la otra mitad de la capa: prepara todo el servidor para que otros consumidores lo usen —bind, seguridad, límites, apagado—, implementa los servicios protobuf, la conversión proto ↔ aplicación y el mapeo de errores a `tonic::Status`. | `crates/architecture-transport-grpc/src/server/`, `src/services/`, `src/conversion/`, `src/error_mapping.rs`; `crates/architecture-transport-grpc/Cargo.toml:7-8,17`; G6 |
@@ -87,10 +97,13 @@ la prohibición sobre la capa 1. La evidencia de que el orden se respeta es dobl
 superficie nombra las formas y G9 muestra que los únicos dependientes de la capa 2 son la propia capa
 2 y la capa 3.
 
-Medido, la arista `transport-grpc → models` está declarada y no tiene consumidor de código: la única
-ocurrencia de `architecture_models` en ese crate es un comentario de documentación
-(`crates/architecture-transport-grpc/src/conversion/indexing.rs:238`), y RFC-001 §6.2 ya la registra
-como arista declarada sin uso. No es una violación de capas —es una arista misma-capa—, pero tampoco
+Medido, la arista `transport-grpc → models` está declarada y no tiene consumidor de código: en ese
+crate no hay ningún `use architecture_models`, y las menciones que existen son comentarios
+(`crates/architecture-transport-grpc/Cargo.toml:10`,
+`crates/architecture-transport-grpc/src/lib.rs:9`,
+`crates/architecture-transport-grpc/src/conversion/mod.rs:16`) más la cita de RFC-001 en
+`crates/architecture-transport-grpc/src/conversion/indexing.rs:238`. RFC-001 §6.2 ya la registra como arista
+declarada sin uso. No es una violación de capas —es una arista misma-capa—, pero tampoco
 es una razón para inventar un split más fino: retirarla o darle consumidor es trabajo de código y
 queda como pregunta abierta Q1, no como cambio de este documento.
 
@@ -146,8 +159,10 @@ De ahí salen tres consecuencias que se aplican tal cual:
 
 ## 4. Gates
 
-Cada regla tiene un comando, una salida esperada y la salida que efectivamente se ejecutó en el
-commit de referencia. La salida no es ilustrativa: es la del árbol.
+Cada regla tiene un comando, una salida esperada y la salida que efectivamente se ejecutó sobre la
+base. La salida no es ilustrativa: es la del árbol. Todas se muestran con las rutas relativas al clon
+(ver la viñeta de reproducción en la cabecera), así que el texto vale para cualquier checkout y
+cualquiera puede volver a correrlas y comparar línea por línea.
 
 ### G1 · La capa 0 no nombra ningún crate del workspace — `architecture-domain`
 
@@ -162,7 +177,7 @@ Esperado: una sola arista, `serde`; ningún crate del workspace.
 Ejecutado (exit 0):
 
 ```text
-architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
+architecture-domain v0.1.0 (crates/architecture-domain)
 └── serde v1.0.229
 ```
 
@@ -180,7 +195,7 @@ ninguno de la capa 0 ni de la capa 1.
 Ejecutado (exit 0):
 
 ```text
-architecture-ir v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-ir)
+architecture-ir v0.1.0 (crates/architecture-ir)
 ├── blake3 v1.8.9
 ├── hex v0.4.3
 ├── serde v1.0.229
@@ -201,8 +216,8 @@ sin `architecture-transport-grpc`, sin `tauri`.
 Ejecutado (exit 0):
 
 ```text
-architecture-application v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-application)
-└── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
+architecture-application v0.1.0 (crates/architecture-application)
+└── architecture-domain v0.1.0 (crates/architecture-domain)
 ```
 
 ### G4 · La capa 1 no nombra ningún crate de la capa 2 — `architecture-infrastructure`
@@ -220,10 +235,10 @@ Esperado: las crates del workspace que aparecen son `architecture-application`,
 Ejecutado (exit 0):
 
 ```text
-architecture-infrastructure v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-infrastructure)
-├── architecture-application v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-application)
-├── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
-├── architecture-ir v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-ir)
+architecture-infrastructure v0.1.0 (crates/architecture-infrastructure)
+├── architecture-application v0.1.0 (crates/architecture-application)
+├── architecture-domain v0.1.0 (crates/architecture-domain)
+├── architecture-ir v0.1.0 (crates/architecture-ir)
 ├── blake3 v1.8.9
 ├── chrono v0.4.45
 ├── directories v5.0.1
@@ -254,8 +269,8 @@ abajo y por eso no aparece con `-e normal`.
 Ejecutado (exit 0):
 
 ```text
-architecture-models v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-models)
-├── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
+architecture-models v0.1.0 (crates/architecture-models)
+├── architecture-domain v0.1.0 (crates/architecture-domain)
 ├── chrono v0.4.45
 ├── serde v1.0.229
 └── serde_json v1.0.154
@@ -277,10 +292,10 @@ orden interno de §2.2.
 Ejecutado (exit 0):
 
 ```text
-architecture-transport-grpc v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-transport-grpc)
-├── architecture-application v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-application)
-├── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
-├── architecture-models v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-models)
+architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
+├── architecture-application v0.1.0 (crates/architecture-application)
+├── architecture-domain v0.1.0 (crates/architecture-domain)
+├── architecture-models v0.1.0 (crates/architecture-models)
 ├── getrandom v0.3.4
 ├── http v1.6.0
 ├── prost v0.14.6
@@ -309,12 +324,12 @@ Esperado: cinco crates del workspace —`architecture-application`, `architectur
 Ejecutado (exit 0):
 
 ```text
-architecture-ide v0.1.0 (/home/andy/Proyectos/architecture-ide/apps/desktop/src-tauri)
-├── architecture-application v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-application)
-├── architecture-domain v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-domain)
-├── architecture-infrastructure v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-infrastructure)
-├── architecture-models v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-models)
-├── architecture-transport-grpc v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-transport-grpc)
+architecture-ide v0.1.0 (apps/desktop/src-tauri)
+├── architecture-application v0.1.0 (crates/architecture-application)
+├── architecture-domain v0.1.0 (crates/architecture-domain)
+├── architecture-infrastructure v0.1.0 (crates/architecture-infrastructure)
+├── architecture-models v0.1.0 (crates/architecture-models)
+├── architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
 ├── serde v1.0.229
 ├── serde_json v1.0.154
 └── tauri v2.13.0
@@ -333,7 +348,7 @@ Esperado: sólo la propia crate. Ningún crate del workspace la nombra.
 Ejecutado (exit 0):
 
 ```text
-architecture-ide v0.1.0 (/home/andy/Proyectos/architecture-ide/apps/desktop/src-tauri)
+architecture-ide v0.1.0 (apps/desktop/src-tauri)
 ```
 
 ### G9 · La capa 2 sólo es consumida por la capa 2 y la capa 3
@@ -351,12 +366,12 @@ y `architecture-ide` (capa 3); el único dependiente de `architecture-transport-
 Ejecutado (exit 0):
 
 ```text
-architecture-models v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-models)
-├── architecture-ide v0.1.0 (/home/andy/Proyectos/architecture-ide/apps/desktop/src-tauri)
-└── architecture-transport-grpc v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-transport-grpc)
-    └── architecture-ide v0.1.0 (/home/andy/Proyectos/architecture-ide/apps/desktop/src-tauri)
-architecture-transport-grpc v0.1.0 (/home/andy/Proyectos/architecture-ide/crates/architecture-transport-grpc)
-└── architecture-ide v0.1.0 (/home/andy/Proyectos/architecture-ide/apps/desktop/src-tauri)
+architecture-models v0.1.0 (crates/architecture-models)
+├── architecture-ide v0.1.0 (apps/desktop/src-tauri)
+└── architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
+    └── architecture-ide v0.1.0 (apps/desktop/src-tauri)
+architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
+└── architecture-ide v0.1.0 (apps/desktop/src-tauri)
 ```
 
 ### G10 · Cada crate aparece en exactamente una fila de la tabla de §2
@@ -437,10 +452,13 @@ Un revisor reconoce una violación por la arista, no por el diagrama. Las formas
 ### Preguntas abiertas
 
 - **Q1 — `architecture-transport-grpc` declara `architecture-models` sin consumidor de código.**
-  `crates/architecture-transport-grpc/Cargo.toml:8` declara la arista; la única ocurrencia de
-  `architecture_models` en el crate es un comentario
-  (`crates/architecture-transport-grpc/src/conversion/indexing.rs:238`). RFC-001 §6.2 ya la registra
-  como declarada sin uso. ¿Se le da un consumidor real o se retira? Decidirlo y ejecutarlo es trabajo
+  `crates/architecture-transport-grpc/Cargo.toml:8` declara la arista; ningún `use
+  architecture_models` la ejerce, y las menciones del crate son comentarios
+  (`crates/architecture-transport-grpc/Cargo.toml:10`,
+  `crates/architecture-transport-grpc/src/lib.rs:9`,
+  `crates/architecture-transport-grpc/src/conversion/mod.rs:16`) más la de
+  `crates/architecture-transport-grpc/src/conversion/indexing.rs:238`. RFC-001 §6.2
+  ya la registra como declarada sin uso. ¿Se le da un consumidor real o se retira? Decidirlo y ejecutarlo es trabajo
   de código, fuera de este documento.
 - **Q2 — Un comentario de `architecture-application` declara una arista que el manifiesto no tiene.**
   `crates/architecture-application/src/lib.rs:7-8` dice que la dirección permitida es
@@ -459,7 +477,8 @@ Un revisor reconoce una violación por la arista, no por el diagrama. Las formas
   `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3. Nunca las dos cosas a la vez: una tabla duplicada es una
   tabla que va a divergir.
 - Un cambio de capa —mover una crate, agregar una, retirar una arista— se hace en el mismo PR que
-  actualiza la tabla de §2, el gate de §4 que corresponda y la tabla dueña de la arista. Un gate que
-  falla es una arista real, no un documento desactualizado.
+  actualiza la tabla de §2, el gate de §4 que corresponda, la tabla dueña de la arista y el mapa de
+  agentes (`AGENTS.md` §4, hoy en la PR #18). Un gate que falla es una arista real, no un documento
+  desactualizado.
 - Los cuatro textos de §1 son del owner. Se citan literalmente; no se parafrasean ni se corrigen las
   tildes.
