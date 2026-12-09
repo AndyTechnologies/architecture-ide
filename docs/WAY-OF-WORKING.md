@@ -1,6 +1,8 @@
 # Forma de trabajo — issue primero
 
-> **Estado: propuesta.** Se aprueba o se corrige en esta PR. Hasta que se acepte, es una propuesta más, no una regla impuesta.
+> **Estado: aceptada — 2026-12-09.** Vinculante desde su aceptación: es el flujo que cita
+> `CONTRIBUTING.md`. Se propuso el 2026-12-07 y el owner la aceptó el 2026-12-09; la propuesta queda
+> como historia, no como estado.
 
 Una sola regla, y de ella salen las demás:
 

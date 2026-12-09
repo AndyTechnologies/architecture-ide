@@ -32,7 +32,7 @@ Ante un choque del mismo nivel gana el documento que registra la enmienda con fe
 3. `docs/bible/DECISIONS.md` y `docs/bible/decisions/`: desde ADR-030 fila y archivo comparten
    identificador, y `ADR-001` a `ADR-007` numeran distinto que las filas: citá la ruta del archivo.
    **El vocabulario de capas** —qué crate vive en cada capa y qué dirección se permite— es de
-   `docs/LAYERS.md` §2 y §3 (hoy en la PR #39). Ese documento no posee aristas: las aristas siguen
+   `docs/LAYERS.md` §2 y §3. Ese documento no posee aristas: las aristas siguen
    siendo de RFC-001 §6.2, ADR-031 y `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3, y su §7 dice cómo se
    citan las dos cosas por separado.
 4. `odd/tasks/*.md` — `## Specs`, `## Tasks` y `## Log`, con los comandos exactos y lo medido.
