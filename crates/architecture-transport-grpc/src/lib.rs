@@ -9,10 +9,13 @@
 //! recorded amendment — the domain vocabulary the application's public surface is
 //! typed with (log entry L32, `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3). The
 //! `architecture-models` edge this crate declared from F6 was **removed on
-//! 2026-12-09** (issue #40, Q1): no file under `src/` ever named the crate, and the
-//! DTOs are the vocabulary of the host that consumes the wire, not of this crate. It
-//! must never depend on `architecture-infrastructure` or on `tauri`, nor on
-//! `petgraph` or a parser.
+//! 2026-12-09** (issue #40, Q1): no code under `src/` ever *used* the crate, which is
+//! narrower than naming it — this same comment named `architecture-models` before the
+//! removal, and prose is not a use. What proves the use claim is the decisive anchor:
+//! `grep -rnE "use +architecture[-_]models|architecture[-_]models *::"` over this
+//! crate returns nothing. The DTOs are the vocabulary of the host that consumes the
+//! wire, not of this crate. It must never depend on `architecture-infrastructure` or
+//! on `tauri`, nor on `petgraph` or a parser.
 //!
 //! # What F6 delivers
 //!
