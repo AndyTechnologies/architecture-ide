@@ -47,7 +47,7 @@ arriba**. El dominio no sabe que existe un transporte; el transporte no sabe que
 flowchart TB
     subgraph L3["Capa 3 · lo que ves"]
         UI["WebView React<br/>la interfaz de hoy"]
-        HOST["anfitrión Tauri<br/>arranca el servidor y lo conecta a la UI"]
+        HOST["anfitrión Tauri<br/>arranca el servidor y publica endpoint<br/>y token en la webview, que no los lee"]
     end
 
     subgraph L2["Capa 2 · cómo sale el motor"]
@@ -65,11 +65,12 @@ flowchart TB
         IR["architecture-ir<br/>identidad derivada del contenido"]
     end
 
-    UI -->|"hoy: comandos IPC · objetivo: gRPC-Web"| HOST
+    UI -->|"12 comandos de negocio registrados,<br/>sin un solo llamador · objetivo: gRPC-Web"| HOST
     HOST -->|"arranca"| TR
     HOST -->|"cablea los adaptadores"| INFRA
     TR -->|"traduce cada operación a un caso de uso"| APP
-    TR -->|"usa las formas"| MODELS
+    TR -->|"declarada, sin consumidor de código hoy"| MODELS
+    TR -->|"nombra tipos del dominio"| DOMAIN
     MODELS -->|"envuelve tipos"| DOMAIN
     INFRA -->|"implementa los puertos"| APP
     INFRA -->|"usa el modelo"| DOMAIN
@@ -89,9 +90,15 @@ Todo lo que pasa se dispara con dos operaciones del contrato: **abrir un workspa
 indexación**. Son dos tiempos distintos, y esa separación es deliberada: abrir es barato, indexar es
 caro.
 
+**Quién aprieta el botón.** Lo que sigue es lo que hace el motor cuando alguien arranca el flujo. La
+interfaz que aparece en el recorrido es la llamadora **prevista**, no la de hoy: hoy lo único que la
+webview llama es el andamiaje de demo (`calculate_statistics`), y las operaciones de negocio se pueden
+pedir por el contrato o por los comandos del anfitrión, pero ningún código del WebView las pide. Leé
+el recorrido como el del motor; el estado de la conexión está en §5 y §6.
+
 ### 3.1 Abrir un workspace
 
-1. La UI pide `OpenWorkspace` con una ruta.
+1. El llamador pide `OpenWorkspace` con una ruta.
 2. El caso de uso **valida y canonicaliza** la ruta: dos caminos distintos al mismo directorio tienen
    que dar el mismo workspace.
 3. **Descubre qué hay adentro**: recorre buscando manifiestos y arma los proyectos y sus paquetes.
@@ -102,8 +109,14 @@ cuesta una resolución de ruta, no un recorrido.
 
 ### 3.2 Indexar: los seis pasos reales
 
-Una sesión de indexación atraviesa exactamente estos seis pasos, y cada uno publica su nombre en el
-stream de progreso:
+Una sesión de indexación atraviesa exactamente estos seis pasos. **Tres de los seis publican un nombre
+de etapa en el stream de progreso**: `Discovering` en el paso 2, `Hashing` en el paso 3 y `Verifying`
+en el paso 5. Los otros tres ocurren dentro de la corrida sin un nombre propio: el paso 1 no publica
+nada propio (corre entre dos anuncios de `Discovering`), el paso 4 se anuncia con el mensaje "Building
+source snapshot" pero bajo el nombre `Verifying`, que ya existía, y el paso 6 se ve como el estado
+final. El bus de sesión emite además `Pending` al crear la sesión, así que por el stream pasan cinco
+nombres —`Pending`, `Discovering`, `Hashing`, `Verifying` y el final (`Completed`, o `Cancelled`/`Failed`
+si la corrida no termina bien)— para seis pasos.
 
 ```mermaid
 flowchart LR
@@ -116,6 +129,13 @@ flowchart LR
 
     S1 --> S2 --> S3 --> S4 --> S5 --> S6
 ```
+
+El vocabulario de estados declara **once valores**, pero no todos existen en la práctica: `Parsing`,
+`Extracting`, `Resolving` y `BuildingGraph` no los emite ningún código. Son nombres que quedaron
+declarados para etapas que el pipeline hoy no tiene —no hay parseo de sintaxis ni resolución de imports
+todavía—; si abrís el enum y no los ves pasar, el incompleto es el pipeline, no este documento. El
+contrato los deja fuera del cable a propósito (RFC-002 G-07, "either implemented or absent") y los
+mapea a `INDEXING_STATUS_UNSPECIFIED`.
 
 **Paso 1 — Preparar el filtro.** Se arma la lista de lo que no se indexa: dependencias, artefactos de
 build, basura del sistema. Es la primera decisión del run y afecta todo lo que viene después.
@@ -172,8 +192,9 @@ sequenceDiagram
     A-->>UI: listo, snapshot X
 ```
 
-La interfaz puede **mirar la corrida mientras pasa**: hay una operación de streaming que emite cada
-transición. No hace falta sondear.
+La interfaz puede **mirar la corrida mientras pasa**: hay una operación de streaming que emite el
+estado a medida que avanza —cinco nombres de estado para seis pasos, como dice §3.2, más los deltas de
+progreso lote a lote—. No hace falta sondear.
 
 ---
 
@@ -218,7 +239,7 @@ compilar, el de TypeScript se regenera con un comando y se commitea. Nadie edita
 
 ```mermaid
 flowchart LR
-    UI["Interfaz"] -->|"hoy: 12 comandos de negocio<br/>por dentro del proceso"| H["Anfitrión"]
+    UI["Interfaz"] -->|"12 comandos de negocio registrados<br/>sin un solo llamador"| H["Anfitrión"]
     UI -.->|"objetivo: gRPC-Web<br/>por loopback con token"| T["Servidor gRPC"]
     H --> T
     T --> APP["Casos de uso"]
@@ -227,10 +248,14 @@ flowchart LR
     class UI target
 ```
 
-Hoy la UI resuelve el negocio **por la superficie de comandos del anfitrión**, y el servidor gRPC ya
-existe al lado. El cliente gRPC-Web ya está generado y commiteado. Lo que falta es el paso que los une
-—y después apagar los comandos—, que es lo que convierte "un motor con una app" en "un motor con una
-interfaz reemplazable".
+Hoy la UI **no** resuelve el negocio: el anfitrión registra los doce comandos de negocio y **ningún
+llamador los usa**. El único tráfico que la webview genera es la demo de estadísticas
+(`calculate_statistics`), que es andamiaje y no negocio. Los doce comandos existen como camino
+—están cableados y compilan—, pero es un camino que hoy no lleva nada: la interfaz consume una demo,
+no el producto. El servidor gRPC ya existe al lado y el cliente gRPC-Web ya está generado y
+commiteado. Lo que falta es el paso que une la interfaz con el contrato —y después apagar los
+comandos—, que es lo que convierte "un motor con una app" en "un motor con una interfaz
+reemplazable".
 
 ---
 
@@ -248,7 +273,7 @@ Ser explícito con esto es parte del producto. Hoy:
 | Servidor local con token y loopback | funciona |
 | **Grafo poblado y proyecciones** | **falta**: las consultas de grafo responden "no implementado" |
 | **Persistencia del grafo entre sesiones** | **falta**: hoy se reindexa |
-| **La UI consumiendo el contrato** | **falta**: hoy va por IPC |
+| **La UI consumiendo el contrato** | **falta**: no lo consume, y tampoco hace operaciones de negocio por IPC: la webview hace una sola llamada, `calculate_statistics`, que es andamiaje de demo, y ninguno de los doce comandos de negocio tiene llamador |
 | **Integración continua** | **falta**: ningún gate corre solo |
 
 La primera de las que faltan es la que cambia la categoría del producto: sin grafo poblado hay
@@ -286,8 +311,7 @@ dominio no depende de Tauri.
 - **Qué crate vive en qué capa y qué puede depender de qué:** `docs/LAYERS.md`.
 - **Por qué el producto es el motor:** `docs/PRODUCT_BOUNDARY.md`.
 - **Qué está implementado y qué no:** la tabla de la sección 6 de este documento y los issues abiertos de
-  la serie MVP. Ojo: la sección de estado del `README.md` de `main` quedó vieja —todavía dice que el
-transporte es un stub— y está en corrección aparte.
+  la serie MVP.
 - **Las decisiones y su porqué:** `docs/bible/decisions/` y `docs/bible/DECISIONS.md`.
 - **El contrato:** `proto/architecture/v1/` y `proto/README.md`.
 - **Qué le falta al MVP:** los issues abiertos de la serie MVP.
