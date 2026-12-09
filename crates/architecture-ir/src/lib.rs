@@ -14,5 +14,15 @@
 //!
 //! The only path from a derived value to a domain id is the caller's seam, for
 //! example `NodeId::from_bytes(architecture_ir::identity::node_id(&input).into())`.
+//!
+//! It also owns the canonical IR document (RFC-002 §11 IR-1): the versioned
+//! [`fact::FactSet`] envelope, its typed attributes (§8.12) and the canonical byte
+//! encoding the determinism contract compares (FR-IR-017). The steps RFC-002 §11
+//! schedules beyond IR-1 — fact-level identity derivation, the version tuple and
+//! `IrDocumentId`, the evidence record, the relation core, derived relations and the
+//! migration bridge — do not exist here, and each module names the step that adds it.
 
+pub mod attribute;
+pub mod canonical;
+pub mod fact;
 pub mod identity;
