@@ -22,4 +22,5 @@ Closes #
 - [ ] Leí los RFC y ADR vigentes que tocan este tema
 - [ ] Agregué o actualicé el test que cubre el comportamiento
 - [ ] Actualicé la documentación que describe lo que cambié
+- [ ] Si agregué o modifiqué documentación, corrí `python3 scripts/check-docs.py` y pegué arriba su comando, su exit code y su salida entera (`docs/WAY-OF-WORKING.md` §8)
 - [ ] El PR entra en ~400 líneas; si no, está partido o lo justifico abajo
