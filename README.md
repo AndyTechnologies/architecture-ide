@@ -382,6 +382,7 @@ architecture-ide/
 Cada tema tiene un dueño; el índice de arriba dice cuál. Los documentos que un lector de este README
 va a querer abrir:
 
+- [`docs/HOW-IT-WORKS.md`](docs/HOW-IT-WORKS.md) — **empezá por acá**: el flujo completo explicado desde cero, con diagramas. Qué hace el producto, cómo indexa, cómo deriva la identidad y cómo sale del motor.
 - [`proto/README.md`](proto/README.md) — el contrato de negocio: servicios y RPC, reglas de los `.proto` y por qué `graph.proto` no existe.
 - [`docs/rfc/RFC-001-refactor-grpc.md`](docs/rfc/RFC-001-refactor-grpc.md) — refactor a capas y transporte gRPC, con las fases F1..F12. Estado: Accepted para F1..F7 (2026-12-07); F8..F12 no autorizadas.
 - [`docs/rfc/RFC-002-canonical-ir.md`](docs/rfc/RFC-002-canonical-ir.md) — IR canónico, identidad y procedencia. Estado: Proposed.
