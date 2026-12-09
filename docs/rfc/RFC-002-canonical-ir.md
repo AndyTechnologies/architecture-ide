@@ -6,9 +6,10 @@
 | --- | --- |
 | Id | RFC-002 |
 | Title | Canonical IR — the semantic fact model |
-| Status | **Proposed.** Does not authorize implementation. Approval requested in §14.4. |
+| Status | **Accepted (2026-12-09) — of the design; it does not authorize delivery, and it authorizes the IR implementation that RFC-002 §11 lists.** Proposed 2026-12-06. Acceptance rests on the audit in §14.1.1, not on this row: the fifteen binding decisions of §14.1 were measured against the tree before the status changed, and only the items that audit dispositions as satisfied or already-recorded may proceed. |
 | Date | 2026-12-06 |
 | Reference commit | `33bb4eb` (`main` = `origin/main` = `33bb4eb5b096559fbe32ae9da93c85b2479292ac`) |
+| Ratification measured at | `e9f7408` (`main` = `origin/main` = `e9f740843ee1794230c5f418bf7a2258061c1678`), measured 2026-12-09. This is the commit the audit in §14.1.1 and the state-of-the-tree table in §11 were measured at. The `Reference commit` row above is deliberately **not** rewritten: it records the commit this RFC was *written* against (`33bb4eb`), and a ratification records a new measurement beside the old one instead of editing what was already true. |
 | Branch | `refactor/layered-grpc` (created from `33bb4eb`, in sync with `origin/main`) |
 | Baseline evidence | `docs/rfc/rfc-002/BASELINE-TEST-RUN.md` — 119 Rust tests, 26 frontend tests, six exit codes `0` |
 | Owner | RFC-002. Ownership boundaries: `docs/rfc/RFC-SERIES-MAP.md` §3 |
@@ -160,13 +161,17 @@ edge to it.
 
 | Crate | May depend on | Must never depend on |
 | --- | --- | --- |
-| `architecture-ir` **NEW** | *(no workspace crate; only `serde`, `blake3`, `hex`, `thiserror`)* — **amended 2026-12-06 by DR-004 (log entry L8):** `blake3` and `hex` arrive here by transfer from `architecture-domain`, together with the identity module and its four derivation functions; the crate's dependency budget is unchanged, so no crate is added to the workspace. It stays a leaf with exactly three workspace consumers (models, application, infrastructure) | `architecture-domain`, `-models`, `-application`, `-infrastructure`, `-transport-grpc`, `apps/desktop`, `tauri`, `petgraph`, `tonic`, `prost`, `rayon`, `ron`, `tree-sitter` (any grammar or wrapper), `oxc`, `syn`, any rule engine |
+| `architecture-ir` **NEW** | *(no workspace crate; only `serde`, `blake3`, `hex`, `thiserror`)* — **amended 2026-12-06 by DR-004 (log entry L8):** `blake3` and `hex` arrive here by transfer from `architecture-domain`, together with the identity module and its four derivation functions; the crate's dependency budget is unchanged, so no crate is added to the workspace. It stays a leaf whose consumer **budget** is three crates — `architecture-models`, `architecture-application`, `architecture-infrastructure` — which is DR-001's permission and not a measurement; the measured state on 2026-12-09 is in the dated amendment under this table | `architecture-domain`, `-models`, `-application`, `-infrastructure`, `-transport-grpc`, `apps/desktop`, `tauri`, `petgraph`, `tonic`, `prost`, `rayon`, `ron`, `tree-sitter` (any grammar or wrapper), `oxc`, `syn`, any rule engine |
 | `architecture-domain` **UNCHANGED** | *(no workspace crate — DR-001 option O2, 2026-12-06: no domain → IR edge)* — **amended 2026-12-06 by DR-004 (log entry L8):** `serde` with `derive` only. It is the single permitted third-party crate, and `blake3`, `hex` and `chrono` leave Domain (see the third-party crate rule below) | `architecture-ir`, models, application, infrastructure, transport, desktop, `tauri`, `petgraph`, `tonic`, `prost`, `rayon`, `ron`, any parser |
 | `architecture-models` | `architecture-ir`, `architecture-domain` (**NEW edge to IR** if a DTO exposes an IR fact) — **amended 2026-12-06 by DR-005 (log entry L9):** third-party `serde_json` is permitted here for the `MetadataValue` ↔ `serde_json::Value` conversion, so this row is the conversion boundary and no `serde_json` type crosses into Domain | application, infrastructure |
 | `architecture-application` **CHANGED** | `architecture-ir`, `architecture-domain`, `architecture-models` (and owns the IR → `ArchitectureGraph` assembler, DR-001 option O2) | infrastructure, transport, `tauri`, `petgraph`, `tonic`, `prost`, `rayon`, any parser or rule engine |
 | `architecture-infrastructure` | `architecture-ir`, `architecture-domain`, `architecture-application` | transport, `tauri` |
-| `architecture-transport-grpc` | `architecture-application`, `architecture-models` (**not** IR — the wire is a DTO concern) | infrastructure, domain, IR, `tauri` |
+| `architecture-transport-grpc` | `architecture-application`, `architecture-domain` (**not** IR — the wire is a DTO concern; **not** `architecture-models`, removed 2026-12-09) | infrastructure, IR, `tauri` |
 | `apps/desktop` (host) | all of the above | — (only crate allowed to depend on `tauri`) |
+
+**Amendment 2026-12-09 — the `architecture-transport-grpc` row (F2), corrected before acceptance.** This RFC was still `Proposed`, so this is a stale proposal corrected in place and not an accepted decision retro-edited. The row above said `architecture-models` was permitted and `domain` was forbidden; both halves were wrong against the tree. `architecture-models` was **removed on 2026-12-09** (issue #40, `Q1`): no file under `crates/architecture-transport-grpc/src/` ever named it, so the declaration was a false statement in the crate graph — `crates/architecture-transport-grpc/Cargo.toml:15` records the removal, and `:20` declares the crate this row now lists. `architecture-domain` has been **permitted since F6a on 2026-12-07** (`crates/architecture-transport-grpc/Cargo.toml:7` declares `architecture-application`, `:20` declares `architecture-domain`): the conversion module cannot turn a proto request into a `PathBuf` or a `WorkspaceId` without naming the domain vocabulary that application's public surface returns. That amendment is recorded in RFC-001 §6.2 (F6a, log entry L32), in the `ADR-031` row of `docs/bible/DECISIONS.md`, in `docs/bible/decisions/ADR-031-layered-architecture-and-core-isolation.md` and in `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3; RFC-002 had simply never carried it. The absolute prohibitions stand: no `architecture-infrastructure`, no IR, no `tauri`.
+
+**Amendment 2026-12-09 — the `architecture-ir` consumer count (F3): budget and measurement, labelled separately.** "Exactly three workspace consumers (models, application, infrastructure)" was written as a **dependency budget** — the set DR-001 and DR-004 permit — and has been read since as a measurement. Both are now stated, each labelled. **Budget:** `architecture-models`, `architecture-application` and `architecture-infrastructure` may declare the IR; nothing else may. **Measured at `e9f7408` on 2026-12-09:** `architecture-infrastructure` declares the IR as a normal dependency; `architecture-models` declares it under `[dev-dependencies]` only, for one DTO test that derives a warning identity, so it is a test-time consumer and not part of the runtime graph; and `architecture-application` declares **no IR edge at all** — `cargo tree -p architecture-application --depth 1 -e normal` lists `architecture-domain` alone. The reason one of the three budgeted consumers is absent is stated plainly: the IR → `ArchitectureGraph` assembler this section assigns to Application does not exist yet, because no IR fact type exists yet (`crates/architecture-ir/src/` holds `lib.rs` and `identity.rs`).
 
 Verification commands (exact; expected empty):
 
@@ -183,7 +188,7 @@ grep -rln "tree_sitter\|oxc\|syn::\|petgraph" crates/architecture-ir/src        
 
 Why the IR is a leaf: it is the one crate every layer above may consume, so any dependency it gains is paid by all of them. A parser edge would make RFC-003's library choice irreversible, a graph edge would make RFC-004's backend irreversible, and a rule-engine edge would make RFC-004's engine irreversible for storage — the IR is the one place where the answer to "which library?" is always "none".
 
-The IR is deliberately **not** a `architecture-domain` dependency. DR-001 was answered **NO** (option O2) on 2026-12-06: Domain depends on no crate outside itself, so no domain → IR edge exists, `architecture-ir` remains a leaf with exactly three workspace consumers (models, application, infrastructure), and the assembler that turns IR facts into the derived `ArchitectureGraph` lives in Application, which may depend on both (§14.2 CF-01, §14.3 DR-001). Domain's row is therefore the F0.2 row, unchanged in its workspace edges.
+The IR is deliberately **not** a `architecture-domain` dependency. DR-001 was answered **NO** (option O2) on 2026-12-06: Domain depends on no crate outside itself, so no domain → IR edge exists, `architecture-ir` remains a leaf whose consumer **budget** is three crates (`architecture-models`, `architecture-application`, `architecture-infrastructure`) — a permission, not a measurement (2026-12-09 amendment under the crate table) — and the assembler that turns IR facts into the derived `ArchitectureGraph` lives in Application, which may depend on both (§14.2 CF-01, §14.3 DR-001). That assembler does not exist yet, which is why `architecture-application` declares no IR edge today. Domain's row is therefore the F0.2 row, unchanged in its workspace edges.
 
 **Third-party crate rule, decided 2026-12-06 (DR-004, log entry L8).** Domain may depend on no crate outside itself except `serde` with `derive`, and that exception exists for exactly one reason: the domain value objects need a stable canonical encoding, and removing `serde` would force every consumer — models, application, infrastructure, transport and every test — to reimplement that encoding. The rule is stated with counts rather than adjectives, verified in the repository at `33bb4eb`:
 
@@ -208,6 +213,10 @@ Domain's gate is therefore narrower than the F0.2 wording: `cargo tree -p archit
 - **Nothing constructs its own producer.** The IR store, extractor registry, rule set and analysis backend are constructed once in `apps/desktop` and injected; Application receives IR-facing ports and never names a concrete extractor, adapter or engine, which is why it gains an IR edge but no parser edge.
 - **The IR → `ArchitectureGraph` assembly is Application's.** Because Domain has no IR edge (DR-001 option O2), the one component that consumes IR facts and produces the derived graph value object is an Application concern: it depends on both the IR and the existing Domain models, and Domain never learns that an IR exists.
 - **Manifest interpretation becomes a port, not a domain trait.** Per C6 (adopted, DR-002 option a) `ManifestAdapter` and `ManifestRegistry` leave Domain: the discovery and interpretation port is defined in `architecture-application::ports`, split into smaller capabilities (manifest pattern and capability declaration, project detection, package reading, dependency reading), and the four concrete implementations stay in Infrastructure (`infrastructure/mod.rs:411, 549, 661, 747`); Domain keeps only the pure models of projects, packages and manifests (`domain/project/mod.rs:12, 76, 152, 215, 232`).
+
+**Amendment 2026-12-09 — the port granularity that changed during execution (F4).** This section, and the DR-002 resolution recorded in §14.3, describe the port as "split into smaller capabilities" — four of them. What landed on **2026-12-08 (issue #37, log entry L37)** is **one trait with five required methods**: `ManifestAdapter`, declaring `id`, `manifest_patterns`, `detect_projects`, `extract_packages` and `extract_dependencies` (`crates/architecture-application/src/ports.rs:221`, methods at `:223-235`) — the four capabilities plus the identifier that names the adapter, which is what `producer.id` will carry (§8.4). The reason is recorded where the trait is declared (`ports.rs:203-215`): the unit of selection is the manifest format, so one consumer holds one adapter object and no consumer owns an object that needs a single capability; the per-capability split "stays available for the day a consumer needs it". D-IR-12 is unaffected, because it binds *an Application port* and not a port count, and `FR-IR-013` is satisfied either way. This note qualifies the §14.3 text beside it and does not edit it: an accepted resolution is closed with a dated note in this repository, never rewritten.
+
+**Amended 2026-12-09 — the `architecture-ir` consumer budget, measured.** §7.2 is corrected above; the short form for this bullet: the IR edge Application will hold arrives with the assembler, which does not exist yet.
 - **The host owns the only writer.** One component opens the canonical store for writing; every other layer receives read handles or injected writer ports (§13 forbids a second writer at any commit).
 - **Transport sees DTOs.** Per RFC-001 S8, Application returns `architecture-models` types, so the IR never crosses the wire as itself; RFC-001 F5 owns the wire schema.
 
@@ -254,21 +263,25 @@ Consequences:
 **Core set — closed, 13 kinds.** The left column preserves today's spelling exactly;
 `Change` states what moves besides presence.
 
-| # | Kind | Direction contract | Extensional | Change |
-| --- | --- | --- | --- | --- |
-| 1 | `Contains` | container → contained | yes | unchanged (`edge.rs:15`) |
-| 2 | `Imports` | importer → imported | yes | unchanged (`edge.rs:17`) |
-| 3 | `DependsOn` | consumer → provider | yes | unchanged (`edge.rs:19`) |
-| 4 | `Declares` | declaring scope → declared thing | yes | **new** |
-| 5 | `Composes` | whole → part, where the part outlives the whole | yes | **new** |
-| 6 | `References` | referencing site → referenced thing, weaker than `Imports` | yes | **new** |
-| 7 | `Calls` | caller → callee | yes | unchanged (`edge.rs:21`) |
-| 8 | `Implements` | implementing → implemented | yes | unchanged (`edge.rs:23`) |
-| 9 | `Extends` | derived → base | yes | unchanged (`edge.rs:25`) |
-| 10 | `Creates` | creator → created entity or symbol | yes | **new** |
-| 11 | `DelegatesTo` | delegator → delegate, forwarding work | yes | **new** |
-| 12 | `Emits` | emitter → emitted event or channel | yes | **new** |
-| 13 | `SubscribesTo` | subscriber → subscribed event or channel | yes | **new** |
+| # | Kind | Direction contract | Extensional | Change | In today's model | Producer today |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `Contains` | container → contained | yes | unchanged (`edge.rs:15`) | yes | **no** |
+| 2 | `Imports` | importer → imported | yes | unchanged (`edge.rs:17`) | yes | **no** |
+| 3 | `DependsOn` | consumer → provider | yes | unchanged (`edge.rs:19`) | yes | **no** |
+| 4 | `Declares` | declaring scope → declared thing | yes | **new** | no | **no** |
+| 5 | `Composes` | whole → part, where the part outlives the whole | yes | **new** | no | **no** |
+| 6 | `References` | referencing site → referenced thing, weaker than `Imports` | yes | **new** | no | **no** |
+| 7 | `Calls` | caller → callee | yes | unchanged (`edge.rs:21`) | yes, marked "future" in its own doc comment | **no** |
+| 8 | `Implements` | implementing → implemented | yes | unchanged (`edge.rs:23`) | yes, marked "future" | **no** |
+| 9 | `Extends` | derived → base | yes | unchanged (`edge.rs:25`) | yes, marked "future" | **no** |
+| 10 | `Creates` | creator → created entity or symbol | yes | **new** | no | **no** |
+| 11 | `DelegatesTo` | delegator → delegate, forwarding work | yes | **new** | no | **no** |
+| 12 | `Emits` | emitter → emitted event or channel | yes | **new** | no | **no** |
+| 13 | `SubscribesTo` | subscriber → subscribed event or channel | yes | **new** | no | **no** |
+
+**What the last two columns mean, and why "no" is the information.** *In today's model* is vocabulary: whether `EdgeKind` can name the kind at all (`edge.rs:13-27`) — 6 yes, 7 no, which is the gap §3.3 and G-01 already record. *Producer today* is emission: whether any production code constructs an `ArchitectureEdge` of that kind. **Measured 2026-12-09 at `e9f7408`: none of the thirteen has a producer**, because no production code constructs an `ArchitectureEdge` anywhere. `grep -rn 'ArchitectureEdge {' --include=*.rs crates/ apps/` returns the type definition (`edge.rs:111`) plus two test helpers (`crates/architecture-infrastructure/src/graph/contract_suite.rs:65`, `crates/architecture-infrastructure/tests/petgraph_equivalence.rs:73`); `grep -rn 'insert_edge\|insert_node' --include=*.rs crates/architecture-application/src apps/desktop/src-tauri/src` is empty; and the application's graph read path is a stub that returns `ApplicationError::InvalidState { message: "not implemented yet" }` (`crates/architecture-application/src/application.rs:212-232`). The thirteen "no" values are not a defect of this RFC: they say that the relation vocabulary is designed ahead of every producer, which is exactly why the review condition below is part of the ratification.
+
+**Review condition — accepted scope in exchange for a dated review, 2026-12-09.** Ratifying all thirteen kinds is accepted scope (§14.4, and ROADMAP Phase 3 lists three of them for the MVP). In exchange: **when RFC-003 lands, this core set is reviewed against what producers actually emit**, and each kind takes exactly one of three outcomes — **keep** with a named producer and a plan for it, **defer** out of the core until a producer exists, or **remove**. The review is triggered by RFC-003's acceptance and not by a date, it is recorded as an amendment to this section, and no kind may stay in the core with no producer and no plan after it. The extended tier of §8.3 is not a substitute for that review: a kind kept in the core is a permanent identity input (`RelationId`, §8.7), while an extended kind is namespaced and can be withdrawn.
 
 Relation record shape (conceptual, not code):
 
@@ -309,19 +322,84 @@ An unregistered extended kind is **preserved but not interpreted** (FR-IR-015) r
 
 ### 8.4 Evidence and provenance (Q4)
 
-| Field | Today | IR requirement | Why |
-| --- | --- | --- | --- |
-| `kind` | `EvidenceKind` 4 variants | unchanged, same 4 | already the right partition and consumers switch on it |
-| `location` | `SourceLocation`, zero-based, 5 fields | unchanged, resolved against the recorded content hash | ROADMAP Phase 2 acceptance |
-| `producer.id` | `adapter_id: Option<String>` | **required**, non-empty | an anonymous assertion is unattributable |
-| `producer.version` | **absent** | **required** | cache and delta invalidation (§8.6) |
-| `rule.id` / `rule.version` | **absent** | required for derived facts, absent for extracted | a derived fact without a rule is unexplainable |
-| `mode` | **absent** | Extracted / Declared / Inferred / Derived | FR-IR-018 |
-| `content_hash` | **absent** | hash of the analysed content | FR-IR-006 |
-| `snapshot_id` | graph only (`graph.rs:15`) | on the document; facts inherit it | scope |
-| `inputs` | **absent** | fact ids for derived facts, empty otherwise | FR-IR-007 |
+An **evidence record** is one assertion attributed to one producer, at one place in analysed content,
+carrying what a consumer needs to invalidate it. A fact has at least one record; records are added and
+never replaced. The record is written out in full here, on 2026-12-09, because the ratification of this
+section is what RFC-006 §10.6 was waiting for.
 
-Rules: **at least one record per fact**; **evidence is additive, never replaced** (two frontends asserting the same relation produce one relation with two evidence records, so agreement and disagreement become visible instead of last-writer-wins); **a derived fact's chain is its input ids**, so a detection result navigates derived fact → rule + inputs → each input's evidence → file, range, content hash; and **`context: Option<String>` is not a provenance channel** — free text is for display, and anything a consumer reasons about becomes a typed field or a namespaced attribute.
+| Field | Required | Today | What it is | Why it is required |
+| --- | --- | --- | --- | --- |
+| `kind` | **required** | `EvidenceKind`, 4 variants (`node.rs:204`; enum at `node.rs:216`) | the partition consumers switch on | a record with no kind cannot be routed or filtered |
+| `location` | **required** | `SourceLocation`, zero-based, 5 fields (`node.rs:206`) | where in the analysed content | an assertion with no place cannot be checked or displayed |
+| `producer.id` | **required, non-empty** | `adapter_id: Option<String>` (`node.rs:208`) | who asserted it | an anonymous assertion is unattributable, and §8.6's invalidation has nothing to compare |
+| `producer.version` | **required** | **absent** | which version of that producer | §8.6's cache and delta invalidation is **unsound** without it, not merely less efficient: a cache keyed on a fact whose evidence does not name the producer version cannot tell `re-extracted by 1.2` from `re-run by 1.1`, so it either discards valid facts or serves a stale one under a fresh document identity |
+| `rule.id`, `rule.version` | **required for derived facts; must be absent for extracted facts** | **absent** | which rule justified it | a derived fact without a rule cannot be explained or rebuilt, and `DerivedRelationId` takes both as identity inputs (§8.5 rule 3, §8.7) |
+| `mode` | **required** | **absent** | `Extracted`, `Declared`, `Inferred` or `Derived` | FR-IR-018: a consumer and a cache must never confuse an inference with an extraction, and a derived fact is never a legal input to the extracted-fact writer |
+| `content_hash` | **required** | **absent** | BLAKE3 hash of the exact content analysed | FR-IR-006: editing a file without changing its path must invalidate its evidence |
+| `snapshot_id` | on the document, inherited by every fact | graph only (`graph.rs:15`) | the scope of the assertion | a fact outside a snapshot is a fact nobody can invalidate (§8.1 property 4) |
+| `inputs` | **non-empty for derived facts, empty otherwise** | **absent** | the fact ids it came from | FR-IR-007: the chain a detection result walks |
+| `context` | **optional, display-only** | `context: Option<String>` (`node.rs:210`) | free text for a human | kept because removing it would break a published shape; see the additivity rule below |
+
+The record, conceptually (not code):
+
+```text
+EvidenceRef {                                     // extended from today's Domain record, not replaced
+  kind: EvidenceKind,                             // required, the same 4 variants
+  location: SourceLocation,                       // required, unchanged
+  producer: { id: String, version: String },      // required; id non-empty
+  rule: Option<{ id: String, version: String }>,  // required for derived facts, absent for extracted
+  mode: Extracted | Declared | Inferred | Derived,// required
+  content_hash: [u8; 32],                         // required, BLAKE3 over the analysed bytes
+  inputs: Vec<FactId>,                            // non-empty for derived facts, empty otherwise
+  context: Option<String>,                        // optional, display-only
+}
+// snapshot_id is not repeated per record: it is on the IR document (§8.6), and facts inherit it.
+```
+
+Rules: **at least one record per fact** (FR-IR-005); **evidence is additive, never replaced** — two
+frontends asserting the same relation produce one relation with two evidence records, so agreement and
+disagreement become visible instead of last-writer-wins; **a derived fact's chain is its input ids**, so a
+detection result navigates derived fact → rule + inputs → each input's evidence → file, range, content
+hash; and **`context` is for display and is never a provenance channel** — anything a consumer reasons
+about becomes a typed field or a namespaced attribute, which is why it is the one field here that no rule
+reads.
+
+**Additive with respect to the record RFC-006 §10.6 published on 2026-12-07, and that is why `context`
+stays.** RFC-006 §10.6 decided that the wire carries the record shape that exists today and is extended
+when this section lands, and it promised in writing that the extension would be additive under the
+field-numbering policy of `proto/README.md` ("a field number is never reused and never renumbered").
+That published record is `EvidenceRef` with `kind`, `location`, optional `adapter_id` and optional
+`context`. The record above **keeps all four**: nothing is renamed, removed or renumbered. Six fields are
+added — `producer.version`, `rule.id`, `rule.version`, `mode`, `content_hash` and `inputs` — `adapter_id`
+becomes the required `producer.id`, and the two remaining moves are structural rather than additive:
+`snapshot_id` moves to the document and is inherited, and `context` stays where it is as a display-only
+field.
+`context` is therefore retained rather than dropped: dropping it would be a **removal**, i.e. a breaking
+change to a shape another document accepted in writing, and a display field costs no correctness.
+The only tightening is `adapter_id: Option<String>` → `producer.id` **required**: it narrows the
+**writers**, not the **shape**, because every record that conforms to the rule above is still a valid
+record under the published shape — a field that is always populated where the published shape allowed
+it to be absent decodes identically for every existing consumer. No consumer that reads the 2026-12-07
+record has to change, and no wire field number moves.
+
+**What producer id a fact carries.** Four producers exist in the tree and each already declares an id:
+`cargo`, `npm`, `pnpm` and `typescript` — the four manifest adapters, `fn id(&self) -> &str` at
+`crates/architecture-infrastructure/src/manifest.rs:30`, `:173`, `:290` and `:374` (types at `:10`,
+`:157`, `:274`, `:358`). They are the only producers that exist, so they are the only values
+`producer.id` can carry today: a fact read from a manifest carries the id of the adapter that read it,
+and `producer.version` is that adapter's own version constant. A **language frontend** will carry its
+own id once RFC-003 defines one; this RFC does not name that string, because naming it here would be
+this RFC deciding what a frontend is — the same boundary §8.8 draws for parser dependencies and §8.10
+draws for language detail. Until RFC-003 lands, an id that no producer declares does not appear in any
+record.
+
+**Defined now and produced by nothing, stated so it is not mistaken for a running pipeline.**
+`EvidenceRef` has **zero construction sites** in the workspace: `grep -rn 'EvidenceRef {' --include=*.rs
+crates/ apps/` returns the type definition (`crates/architecture-domain/src/architecture/node.rs:202`)
+and nothing else, and the application's graph read path returns
+`ApplicationError::InvalidState { message: "not implemented yet" }`
+(`crates/architecture-application/src/application.rs:212-232`). The record above is therefore what a
+producer must supply when one exists; it is not a description of evidence that is being collected.
 
 ### 8.5 Derived relations (Q5)
 
@@ -363,6 +441,10 @@ This is how derived relations stay traceable without duplicating facts: they are
 - **Two documents can differ in exactly one axis,** which is what makes a delta meaningful: same extractor version plus different rule version means only derived relations may change, and a test can assert no fact changed.
 
 `ArchitectureGraph.analyzer_version` (`graph.rs:19`) is the ancestor of this tuple and is replaced by it (§8.9), not kept beside it.
+
+**Schema version named, 2026-12-09.** A reader must be able to find the value, so it is stated: the **IR document schema version is `1`** at ratification, beside `CURRENT_SCHEMA_VERSION: u32 = 1` (`graph.rs:33`) and `IDENTITY_SCHEME_VERSION: u8 = 1` (`crates/architecture-ir/src/identity.rs:20`). It is bumped by the owner of the IR schema — the same authority that amends this document — and **only** on an incompatible change to the fact shape: a removal, a rename, or a change of meaning, which is a design change carrying its own amendment and never a refactor. An additive change does not bump it; it is the minor change the axis rule above already defines. This is the script `proto/README.md` §"Field numbering and reservation" applies to the wire — a field number is never reused and never renumbered, so an addition is a new field — and the two are bumped for the same reason: so that a version number can never be used to hide a refactor.
+
+**Recorded 2026-12-09 — the snapshot identity is workspace-scoped (RFC-006 §10.2 `Q-2`, decided 2026-12-07).** RFC-006 §10.2 routed this question to RFC-002's owner, and the owner decided it on 2026-12-07: **a snapshot identity is workspace-scoped**, and cross-workspace comparison is done on the **content digest**, which is global, not on the snapshot identity. It is no longer an open question of this RFC; this paragraph is the record, and §8.7's `SnapshotId` row is read subject to it. The reasons are the ones RFC-006 §10.2 gives and they are structural: the snapshot digest covers the full manifest (`SnapshotIdentity.workspace` at `crates/architecture-ir/src/identity.rs:225-244`, hashed first in `snapshot_id` at `:247`), two workspaces resolve the same text against different manifests and therefore produce different facts, and a workspace-independent snapshot identity would let two different fact sets share one identity. Two identities answer two questions and both are needed: the content digest answers *is this the same text?*, and the snapshot identity answers *is this the same fact?*. Consequence for any consumer: a revision stays correct **within** a workspace, and reuse **across** workspaces is delivered by the content digest.
 
 ### 8.7 Identity (Q7)
 
@@ -521,7 +603,7 @@ Six invariants are part of the decision, not implementation detail:
 1. **`BTreeMap`, never `HashMap`.** Iteration is key order, so equal metadata produces identical bytes whatever the construction order (FR-IR-017, NFR-IR-001). This is the half of the problem that a domain-owned *wrapper* over the existing `HashMap` would have left open: the crate would be gone and the non-determinism would remain.
 2. **Finite floats only.** `NaN`, `+inf` and `-inf` are rejected at construction (a fallible constructor, not a validation pass), so a canonical encoding can never contain a non-finite value and equality over metadata is total. A rejected float leaves the map unchanged.
 3. **Closed value domain with explicit `Null`.** Seven variants and no catch-all: a new shape is a `METADATA_SCHEMA_VERSION` event. `Null` is a value, `Null` and an absent key are different facts, and an unknown namespace is preserved as a `String`/`Nested` value rather than re-parsed (FR-IR-015).
-4. **`METADATA_SCHEMA_VERSION` versions the encoding itself.** It is a domain constant, bumped by any removal, rename or meaning change in the enum or in the float rule; it is carried beside `CURRENT_SCHEMA_VERSION` (`graph.rs:33`) and recorded inside metadata. The IR document tuple (§8.6) keeps its **four** axes: a metadata shape change is a schema-version event inside the IR schema axis, not a fifth axis.
+4. **`METADATA_SCHEMA_VERSION` versions the encoding itself.** It is a domain constant, bumped by any removal, rename or meaning change in the enum or in the float rule; it is carried beside `CURRENT_SCHEMA_VERSION` (`graph.rs:33`) and recorded inside metadata. The IR document tuple (§8.6) keeps its **four** axes: a metadata shape change is a schema-version event inside the IR schema axis, not a fifth axis. **Measured at ratification, 2026-12-09: the value is `1`** — `METADATA_SCHEMA_VERSION: u32 = 1` (`crates/architecture-domain/src/metadata.rs:29`), re-exported as `MetadataMap::SCHEMA_VERSION` (`:191`) and pinned by a test (`:388`). It is bumped by the owner of the Domain metadata model, on the same condition as the IR schema version in §8.6: a removal, rename or meaning change in `MetadataValue` or in the finite-float rule, which is an incompatible change to the fact shape — a design change, never a refactor — while an additive change does not bump it. The two constants are not the same number by coincidence; they move together when metadata changes shape, and neither may be bumped to cover a refactor.
 5. **No crate dependency.** `BTreeMap`, `Vec` and the primitives are `std`; both types derive `serde` under the one recorded exception (D-IR-14), which is what keeps Domain's dependency table at `serde`. No `serde_json` type appears in a Domain signature, a Domain field or a `DomainError` variant.
 6. **JSON conversion lives at the models boundary.** `architecture-models` — which may use `serde_json` and already depends on Domain — owns the `serde_json::Value` ↔ `MetadataValue` conversion, applying the same finite-float rejection and reporting it as a models error; transport therefore never sees domain metadata directly and a wire DTO carries the models' own representation. Domain's canonical encoding is `serde`'s, not a JSON document.
 
@@ -603,6 +685,23 @@ criteria it serves (`RFC-SERIES-MAP.md` §6).
 | **IR-8** | Cross-language equivalence fixtures (Rust + TypeScript producing identical kinds) | Phase 2 produces the facts, Phase 3 consumes them | the §8.10 table, one fixture per row |
 | **IR-9** | Migration bridge: IR → `ArchitectureGraph` assembler with equivalence proof | Phase 3 → Phase 7 — Persistence and incremental indexing | the graph built from IR equals the graph built from today's types on existing fixtures |
 
+**State of the tree at ratification, measured 2026-12-09 at `e9f7408`.** A ratification that overstates what exists is the defect this repository spent two days removing, so this is the measured half of §11 and not a summary of it. A step is "landed" only when the tree contains it; the evidence column is re-runnable.
+
+| Step | State at `e9f7408` | Evidence |
+| --- | --- | --- |
+| **IR-1** | **not implemented** | `crates/architecture-ir/src/` holds `lib.rs` and `identity.rs` and no fact-class type and no document type: `grep -rn 'FactId\|RelationKind\|IrDocumentId' --include=*.rs crates/ apps/` → empty |
+| **IR-2** | **partly landed 2026-12-06** (commit `0a9bd1b`, the six-crate split): the relocation half — the identity module with the four derivation functions, `blake3` and `hex` as its crates, and the explicit canonical kind tokens; **not landed**: the seven fact-level id classes and the identity-scheme bump | `crates/architecture-ir/src/identity.rs:122` (`node_id`), `:175` (`edge_id`), `:247` (`snapshot_id`), `:303` (`warning_id`); `IDENTITY_SCHEME_VERSION` at `:20`; `NodeKind::canonical_token` (`node.rs:32`) and `EdgeKind::canonical_token` (`edge.rs:37`), golden-pinned at `node.rs:331` and `edge.rs:239`; `cargo tree -p architecture-domain --depth 1 -e normal` → `serde` alone |
+| **IR-3** | **not implemented** | no version tuple and no `IrDocumentId`; the four axes exist only as two graph fields (`graph.rs:17`, `:19`), the identity scheme constant and the adapter versions inside `SnapshotIdentity` |
+| **IR-4** | **not implemented** | `EvidenceRef` is still the four-field record with no producer version, rule, mode, content hash or inputs (`node.rs:202-211`), and it has zero construction sites (§8.4) |
+| **IR-5** | **not implemented** | `EdgeKind` has 6 variants and no extension tier (`edge.rs:13-27`); `grep -rn 'Declares\|Composes\|SubscribesTo' --include=*.rs crates/ apps/` → empty |
+| **IR-6** | **not implemented** | no `ResolutionFact`; resolution is still an inline field on the edge |
+| **IR-7** | **not implemented** | `grep -rn 'DerivedRelation' --include=*.rs crates/ apps/` → empty |
+| **IR-8** | **not implemented** | no cross-language fixture; the §8.10 table is design |
+| **IR-9** | **not implemented** | no assembler; `get_full_graph` returns `ApplicationError::InvalidState { message: "not implemented yet" }` (`crates/architecture-application/src/application.rs:219-226`) |
+| **`FR-IR-013`** (a requirement, not an IR step — executed) | **landed 2026-12-08, issue #37** | `grep -rn 'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/` → nothing; the port is `crates/architecture-application/src/ports.rs:221`; the four adapters are `crates/architecture-infrastructure/src/manifest.rs:10, 157, 274, 358` and the registry `:436` |
+
+So `crates/architecture-ir/` today is its identity kernel and nothing else: one file of derivation, no fact model, no relation record, no evidence record, no version tuple. Everything §11 schedules beyond the identity relocation is still to be built, which is what the acceptance in §1 authorizes and what it does not claim.
+
 Excluded, with owner: parser work (RFC-003), query and analysis (RFC-004), projections and
 layout (RFC-005), persistence (RFC-005), transport and crate extraction (RFC-001 F1..F12).
 
@@ -642,6 +741,31 @@ Ordering constraints: M1 before any M; M3 before M5; M2/M3 and M4 may run in par
 strictly after M5; M7 and M8 last. No step deletes a domain type before the test proving its
 replacement equivalent is green.
 
+**Ratified as design and not executed, 2026-12-09.** This section is accepted as the migration plan and
+**none of M1..M8 has run**: there is no fixture freeze (M1), no IR-1..IR-4 type (M2), no dual-production
+assembler (M3), no authority flip (M5), and no step of §11 beyond the identity relocation has landed
+(§11's state-of-the-tree table). The exception that makes this a plan and not a wish is `FR-IR-013`, the
+one item in this document that the tree contains: its half of M4 — the manifest port — was executed on
+2026-12-08 in issue #37.
+
+**The condition that executes it, written down so the debt has a trigger.** §13 executes when something
+**consumes facts**: when the graph is projected from the IR, and when RFC-004 (query and analysis) and
+RFC-005 (projection) need facts the domain model cannot give them. That is a trigger, not a date, and it
+is the same condition RFC-006's contract work and RFC-004's rule engine already depend on. Until it is
+met, no step of this section may be run for its own sake, and M5 in particular — the authority flip — may
+not run before M3's equivalence test is green, because a flip without equivalence is a second writer.
+
+**The consequence, stated honestly rather than deferred.** Until that condition holds, the repository
+carries **two architecture models**: the domain one, alive and consumed by every other library crate and
+by the host — `cargo tree -i architecture-domain -e normal --depth 1` lists
+`architecture-application`, `architecture-infrastructure`, `architecture-models`,
+`architecture-transport-grpc` and `architecture-ide` — and the IR one, defined in this document and
+**without a consumer**: `cargo tree -i architecture-ir -e normal --depth 1` lists
+`architecture-infrastructure` (the identity functions) plus a test-only edge from
+`architecture-models`, and no crate consumes an IR fact because no IR fact type exists. Two models with
+one of them unbuilt is the honest state; it is visible debt with a written trigger, not a hidden
+big-bang migration, and the risk of the unbuilt model becoming permanent is the first row of §12.
+
 ## 14. Final decision summary
 
 ### 14.1 Decisions this RFC makes
@@ -664,6 +788,46 @@ replacement equivalent is green.
 | D-IR-13 | Projection APIs, `GraphProjection`, `GraphService` and detection contracts are **not** frozen in F2 | §8.9 |
 | D-IR-14 | **Decided 2026-12-06 by the owner (strict option a, log entry L8).** `architecture-domain` depends on no crate outside itself; the only permitted third-party crate is `serde` with `derive`, recorded as an explicit exception because the domain value objects need a stable canonical encoding and removing it would force every consumer to reimplement that encoding. Identity derivation lives in `architecture-ir`, identifiers stay in Domain as opaque newtypes with a hand-written hex codec, and `chrono` is replaced by `Timestamp(u64)` supplied by the caller | §7.2, §8.7, §8.11, §14.3 DR-004 |
 | D-IR-15 | **Decided 2026-12-06 by the owner (DR-005, log entry L9).** Domain metadata is a typed, closed, ordered model rather than a JSON blob: `MetadataMap` over `BTreeMap<String, MetadataValue>`, with `MetadataValue` = `String`, `Int`, `Float` (finite only), `Bool`, `List`, `Nested` or explicit `Null`, plus `METADATA_SCHEMA_VERSION`. It replaces all four `serde_json` sites, so `architecture-domain` compiles with `serde` alone; `serde_json` ↔ `MetadataValue` conversion lives in `architecture-models` and transport never sees domain metadata directly | §8.12, §7.2 |
+
+### 14.1.1 The ratification audit of D-IR-01 … D-IR-15 (measured 2026-12-09 at `e9f7408`)
+
+The acceptance recorded in §1 is the **consequence** of this table, never its cause: the fifteen binding
+decisions of §14.1 were measured against the tree before the status changed. Each row names the item, what
+it binds, the measured verdict and the evidence that settles it, so a reader can re-run the check instead
+of trusting the verdict. Three labels, applied as defined and never softened:
+
+- **satisfied** — the thing it binds exists in the tree and complies. The row names the file:line or the command output.
+- **not applicable yet** — the thing it binds does not exist in the tree **at all**. The row says what is missing and why the item cannot bite yet.
+- **violated** — the thing it binds exists and does not comply, or the tree asserts the opposite. The row names the evidence and, below the table, the dated record that dispositions it.
+
+| # | Item (as decided in §14.1) | What it binds | Verdict | Evidence |
+| --- | --- | --- | --- | --- |
+| 01 | A fact is atomic, typed, identified, attributed, scoped, immutable and mode-classified | an IR fact type carrying those six properties | **not applicable yet** | `find crates/architecture-ir -type f` → `Cargo.toml`, `src/identity.rs`, `src/lib.rs`; `grep -rn 'FactId\|RelationKind' --include=*.rs crates/ apps/` → empty. No fact type exists, so no fact can be atomic or mode-classified. It bites at IR-1. |
+| 02 | Entities, symbols and components are distinct; containment is a relation, not a parent field | three distinct fact classes, and no parent field | **violated** | `node.rs:13` `pub enum NodeKind` — 8 variants, one of them `Symbol`, no `Component`; `node.rs:262` `pub parent_id: Option<NodeId>`, written by the constructor at `:289`; `edge.rs:15` `Contains` exists beside it. The subject this decision names exists and does not comply. Recorded: §3.3 ("Distinct architectural component"), G-02 (P0, decision and validation), §8.11's `NodeKind`/`ArchitectureNode` fate rows, §13 M6. |
+| 03 | The relation core is closed at the 13 product relations, existing 6 names preserved | one closed thirteen-kind enum | **violated** | `edge.rs:13-27` — exactly 6 variants (`Contains`, `Imports`, `DependsOn`, `Calls`, `Implements`, `Extends`); `grep -rn 'Declares\|Composes\|References\|Creates\|DelegatesTo\|Emits\|SubscribesTo' --include=*.rs crates/ apps/` → empty. Recorded: §3.3 ("13 product relations \| 6"), G-01 (P0), §8.11's `EdgeKind` row, IR-5, §13 M6. |
+| 04 | Extensibility is a namespaced extended tier with registered descriptors; unknown kinds round-trip | a tier-2 descriptor registry and an unknown-kind round-trip | **not applicable yet** | No relation-kind type exists at all (row 03), so there is no tier to extend and no unknown kind to round-trip; `grep -rn 'Extended\|namespace' --include=*.rs crates/architecture-ir/src/` → empty. It bites at IR-5. |
+| 05 | Evidence is mandatory and carries producer id+version, rule id+version for derived facts, mode, content hash and input ids | the evidence record | **violated** | `node.rs:202-211` `EvidenceRef { kind, location, adapter_id: Option<String>, context: Option<String> }` — no producer version, no rule id or version, no mode, no content hash, no input ids; and `grep -rn 'EvidenceRef {' --include=*.rs crates/ apps/` → the definition only, so no evidence is produced at all. Recorded: §3.3 ("Provenance depth"), G-03 (P0), §8.11's `EvidenceRef` row, IR-4, §13 M6, and §8.4 now defines the target record. |
+| 06 | Derived relations are records with explicit inputs — never facts, always rebuildable and deterministic | a `DerivedRelation` record with a rule and input ids | **not applicable yet** | `grep -rn 'DerivedRelation' --include=*.rs crates/ apps/` → empty. Edges carry `provenance: Vec<EvidenceRef>`, which is evidence and not a derivation record, so there is no subject to check. It bites at IR-7; the gap is G-04. |
+| 07 | Four version axes recorded together in the document header | an IR document header carrying all four axes | **not applicable yet** | No IR document type (`IrDocumentId` absent). Two axes exist at graph level (`graph.rs:17` `schema_version`, `:19` `analyzer_version`), the identity axis at `identity.rs:20`, and the extractor axis only inside `SnapshotIdentity.adapters` (`identity.rs:225-244`); `grep -rn 'rule_version\|rule_set'` → empty, so the rule-set axis exists nowhere. It bites at IR-3; the gap is G-10. |
+| 08 | Identity extends the existing BLAKE3 scheme with explicit canonical tokens and new id classes | (a) explicit canonical tokens; (b) seven new id classes | **not applicable yet** — but **both halves are recorded separately, because one of them is satisfied** | **(a) satisfied:** `IDENTITY_SCHEME_VERSION` at `crates/architecture-ir/src/identity.rs:20`; the derivation functions take an explicit token (`NodeIdentity.kind` at `:102`, `node_id` at `:122`; `EdgeIdentity.kind` at `:157`, `edge_id` at `:175`); `NodeKind::canonical_token` (`node.rs:32`) and `EdgeKind::canonical_token` (`edge.rs:37`) are the explicit tokens, golden-pinned by `test_node_kind_canonical_tokens` (`node.rs:331`) and `test_edge_kind_canonical_tokens` (`edge.rs:239`), and they replaced the `format!("{:?}")` call sites (`grep -rn 'to_lowercase' crates/` → doc comments only). **(b) not applicable yet:** the seven fact-level id classes — `FactId`, `SymbolId`, `ComponentId`, `RelationId`, `ResolutionFactId`, `DerivedRelationId`, `IrDocumentId` — do not exist; `grep -rn` for them → empty. They identify facts, and no fact class exists (row 01). `SnapshotId` is the one of §8.7's nine ids that exists, derived at `identity.rs:247`. It bites as fact classes land (IR-1, IR-2). |
+| 09 | The IR contains no viewpoint, level, projection or layout concept and no parser/graph/rule dependency | a negative constraint on the IR crate | **satisfied** | `grep -rnE 'Viewpoint\|AbstractionLevel\|Projection\|Layout\|graph\|petgraph\|tree_sitter\|oxc\|syn::\|rule' crates/architecture-ir/src/` → **empty**; `cargo tree -p architecture-ir --depth 1 -e normal` → `blake3`, `hex`, `serde`, `thiserror` — exactly the four §7.2 names, and no parser, graph or rule crate. |
+| 10 | `ArchitectureGraph` stays a value object and becomes derived; the IR is the only canonical source | the graph loses write authority and is derived from IR facts | **violated** | `graph.rs:21, 23` public `BTreeMap` fields; `:54` `pub fn add_node`, `:63` `pub fn add_edge`, `:168` `pub fn rebuild_indices` — the graph is still a writable source of record, and there is no IR fact layer for it to be derived from (row 01). Recorded: §3.3 ("Canonical source"), G-06 (P0), §8.9's fate table (`add_node`/`add_edge` "withdrawn to one assembler"), §13 M5 with its exit criterion, §12 risk row 1. |
+| 11 | RFC-002 adds no external crate to the workspace: `blake3` and `hex` change owner, two migrate and none is added | crate ownership, not crate count | **satisfied** | `cargo tree -p architecture-ir --depth 1 -e normal` → `blake3`, `hex`, `serde`, `thiserror`; `cargo tree -p architecture-domain --depth 1 -e normal` → `serde` alone; `grep -rn 'blake3\|hex::' crates/architecture-domain/src/` → 0; `crates/architecture-domain/Cargo.toml` names neither. Two crates migrated, none added. |
+| 12 | Domain keeps project/package/manifest models; manifest discovery and interpretation move to an Application port | port placement plus the models Domain keeps | **satisfied** | `grep -rn 'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/` → **0**; the port is `crates/architecture-application/src/ports.rs:221` (methods `:223-235`); the four adapters are `crates/architecture-infrastructure/src/manifest.rs:10, 157, 274, 358` and the registry `:436`; Domain keeps `project/mod.rs:11` `ProjectKind`, `:75` `Project`, `:151` `Package`, `:214` `PackageDependency`, `:231` `DependencyKind`. Executed 2026-12-08 (#37). The granularity note is §7.3's 2026-12-09 amendment: one trait, five methods, and D-IR-12 binds the placement and not the count. |
+| 13 | Projection APIs, `GraphProjection`, `GraphService` and detection contracts are **not** frozen in F2 | a prohibition; compliance is absence | **satisfied** | `grep -rn 'Projection' crates/architecture-ir/src/` → empty; `GraphProjection` is untouched in the domain (`graph.rs:243-244`) and unnamed by the IR; `grep -rn 'GraphService' --include=*.rs crates/ apps/` → `crates/architecture-transport-grpc/build.rs:34` only: "`graph.proto` is deliberately absent: `GraphService` is deferred beyond F6". |
+| 14 | Domain depends on no crate outside itself except `serde`; identity derivation lives in the IR; identifiers stay opaque with a hand-written hex codec; `chrono` replaced by `Timestamp(u64)` | the Domain dependency table, the codec and identity ownership | **satisfied** | `cargo tree -p architecture-domain --depth 1 -e normal` → `serde` alone; `grep -rn 'chrono' crates/architecture-domain/src/` → 0; `time.rs:14` `pub struct Timestamp(u64)`; derivation in `crates/architecture-ir/src/identity.rs:122, 175, 247, 303` with `blake3` and `hex` declared there; `identifiers.rs:70` `encode_lower_hex`, `:82` `decode_digest_hex`, `from_bytes` at `:205, 244, 306`; `blake3` and `hex::` in the domain → 0. |
+| 15 | Domain metadata is a typed, closed, ordered model: `MetadataMap` over `BTreeMap`, finite floats, explicit `Null`, `METADATA_SCHEMA_VERSION` | the domain metadata model | **satisfied** | `metadata.rs:29` `METADATA_SCHEMA_VERSION: u32 = 1`; `:187` `pub struct MetadataMap(BTreeMap<String, MetadataValue>)`; `:112` the closed enum (`Null`, `Bool`, `Int`, `Float(FiniteFloat)`, `Str`, `List`, `Nested`); `:65` rejects non-finite floats at construction; `crates/architecture-domain/Cargo.toml` keeps `serde_json` under `[dev-dependencies]` only, and all 19 `serde_json` occurrences in `domain/src` are doc comments or tests (`#[cfg(test)]` at `metadata.rs:274`, `session.rs:275`, `snapshot.rs:315`, `time.rs:33`), so the runtime table has none. |
+
+**What the four `violated` rows mean for this acceptance.** They are not waived, and they are not
+reclassified: rows 02, 03, 05 and 10 contradict the tree today, and the tree keeps contradicting them
+until the steps that fix them land. Acceptance is legitimate because each of the four is **already
+recorded, dated and owned** inside this document before the ratification — the §3.3 verified-gap table,
+G-01/G-02/G-03/G-06 with decision, validation and priority, §8.11's per-type fate rows, §11's steps and
+§13's migration steps with their exit criteria — and because §14.4's sentence "Nothing in this RFC is
+implemented by this RFC" is kept and only closed with a dated note. That is the `DR-002` precedent: a
+decision written down on 2026-12-06 and executed on 2026-12-08, with the gap between the two recorded
+rather than assumed. A `violated` row with no such record would have stopped this ratification instead of
+being dispositioned by it.
 
 ### 14.2 Conflicts with documents already written
 
@@ -701,6 +865,17 @@ All three conflicts below were resolved by the owner on **2026-12-06** (DR-001, 
 
 Nothing in this RFC is implemented by this RFC. Approval is of the *design*; every
 implementation step is gated by the test list in §11.
+
+**Closed in place on 2026-12-09, not deleted, because acceptance does not make that sentence true.**
+**What is now true:** `FR-IR-013` — the manifest port is an Application port, executed on 2026-12-08 in
+issue #37, and `grep -rn 'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/` returns
+nothing; and the identity kernel of IR-2, executed on 2026-12-06 in `0a9bd1b`, which is what
+`crates/architecture-ir/src/identity.rs` is. **What is still false:** everything else this RFC schedules —
+no fact class, no relation core beyond today's six vocabulary names, no evidence record as §8.4 now
+defines it, no derived-relation record, no four-axis version tuple, no assembler — because
+`crates/architecture-ir/src/` holds `lib.rs` and `identity.rs` and nothing else. The measured statement of
+the two halves is §11's state-of-the-tree table, and the measured statement of the fifteen decisions is
+§14.1.1. Ratification therefore authorizes the implementation of §11 and claims none of it.
 
 ## 15. Where each acceptance question is answered
 
