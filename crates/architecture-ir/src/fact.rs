@@ -23,8 +23,39 @@
 //! | `ResolutionFact` (§8.3 invariant 2) | IR-6 | — |
 //! | derived relations (§8.5) | IR-7 | the envelope holds facts only, which is where derivations must stay |
 //! | the four-axis version tuple and `IrDocumentId` (§8.6, §8.7) | IR-3 | the document carries the schema version alone; the identity scheme version is the first input of each derivation in [`crate::identity`], and the extractor and rule axes do not exist |
-//! | fact-level identity derivation (`FactId` per §8.7) | IR-2 | the id class exists as an opaque 32-byte digest; **the derivation does not**, and no scheme version is bumped here |
 //! | the IR → `ArchitectureGraph` assembler | IR-9 | nothing consumes an IR fact yet |
+//!
+//! # Fact identity (§8.7, §11 IR-2)
+//!
+//! A [`FactId`] is derived from the fact's own content by [`fact_id`], over a
+//! [`FactIdentity`] that holds exactly the inputs §8.7 lists for the class, in the
+//! spec's order: the identity scheme version, the workspace id, the fact class, the
+//! canonical scope key and the canonical subject key. Line numbers, wall clock,
+//! memory addresses, traversal order, `HashMap` iteration order and `Debug`
+//! formatting are excluded by construction — `class` is the enum, and its
+//! [`FactClass::canonical_token`] is the only spelling that reaches the encoding.
+//!
+//! `mode`, `attributes` and the document's snapshot are **not** identity inputs, which
+//! is §8.7's list read literally: the id names the assertion, so a refinement of the
+//! same subject under the same keys keeps the id, and a fact keeps its id across the
+//! snapshots that re-derive it. §8.3 invariant 1 states the same rule for relations
+//! (FR-IR-016).
+//!
+//! Only `FactId` is derivable today, and deliberately so: §8.7's other six fact-level
+//! classes each need a model that does not exist in this tree yet.
+//!
+//! | Not derived | Blocked by | Why the fact model cannot mint it |
+//! | --- | --- | --- |
+//! | `EntityId` | §8.2's entity kind vocabulary, produced by discovery and manifest reading | [`Fact`] carries no entity kind token, and its identity inputs (§8.2) name one |
+//! | `SymbolId` | RFC-003 language frontends | its inputs are a container entity id, a symbol kind token, a declared name and an ordinal that only exists on repeated names; [`Fact`] carries none of them |
+//! | `ComponentId` | no step in §11 creates a component model | §8.2: a component owns no facts, so it cannot be minted from the fact model |
+//! | `RelationId` | IR-5, the relation record (§8.3) | its inputs are source and target fact ids plus the kind token, and [`FactClass::Relation`] names the class without the record |
+//! | `ResolutionFactId` | IR-6 | no `ResolutionFact` exists |
+//! | `DerivedRelationId` | IR-7 | no derived relation, rule id or rule version exists |
+//!
+//! The scheme version is **not** bumped by any of this: each of those classes is a new
+//! derivation with its own inputs, and none of them changes the inputs or the
+//! encoding of an id that already exists (§8.6).
 //!
 //! # Document encoding
 //!
@@ -49,11 +80,25 @@
 //! Every collection in that layout is a [`BTreeMap`], so the order is the key order
 //! and two equal documents encode to identical bytes (FR-IR-017).
 //!
+//! # Identity encoding
+//!
+//! The identity of one fact is the BLAKE3 digest of
+//! [`FactIdentity::canonical_bytes`](CanonicalEncode::canonical_bytes), which is
+//! [`crate::canonical`]'s framing over these parts and nothing else:
+//!
+//! ```text
+//! scheme version          1 raw byte, IDENTITY_SCHEME_VERSION
+//! workspace                length-prefixed UTF-8
+//! class                    length-prefixed canonical token
+//! scope_key                length-prefixed UTF-8
+//! subject_key              length-prefixed UTF-8
+//! ```
+//!
 //! [`BTreeMap`]: std::collections::BTreeMap
 
 use crate::attribute::AttributeMap;
 use crate::canonical::{CanonicalEncode, CanonicalEncoder};
-use crate::identity::Digest;
+use crate::identity::{Digest, IDENTITY_SCHEME_VERSION};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -88,10 +133,10 @@ pub struct FactScope {
 
 /// The identity of one fact, as raw bytes.
 ///
-/// This is the id **class** of §8.7 and not its derivation: the derivation
-/// (`scheme version, workspace id, fact class, canonical scope key, canonical subject
-/// key`) belongs to IR-2, which also owns the identity-scheme bump, and neither
-/// exists here. The type is an opaque 32-byte digest that orders by its bytes, so the
+/// Derived from the fact's own content by [`fact_id`] over §8.7's inputs — scheme
+/// version, workspace id, fact class, canonical scope key, canonical subject key — so
+/// two callers that build the same logical fact get the same id whatever order they
+/// build it in. The type is an opaque 32-byte digest that orders by its bytes, so the
 /// envelope has a total order and no caller can substitute an incidental one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FactId(Digest);
@@ -228,6 +273,50 @@ impl CanonicalEncode for FactMode {
     }
 }
 
+/// Canonical identity inputs of one fact (RFC-002 §8.7).
+///
+/// The fields are `FactId`'s identity inputs in the spec's order, without the scheme
+/// version, which the encoding prepends from [`IDENTITY_SCHEME_VERSION`].
+///
+/// `class` is the enum and not a `&str` token — the reverse of
+/// [`crate::identity`]'s input structs, whose enums live in `architecture-domain` —
+/// because the class vocabulary is owned here: a caller cannot pass a `Debug`
+/// rendering, a serde spelling or a translated name, since
+/// [`FactClass::canonical_token`] is the only writer of that field's bytes (§8.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FactIdentity<'a> {
+    /// Normalized canonical workspace identity, the `FactScope::workspace` of the
+    /// document the fact belongs to.
+    pub workspace: &'a str,
+    /// The class the fact belongs to.
+    pub class: FactClass,
+    /// Canonical scope key: a workspace-relative path or a package coordinate.
+    pub scope_key: &'a str,
+    /// Canonical subject key of the assertion.
+    pub subject_key: &'a str,
+}
+
+impl CanonicalEncode for FactIdentity<'_> {
+    fn encode_canonical(&self, encoder: &mut CanonicalEncoder) {
+        encoder.push_u8(IDENTITY_SCHEME_VERSION);
+        encoder.push_str(self.workspace);
+        self.class.encode_canonical(encoder);
+        encoder.push_str(self.scope_key);
+        encoder.push_str(self.subject_key);
+    }
+}
+
+/// The identity of a fact, derived from its canonical identity inputs (§8.7).
+///
+/// The scheme version leads, as it does for every derivation in
+/// [`crate::identity`], so a construction change can revoke previously exported fact
+/// ids (§8.6). Every part is length-prefixed, so a scope key or subject key that
+/// contains the separator another derivation uses cannot collide here.
+#[must_use]
+pub fn fact_id(input: &FactIdentity<'_>) -> Digest {
+    input.canonical_hash()
+}
+
 /// The IR-1 skeleton of one fact.
 ///
 /// It carries what §8.1's first, second, fourth, fifth and sixth properties need at
@@ -254,6 +343,32 @@ pub struct Fact {
     pub mode: FactMode,
     /// Typed, key-ordered attributes (§8.12).
     pub attributes: AttributeMap,
+}
+
+impl Fact {
+    /// This fact's identity inputs, scoped to `workspace` (§8.7).
+    ///
+    /// The workspace is a parameter and not a field because a fact inherits it from
+    /// the document that holds it (§8.1 property 4; [`FactSet::scope`]).
+    #[must_use]
+    pub fn identity<'a>(&'a self, workspace: &'a str) -> FactIdentity<'a> {
+        FactIdentity {
+            workspace,
+            class: self.class,
+            scope_key: &self.scope_key,
+            subject_key: &self.subject_key,
+        }
+    }
+
+    /// This fact's id, derived from its content under `workspace` (§8.7).
+    ///
+    /// `mode` and `attributes` do not participate, so a fact that only refines how
+    /// the same assertion was produced or what metadata it carries keeps the id of
+    /// the assertion.
+    #[must_use]
+    pub fn id(&self, workspace: &str) -> FactId {
+        FactId::from(fact_id(&self.identity(workspace)))
+    }
 }
 
 impl CanonicalEncode for Fact {
