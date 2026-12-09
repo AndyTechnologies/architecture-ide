@@ -92,6 +92,7 @@ Declarar tarde es aceptable. No declarar no lo es, porque el otro se enteró cua
 | Antes de escribir | `git pull` y `engram sync --import` |
 | Antes de abrir el PR | `engram sync` (el store no se versiona, ver `docs/ENGRAM.md`) |
 | Antes de abrir el PR, si la rama tocó un archivo de registro | la comprobación de §7 |
+| Antes de abrir el PR, si la rama agregó o modificó documentación | el gate de §8, con su salida en el cuerpo del PR |
 | Antes de proponer arquitectura | leer `docs/rfc/` y los ADR vigentes de `docs/bible/decisions/` |
 
 El último renglón es el más caro de ignorar: escribir una propuesta sin leer las que ya están
@@ -127,6 +128,55 @@ nada, no hay nada que justificar.
 Entre el 2026-12-07 y el 2026-12-08 pasó exactamente eso: dos merges resolvieron `DECISIONS.md` con un
 solo lado y las filas `Accepted` de ADR-030 a ADR-034 desaparecieron de `main` sin un diff que
 alguien leyera (ver `odd/tasks/refactor-grpc-and-layering.md`, L38).
+
+## 8 · Si el PR toca documentación, el gate se corre y se pega
+
+Agregar o modificar documentación deja dos obligaciones, y las dos se ven en la misma corrida.
+
+**Primera: el gate se corre, siempre.** Desde la raíz del repositorio, sobre la rama tal como va a
+entrar:
+
+```bash
+python3 scripts/check-docs.py
+```
+
+No es un chequeo de ortografía ni de estilo. Compara el registro de decisiones
+(`docs/bible/DECISIONS.md`) con los ADR de `docs/bible/decisions/` en el rango donde fila y archivo
+comparten identificador uno a uno, exige que no haya identificadores repetidos y que cada fila tenga
+su archivo y cada archivo su fila, y resuelve contra el árbol las citas `path:line` de los documentos
+vigentes. Sale `0` si no hay violación exigible, `1` si hay al menos una y `2` si el árbol cambió de
+forma y el gate no pudo evaluarlo; el `2` se arregla en el parser, no relajando la comprobación.
+
+**Segunda: el PR muestra la salida.** Va en el cuerpo, bajo la sección de verificación de la plantilla
+(`.github/pull_request_template.md`), y el checklist de esa plantilla trae una casilla condicional que
+la pide cuando la rama tocó documentación. Se muestran tres cosas:
+
+- **el comando** que se corrió, exacto;
+- **su código de salida**;
+- **la salida entera**, no un resumen de ella.
+
+Un PR que dice "corrí el gate" no informa nada: el revisor no puede distinguir una corrida limpia de
+una que nunca ocurrió, y la única forma de que la obligación sea una obligación es que su resultado
+sea legible por quien revisa.
+
+La salida entera importa sobre todo por la tercera comprobación, la de citas `path:line`: corre por
+defecto **en modo informe**, imprime lo que encuentra y no toca el código de salida. Un PR que pega
+sólo un `exit 0` está escondiendo justamente eso. Por eso **los hallazgos se pegan también**, con qué
+se hace con cada uno: corregir la cita, corregir el documento que la hace, o dejar anotado por qué
+queda. Para exigir esos hallazgos en lugar de informarlos, se agrega `--enforce-c3` a la corrida.
+
+**Lo que el gate no cubre** se dice acá para que nadie lo dé por cubierto: no verifica afirmaciones en
+prosa sobre el estado del repositorio —un archivo "que no está en `main`", una rama, un merge—, ni
+fechas tomadas del autor de un commit en lugar del merge, ni referencias volátiles de PR, ni cuerpos
+de issues que describen un árbol que ya cambió, ni un documento que se declara propuesta mientras
+otro lo cita como vinculante. Tampoco resuelve una cita cuyo primer segmento no es una entrada de
+primer nivel del árbol, ni las de un documento con banner histórico —sus rutas están muertas a
+propósito—, ni las que están dentro de un bloque de código, que son transcripciones de mediciones
+viejas. Todo eso queda en la revisión.
+
+La razón es la misma de siempre: un gate que promete más de lo que comprueba enseña a confiar en lo
+que nadie miró. La corrida a mano y la salida pegada son el gate mientras no haya CI que lo corra;
+declarar el alcance real es lo que lo mantiene creíble.
 
 ---
 
