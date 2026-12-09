@@ -89,6 +89,7 @@ Declarar tarde es aceptable. No declarar no lo es, porque el otro se enteró cua
 |---|---|
 | Antes de escribir | `git pull` y `engram sync --import` |
 | Antes de abrir el PR | `engram sync` (el store no se versiona, ver `docs/ENGRAM.md`) |
+| Antes de abrir el PR, si la rama tocó un archivo de registro | la comprobación de §7 |
 | Antes de proponer arquitectura | leer `docs/rfc/` y los ADR vigentes de `docs/bible/decisions/` |
 
 El último renglón es el más caro de ignorar: escribir una propuesta sin leer las que ya están
@@ -101,6 +102,29 @@ propia, aprobación visible. Sin excepción por tamaño.
 
 Y el corolario: **el contrato es de este repositorio**. `proto/` es la única fuente. Un contrato
 externo se analiza y se traduce; no se adopta.
+
+## 7 · Un archivo de registro no se fusiona a ciegas
+
+Un **archivo de registro** vale por sus filas: el registro de decisiones
+(`docs/bible/DECISIONS.md`), el mapa de la serie de RFC (`docs/rfc/RFC-SERIES-MAP.md`), un índice
+de documentos, una tabla de ADR. Cuando `main` entra a una rama que tocó uno de esos archivos, git
+puede resolver el conflicto quedándose con un lado, y el merge no muestra diff: la pérdida no
+aparece en ninguna revisión.
+
+Antes de abrir el PR, leer qué líneas de esos archivos elimina la rama respecto de `main` y
+justificar cada una:
+
+```bash
+git diff origin/main -- docs/bible/DECISIONS.md docs/rfc/RFC-SERIES-MAP.md | grep '^-' | grep -v '^---'
+```
+
+Cada línea que empieza con `-` es contenido que `main` ya tenía y este PR borra. Si es una fila que
+agregó otra PR, la rama la perdió al fusionar: se restaura antes de abrir. Si el comando no imprime
+nada, no hay nada que justificar.
+
+Entre el 2026-12-07 y el 2026-12-08 pasó exactamente eso: dos merges resolvieron `DECISIONS.md` con un
+solo lado y las filas `Accepted` de ADR-030 a ADR-034 desaparecieron de `main` sin un diff que
+alguien leyera (ver `odd/tasks/refactor-grpc-and-layering.md`, L38).
 
 ---
 

@@ -128,6 +128,14 @@ removed during the migration.
   (`domain/project/mod.rs:242`)" — is therefore still literally true, and remains true
   only while that move is unexecuted. Recorded here as an open item; nothing was moved,
   because relocating a port is code work with its own authorization.
+
+  **Closed 2026-12-08.** The measurement above was correct on the day it was taken and
+  the move landed afterwards, the same day (`164678f`; log entry L37): the port is
+  `crates/architecture-application/src/ports.rs:221` and `ManifestRegistry` is
+  `crates/architecture-infrastructure/src/manifest.rs:436`. The Context sentence is
+  therefore no longer literally true and no longer waits on an unexecuted move: the
+  crate has no `ManifestAdapter`, and its only trait is `ArchitectureGraphRepository`
+  (`crates/architecture-domain/src/architecture/graph_repository.rs:226`).
 - F2 fixes `DomainError` and the exact contract signatures; F3 confirms
   `StableGraph` versus `Graph` from evidence and implements the Petgraph
   repository.

@@ -10,9 +10,12 @@
 > are opaque newtypes built through `from_bytes`
 > (`crates/architecture-domain/src/architecture/identifiers.rs:201-215` for `NodeId`,
 > `:303-310` for `SnapshotId`). `SnapshotId::from_manifest` no longer exists. §11 also
-> describes `ManifestAdapter` as a domain trait; DR-002 decided it moves to
-> `architecture-application::ports` and that move is still open
-> (`crates/architecture-domain/src/project/mod.rs:242`).
+> describes `ManifestAdapter` as a domain trait; DR-002 moved it out of the domain on
+> 2026-12-08. The port is `architecture_application::ports::ManifestAdapter`
+> (`crates/architecture-application/src/ports.rs:221`), the four adapters that implement
+> it and the `ManifestRegistry` that holds them
+> (`crates/architecture-infrastructure/src/manifest.rs:436`) live in infrastructure, and
+> the domain keeps only the project, package and manifest values they return.
 >
 > Superseded for those paths and symbols by ADR-031 (whose supporting decision 1 carries
 > DR-004) and `docs/rfc/RFC-002-canonical-ir.md` §7.2; the model in §1–§10 is unchanged and
