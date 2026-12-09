@@ -31,6 +31,10 @@ Ante un choque del mismo nivel gana el documento que registra la enmienda con fe
    que se lee como propuesta del consumidor, nunca como autoridad de un área.
 3. `docs/bible/DECISIONS.md` y `docs/bible/decisions/`: desde ADR-030 fila y archivo comparten
    identificador, y `ADR-001` a `ADR-007` numeran distinto que las filas: citá la ruta del archivo.
+   **El vocabulario de capas** —qué crate vive en cada capa y qué dirección se permite— es de
+   `docs/LAYERS.md` §2 y §3 (hoy en la PR #39). Ese documento no posee aristas: las aristas siguen
+   siendo de RFC-001 §6.2, ADR-031 y `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3, y su §7 dice cómo se
+   citan las dos cosas por separado.
 4. `odd/tasks/*.md` — `## Specs`, `## Tasks` y `## Log`, con los comandos exactos y lo medido.
 5. `CONTRIBUTING.md` — las siete obligaciones y la razón de cada una.
 6. `docs/PRODUCT_BOUNDARY.md` — la frontera motor/consumidor, con sus preguntas abiertas.
@@ -59,7 +63,8 @@ se convierte en propuesta (§1). Las verdades parciales están en §5.
 3. **La dirección de dependencias se verifica, no se supone.** `architecture-domain` no depende de
    ningún crate del workspace, `application` no ve `infrastructure`, `transport-grpc` ve `application`,
    `models` y `domain` (enmienda F6a, log L32) y nunca `infrastructure` ni `tauri`; `tauri` solo
-   aparece en `apps/desktop/src-tauri/Cargo.toml`, y los comandos que lo prueban están en §6.
+   aparece en `apps/desktop/src-tauri/Cargo.toml`, y los comandos que lo prueban están en §6. El mapa
+   por capa y la regla general están en `docs/LAYERS.md` §2 y §3, con un gate por regla en su §4.
 4. **El código generado no se edita y los `.proto` son la única fuente.** Rust: lo genera
    `crates/architecture-transport-grpc/build.rs` en `OUT_DIR` y no se commitea; el comando es
    `cargo build -p architecture-transport-grpc` y necesita `protoc` (acá `libprotoc 36.1`).
@@ -88,6 +93,7 @@ se convierte en propuesta (§1). Las verdades parciales están en §5.
 | Cómo se comporta una operación | `crates/architecture-application/src/` (caso de uso y puerto) y `crates/architecture-transport-grpc/src/services/` (traducción del proto) |
 | Por qué se tomó una decisión | `docs/bible/decisions/ADR-*.md` con su fila en `docs/bible/DECISIONS.md`; en la serie, `docs/rfc/RFC-00*.md` |
 | Cómo se hizo un trabajo y qué se midió | `odd/tasks/<feature>.md`, la entrada del `## Log` de ese avance |
+| En qué capa vive una crate y qué dirección de dependencia se permite | `docs/LAYERS.md` §2 (mapa crate → capa) y §3 (regla); las aristas, en RFC-001 §6.2, ADR-031 y `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 |
 | Cómo se contribuye, se registra y se verifica | `CONTRIBUTING.md` |
 
 ## 5. Documentación que NO refleja el código
@@ -98,8 +104,8 @@ implementado, en progreso y planificado— y por eso ya no aparece en esta lista
 desfasado.
 
 - `docs/ARCHITECTURE.md`: describe el árbol de un solo crate: capas en `src-tauri/src/domain/`,
-  `.../application/`, `.../infrastructure/`, `.../models/`, `.../core/` (60-66) y comandos con
-  `--manifest-path src-tauri/Cargo.toml` (179-181). Hoy es `crates/*` y `apps/desktop/src-tauri/`,
+  `.../application/`, `.../infrastructure/`, `.../models/`, `.../core/` (77-81, bajo «Backend
+  Responsibilities») y comandos con `--manifest-path src-tauri/Cargo.toml` (195-198, 201 y 432-435). Hoy es `crates/*` y `apps/desktop/src-tauri/`,
   con la capability en `apps/desktop/src-tauri/capabilities/`.
 - `docs/bible/DOMAIN_MODEL.md`: el §11 ubica el código en `src-tauri/src/domain/` y el §11.2 pone
   `WarningId::from_content` en `domain/architecture/identifiers.rs`; hoy es
@@ -109,7 +115,10 @@ desfasado.
   nombra `SnapshotId::from_manifest` y archivos previos al split
   (`domain/architecture/snapshot.rs`, `infrastructure/indexing_coordinator_tests.rs`). Hoy la
   identidad la produce `architecture_ir::identity::snapshot_id` y la consume
-  `crates/architecture-infrastructure/src/indexing_coordinator.rs`.
+  `crates/architecture-infrastructure/src/indexing_coordinator.rs`. Su banner de cabecera (`:12-15`)
+  todavía da el traslado del puerto de manifiestos por abierto, citando
+  `crates/architecture-domain/src/project/mod.rs:242`, que ya no existe; se hizo el 2026-12-08, y está
+  registrado en el punto 1 de la sección siguiente.
 - `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md`: informe histórico del crate único; sus comandos
   (`cargo test --manifest-path src-tauri/Cargo.toml`), sus 119 tests y sus dependencias describen
   `src-tauri/`, que hoy es `apps/desktop/src-tauri/`.
@@ -119,34 +128,39 @@ desfasado.
 Una contradicción sin nombre es una trampa; con nombre es deuda. Para cada una: el hecho, el documento
 que dice otra cosa, la evidencia, y qué hace un agente hoy. En todas **manda el código**. Ninguna se
 resuelve editando el documento desde acá: cambiarlo es una decisión de su dueño, no una corrección de
-documentación (`CONTRIBUTING.md` §1).
+documentación (`CONTRIBUTING.md` §1). Dos de las cinco se cerraron el 2026-12-08 —la 1 y la 5— y
+quedan anotadas con su resolución, porque el documento que decía otra cosa sigue sin corregir.
 
-1. **El puerto de manifiestos sigue en el dominio.** Hecho: `ManifestAdapter` y `ManifestRegistry`
-   están declarados en `crates/architecture-domain/src/project/mod.rs:242` y los adaptadores que los
-   implementan viven en `crates/architecture-infrastructure/src/manifest.rs:29`
-   (`CargoManifestAdapter`), `:172` (`NpmManifestAdapter`) y `:275` (`PnpmManifestAdapter`).
-   `architecture-application::ports` declara `SessionCoordinator`, `WorkspaceDiscovery`,
-   `ProjectConfigStore` y `GlobalConfigStore`, y ningún puerto de manifiestos
-   (`crates/architecture-application/src/ports.rs`). Dicen otra cosa: DR-002 de
-   `docs/rfc/RFC-002-canonical-ir.md` §14.2/§14.3 y la decisión 1 de
-   `docs/bible/decisions/ADR-031-layered-architecture-and-core-isolation.md`, que dan el puerto por
-   movido a `architecture-application::ports` y a `ManifestAdapter`/`ManifestRegistry` fuera del
-   dominio. **Hoy manda el código**: el trait está en el dominio y quien lo implementa es
-   infraestructura. Para que los documentos sean ciertos falta el cambio de código que DR-002 ya
-   aprobó —mover y partir el puerto a `architecture-application::ports`, implementarlo en
-   infraestructura, dejar en el dominio solo los modelos puros de proyectos, paquetes y manifiestos—
-   o reabrir DR-002 con un pedido de conflicto. Mientras tanto, no copies `ManifestAdapter` como
-   patrón para un puerto nuevo.
-2. **El host declara cinco crates del workspace, no seis.** Hecho: `apps/desktop/src-tauri/Cargo.toml`
-   declara `architecture-models`, `architecture-domain`, `architecture-infrastructure`,
-   `architecture-application` y `architecture-transport-grpc`; `architecture-ir` no está y se alcanza
-   de forma transitiva. Dicen otra cosa: la cabecera de
-   `docs/bible/decisions/ADR-031-layered-architecture-and-core-isolation.md`, cuya enmienda DR-004
-   afirma que `apps/desktop` depende de los seis, y la fila ADR-031 de `docs/bible/DECISIONS.md`, que
-   dice "Five library crates plus a desktop host" cuando hay seis. **Hoy manda el código**: seis
-   crates y cinco dependencias directas del host. Falta una decisión del dueño del registro: corregir
-   la cabecera y la fila de ADR-031, o sumar `architecture-ir` al host con un consumidor real, que hoy
-   no tiene.
+1. **El puerto de manifiestos salió del dominio: cerrada el 2026-12-08, log L37.** Lo que quedaba
+   registrado acá —`ManifestAdapter` y `ManifestRegistry` declarados en
+   `crates/architecture-domain/src/project/mod.rs:242`— ya no es cierto: el puerto está en
+   `crates/architecture-application/src/ports.rs:221`, el registro en
+   `crates/architecture-infrastructure/src/manifest.rs:436` y los cuatro adaptadores que lo
+   implementan en el mismo archivo: `:10` (`CargoManifestAdapter`), `:157` (`NpmManifestAdapter`),
+   `:274` (`PnpmManifestAdapter`) y `:358` (`TsConfigManifestAdapter`).
+   `crates/architecture-domain/src/lib.rs` reexporta del módulo `project` solo los modelos:
+   `DependencyKind`, `ManifestInputs`, `Package`, `PackageDependency`, `Project` y `ProjectKind`.
+   **Hoy manda el código con su enmienda**: DR-002 (`docs/rfc/RFC-002-canonical-ir.md` §14.2/§14.3) y la decisión 1 de
+   `docs/bible/decisions/ADR-031-layered-architecture-and-core-isolation.md` describen el árbol que
+   hay, y `architecture-application::ports` declara los cinco puertos técnicos. El único texto que
+   sigue desactualizado es el banner de `docs/bible/DOMAIN_MODEL.md:12-15`.
+
+2. **La fila ADR-031 del registro contradice a su propio archivo.** Hecho:
+   `apps/desktop/src-tauri/Cargo.toml:22-29` declara cinco crates del workspace
+   —`architecture-models`, `architecture-domain`, `architecture-infrastructure`,
+   `architecture-application` y `architecture-transport-grpc`—, `architecture-ir` llega solo de forma
+   transitiva, y `crates/` tiene seis crates de librería. `docs/bible/DECISIONS.md:37` dice "Five
+   library crates plus a desktop host" y le pone estado `Proposed`; el archivo
+   `docs/bible/decisions/ADR-031-layered-architecture-and-core-isolation.md:3` dice
+   `Accepted with amendments (2026-12-08)` y su cabecera ya corrigió el "depends on all six": *"the
+   'six crates' half stands and the 'depends on all six' half is false. `apps/desktop` declares
+   **five** path dependencies"*. Las filas vecinas ADR-030 a ADR-034 también dicen `Proposed`, así
+   que el desfase parece del registro entero y no de esta fila sola. **Hoy manda el código**: seis
+   crates de librería y cinco dependencias directas del host. La fila correcta existió —`Six library
+   crates plus the desktop host; the host declares five direct path dependencies`, con estado
+   `Accepted with amendments`— y el merge `743bbd9a` la revirtió; se recupera de `f7b12675`. Falta que
+   su dueño la vuelva a aplicar.
+
 3. **`architecture-transport-grpc` también nombra el dominio.** Hecho:
    `crates/architecture-transport-grpc/Cargo.toml` declara `architecture-domain` además de
    `application` y `models`. Decía otra cosa: la tabla de aristas de
@@ -167,13 +181,13 @@ documentación (`CONTRIBUTING.md` §1).
    cinco puntos donde esa cadena es delgada (§13.4) y la aceptación misma (§13.5), que excluye
    F8–F12—. Lo que queda es más pequeño que lo que había: ningún asiento del log cita el `S#`/`D#` que
    implementa, así que la autorización existe y la cadena de cita desde el log sigue sin cerrarse.
-5. **RFC-006 está publicado y su área no está asignada.** Hecho:
-   `docs/rfc/RFC-006-consumer-agnostic-contract.md` existe, está commiteado y su cabecera lo deja en
-   `Proposed` —no autoriza ningún cambio de `.proto`—. Dicen otra cosa:
-   `docs/rfc/RFC-SERIES-MAP.md` §1/§2 enumera cuatro RFCs y su §3 no le asigna área; `CONTRIBUTING.md`
-   nombra solo RFC-003, RFC-004 y RFC-005 como documentos que faltan. **Hoy manda el código y el
-   contrato actual**: RFC-006 no autoriza ningún cambio de `.proto` (su §1). Falta que el mapa le
-   asigne un área —o le niegue una— y que el registro lo liste.
+5. **RFC-006 ya tiene área asignada; falta su aceptación.** Hecho:
+   `docs/rfc/RFC-006-consumer-agnostic-contract.md:3` lo deja en `Proposed`, así que no autoriza
+   ningún cambio de `.proto`. Lo que cambió el 2026-12-08: `docs/rfc/RFC-SERIES-MAP.md` lo nombra en
+   §2 (`:26` y `:44`) y su §3 (`:78`) le asigna área —"wire-contract shape of any operation a consumer
+   can call"—, así que el hueco que este mapa registraba ya no existe. **Hoy manda el contrato
+   actual**: RFC-006 no habilita ningún cambio de `.proto` mientras su cabecera diga `Proposed`; falta
+   solo su aceptación.
 
 ## 6. Cómo verificar antes de decir que algo funciona
 
