@@ -6,6 +6,9 @@
 - **Base:** `main` — `68bd3de` al escribirse, `8f19da9` tras rebasear. Las salidas de §4 se corrieron
   sobre la base y se re-corrieron después del rebase: no cambiaron.
 - **Fecha:** 2026-12-08.
+- **Actualizado:** 2026-12-09 — G6 y G9 se re-corrieron sobre el árbol con la arista
+  `transport-grpc → models` ya retirada (issue #40, Q1). Las demás salidas de §4 son las de la base y
+  no cambian con este retiro.
 - **Cómo se reproduce una salida de §4:** desde la raíz del repositorio, el mismo comando que figura
   en el gate, con las rutas relativas al clon: `cargo tree … | sed "s|$PWD/||g"`. `cargo tree` imprime
   la ruta absoluta de quien lo corre; sin ese `sed`, la salida citada depende del checkout. Las
@@ -50,7 +53,7 @@ prueba.
 | 1 | `architecture-application` | Declara los casos de uso y los puertos técnicos; orquesta valores del dominio a través de puertos inyectados y no nombra al consumidor ni al transporte. Es el núcleo de S2 en su mitad de contrato. | `crates/architecture-application/src/ports.rs:79,178,221,245,267` (los cinco puertos, incluido `ManifestAdapter`, que se movió desde el dominio el 2026-12-08, log L37); `crates/architecture-application/Cargo.toml:7` (sólo `architecture-domain`); G3 |
 | 1 | `architecture-infrastructure` | Implementa los puertos que declara la capa 1: persistencia, filesystem, configuración, indexación y el backend `petgraph`. Es el motor concreto, no un adapter de transporte, y no conoce al consumidor. | `crates/architecture-infrastructure/Cargo.toml:13-15` (application, domain, ir; sin `architecture-models`, sin `architecture-transport-grpc`); `crates/architecture-infrastructure/src/indexing_coordinator.rs`, `src/graph/`; G4 |
 | 2 | `architecture-models` | Es exactamente lo que S3 describe como "definiciones extras tipo domain pero que solo aplican al transporte": DTOs, la conversión JSON de `MetadataMap` y el render RFC3339 de `Timestamp`. Es vocabulario de frontera, no el modelo interno. | `crates/architecture-models/src/models.rs`, `crates/architecture-models/src/metadata.rs`; `crates/architecture-models/Cargo.toml:7,16-20` (domain; `architecture-ir` sólo como dev-dependency); G5 |
-| 2 | `architecture-transport-grpc` | Es la otra mitad de la capa: prepara todo el servidor para que otros consumidores lo usen —bind, seguridad, límites, apagado—, implementa los servicios protobuf, la conversión proto ↔ aplicación y el mapeo de errores a `tonic::Status`. | `crates/architecture-transport-grpc/src/server/`, `src/services/`, `src/conversion/`, `src/error_mapping.rs`; `crates/architecture-transport-grpc/Cargo.toml:7-8,17`; G6 |
+| 2 | `architecture-transport-grpc` | Es la otra mitad de la capa: prepara todo el servidor para que otros consumidores lo usen —bind, seguridad, límites, apagado—, implementa los servicios protobuf, la conversión proto ↔ aplicación y el mapeo de errores a `tonic::Status`. | `crates/architecture-transport-grpc/src/server/`, `src/services/`, `src/conversion/`, `src/error_mapping.rs`; `crates/architecture-transport-grpc/Cargo.toml:7,20`; G6 |
 | 3 | `architecture-ide` (`apps/desktop`) | Es el frontend de hoy: S4 dice que trae su propia arquitectura interna y que el arranque actual es la app de Tauri. El crate anfitrión vive en `apps/desktop/src-tauri`; el webview se sirve desde `dist`, cuyas fuentes están en `src/` en la raíz del repositorio (ver §2.3). | `apps/desktop/src-tauri/Cargo.toml:22-29`; `apps/desktop/src-tauri/src/composition.rs:1-40`; `apps/desktop/src-tauri/src/lib.rs:61-70`; G7, G8 |
 
 Ninguno de los siete se movió respecto de la lectura del owner: `architecture-ir` queda en la capa 0
@@ -81,31 +84,33 @@ Qué tendría que cambiar para que `architecture-ir` fuera capa 1:
 
 ### 2.2 La capa 2 tiene un orden interno: las formas y la superficie
 
-`architecture-transport-grpc` depende de `architecture-models` (G6). Es una arista **dentro** de la
-capa 2, no una violación. La capa tiene dos mitades:
+La capa 2 tiene dos mitades, y una puede nombrar a la otra sin violar nada: una arista **dentro** de
+la capa no es una violación.
 
-- **Las formas** (`architecture-models`): los DTOs y las conversiones de frontera que el transporte y
-  el anfitrión comparten. En términos de S3, son las "definiciones extras tipo domain pero que solo
-  aplican al transporte".
+- **Las formas** (`architecture-models`): los DTOs y las conversiones de frontera que describen lo que
+  sale por el cable y que consume el anfitrión. En términos de S3, son las "definiciones extras tipo
+  domain pero que solo aplican al transporte".
 - **La superficie** (`architecture-transport-grpc`): el servidor, los servicios, la conversión y el
   error mapping. Es lo que S3 llama "preparar todo el servidor para que otros consumidores lo
   utilicen".
 
-Una capa puede ordenarse internamente mientras ningún crate nombre una capa superior. Esa es toda la
-regla: el orden interno de la capa 2 no autoriza una arista hacia la capa 3 ni exime a la capa 2 de
-la prohibición sobre la capa 1. La evidencia de que el orden se respeta es doble: G6 muestra que la
-superficie nombra las formas y G9 muestra que los únicos dependientes de la capa 2 son la propia capa
-2 y la capa 3.
+Una capa puede ordenarse internamente —una mitad nombrando a la otra— mientras ningún crate nombre
+una capa superior. Esa es toda la regla: el orden interno de la capa 2 no autoriza una arista hacia
+la capa 3 ni exime a la capa 2 de la prohibición sobre la capa 1. Hoy la capa 2 no se nombra a sí
+misma: G6 muestra que la superficie no declara ninguna crate de su capa y G9 muestra que el único
+dependiente de las dos mitades es la capa 3.
 
-Medido, la arista `transport-grpc → models` está declarada y no tiene consumidor de código: en ese
-crate no hay ningún `use architecture_models`, y las menciones que existen son comentarios
-(`crates/architecture-transport-grpc/Cargo.toml:10`,
+Medido el 2026-12-08, la arista `transport-grpc → models` estaba declarada y no tenía consumidor de
+código: en ese crate no había ningún `use architecture_models`, y las menciones que existían eran
+comentarios (`crates/architecture-transport-grpc/Cargo.toml:10`,
 `crates/architecture-transport-grpc/src/lib.rs:9`,
 `crates/architecture-transport-grpc/src/conversion/mod.rs:16`) más la cita de RFC-001 en
-`crates/architecture-transport-grpc/src/conversion/indexing.rs:238`. RFC-001 §6.2 ya la registra como arista
-declarada sin uso. No es una violación de capas —es una arista misma-capa—, pero tampoco
-es una razón para inventar un split más fino: retirarla o darle consumidor es trabajo de código y
-queda como pregunta abierta Q1, no como cambio de este documento.
+`crates/architecture-transport-grpc/src/conversion/indexing.rs:238`. **Resuelta el 2026-12-09 (issue
+#40, Q1): la arista se retiró**, en vez de darle un consumidor inventado. El manifiesto ya no declara
+`architecture-models`; la conversión va de protobuf al dominio sin pasar por los DTOs, y G6 y G9 se
+re-corrieron sobre el árbol sin ella. El orden interno describe una dirección posible, no una arista
+obligatoria: que la capa 2 pueda ordenarse así no la obliga a hacerlo, y una arista declarada que
+nadie ejerce es una afirmación falsa en el grafo de crates.
 
 La capa 1 tiene el mismo tipo de orden interno y conviene no confundirlo con una violación:
 `architecture-infrastructure` depende de `architecture-application` (`crates/architecture-infrastructure/Cargo.toml:13`)
@@ -284,18 +289,16 @@ Comando:
 cargo tree -p architecture-transport-grpc --depth 1 -e normal
 ```
 
-Esperado: las crates del workspace que aparecen son `architecture-application`,
-`architecture-models` y `architecture-domain`; no aparecen `architecture-infrastructure` ni `tauri`.
-Las aristas a `application` y `domain` bajan de capa; la arista a `models` es misma-capa y es el
-orden interno de §2.2.
+Esperado: las crates del workspace que aparecen son `architecture-application` y
+`architecture-domain`; no aparecen `architecture-models` (arista retirada el 2026-12-09, issue #40,
+Q1), `architecture-infrastructure` ni `tauri`. Las dos aristas que quedan bajan de capa.
 
-Ejecutado (exit 0):
+Ejecutado (exit 0, 2026-12-09):
 
 ```text
 architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
 ├── architecture-application v0.1.0 (crates/architecture-application)
 ├── architecture-domain v0.1.0 (crates/architecture-domain)
-├── architecture-models v0.1.0 (crates/architecture-models)
 ├── getrandom v0.3.4
 ├── http v1.6.0
 ├── prost v0.14.6
@@ -359,17 +362,15 @@ Comando:
 for p in architecture-models architecture-transport-grpc; do cargo tree -i "$p" -e normal; done
 ```
 
-Esperado: los dependientes de `architecture-models` son `architecture-transport-grpc` (misma capa)
-y `architecture-ide` (capa 3); el único dependiente de `architecture-transport-grpc` es
-`architecture-ide`. Ninguna crate de la capa 0 ni de la capa 1 aparece.
+Esperado: el único dependiente de `architecture-models` y de `architecture-transport-grpc` es
+`architecture-ide` (capa 3). Ninguna crate de la capa 0 ni de la capa 1 aparece, y la capa 2 tampoco
+se nombra a sí misma.
 
-Ejecutado (exit 0):
+Ejecutado (exit 0, 2026-12-09):
 
 ```text
 architecture-models v0.1.0 (crates/architecture-models)
-├── architecture-ide v0.1.0 (apps/desktop/src-tauri)
-└── architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
-    └── architecture-ide v0.1.0 (apps/desktop/src-tauri)
+└── architecture-ide v0.1.0 (apps/desktop/src-tauri)
 architecture-transport-grpc v0.1.0 (crates/architecture-transport-grpc)
 └── architecture-ide v0.1.0 (apps/desktop/src-tauri)
 ```
@@ -451,15 +452,16 @@ Un revisor reconoce una violación por la arista, no por el diagrama. Las formas
 
 ### Preguntas abiertas
 
-- **Q1 — `architecture-transport-grpc` declara `architecture-models` sin consumidor de código.**
-  `crates/architecture-transport-grpc/Cargo.toml:8` declara la arista; ningún `use
-  architecture_models` la ejerce, y las menciones del crate son comentarios
-  (`crates/architecture-transport-grpc/Cargo.toml:10`,
-  `crates/architecture-transport-grpc/src/lib.rs:9`,
+- **Q1 — resuelta el 2026-12-09 (issue #40): la arista se retiró.**
+  `crates/architecture-transport-grpc/Cargo.toml` declaraba la arista a `architecture-models`;
+  ningún `use architecture_models` la ejercía, y las menciones del crate eran comentarios
+  (`crates/architecture-transport-grpc/src/lib.rs:9`,
   `crates/architecture-transport-grpc/src/conversion/mod.rs:16`) más la de
-  `crates/architecture-transport-grpc/src/conversion/indexing.rs:238`. RFC-001 §6.2
-  ya la registra como declarada sin uso. ¿Se le da un consumidor real o se retira? Decidirlo y ejecutarlo es trabajo
-  de código, fuera de este documento.
+  `crates/architecture-transport-grpc/src/conversion/indexing.rs:238`. RFC-001 §6.2 ya la registraba
+  como declarada sin uso. Se retiró en vez de darle un consumidor: los DTOs son el vocabulario del
+  consumidor que el anfitrión sirve, y la conversión va de protobuf al dominio sin pasar por ellos.
+  G6 y G9 se re-corrieron sin la arista (§4); ADR-031 y `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3
+  registran el retiro con fecha.
 - **Q2 — Un comentario de `architecture-application` declara una arista que el manifiesto no tiene.**
   `crates/architecture-application/src/lib.rs:7-8` dice que la dirección permitida es
   "`architecture-domain` y `architecture-models` only", mientras

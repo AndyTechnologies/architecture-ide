@@ -69,7 +69,6 @@ flowchart TB
     HOST -->|"arranca"| TR
     HOST -->|"cablea los adaptadores"| INFRA
     TR -->|"traduce cada operación a un caso de uso"| APP
-    TR -->|"declarada, sin consumidor de código hoy"| MODELS
     TR -->|"nombra tipos del dominio"| DOMAIN
     MODELS -->|"envuelve tipos"| DOMAIN
     INFRA -->|"implementa los puertos"| APP

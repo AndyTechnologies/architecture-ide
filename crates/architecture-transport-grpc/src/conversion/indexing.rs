@@ -234,8 +234,10 @@ fn terminal_to_proto(sequence: u64, terminal: &SessionTerminal) -> ProtoTerminal
     }
 }
 
-/// The published snapshot's wire form: the lowercase hex identity the DTO layer has
-/// always carried (`architecture_models::IndexingSessionDTO`), not a decimal array.
+/// The published snapshot's wire form: the lowercase hex identity the consumer-facing
+/// DTOs carry (`IndexingSessionDTO`), not a decimal array. That DTO lives in
+/// `architecture-models`, which the host serves and this crate does not depend on:
+/// the wire shape is shared, the crate is not.
 fn snapshot_id_to_proto(snapshot_id: SnapshotId) -> String {
     snapshot_id.hex()
 }

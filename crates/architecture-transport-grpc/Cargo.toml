@@ -5,15 +5,18 @@ edition.workspace = true
 
 [dependencies]
 architecture-application = { path = "../architecture-application" }
-architecture-models = { path = "../architecture-models" }
 # **Amended edge (F6, log entry L32).** The RFC-001 §6.2 edge table lists only
 # `architecture-application` and `architecture-models` for this crate. The conversion
 # module must name the domain vocabulary because application's public surface is
 # domain typed: `workspace_service::open_workspace` returns
 # `architecture_domain::Workspace`, and a proto request cannot become a
 # `PathBuf`/`WorkspaceId` without naming those types. The edge is recorded in
-# `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 and in the task log (L32). The absolute
-# prohibitions stand: no infrastructure, no `tauri`.
+# `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 and in the task log (L32).
+# **Removed edge (2026-12-09, issue #40, Q1).** `architecture-models` was declared
+# here without a code consumer: no file under `src/` names it, and the conversion
+# goes protobuf → domain directly. The DTOs are the vocabulary of the consumer the
+# host serves, not this crate's. The paragraph above stays as RFC-001 §6.2's record. The
+# absolute prohibitions stand: no infrastructure, no `tauri`.
 architecture-domain = { path = "../architecture-domain" }
 # The runtime side of the protobuf family. The versions are the ones ADR-032 records
 # as observed in the F0.2 spike and the ones this workspace resolves (F5 log entry

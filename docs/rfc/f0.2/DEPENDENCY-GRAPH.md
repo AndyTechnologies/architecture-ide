@@ -66,7 +66,7 @@ the runtime path by dependency injection.
 | `architecture-models` | domain; third-party `serde_json` for the domain metadata conversion boundary (2026-12-06, DR-005) | infrastructure, application |
 | `architecture-application` | domain, models | infrastructure, transport, `tauri`, `petgraph`, `tonic`, `prost`, `rayon` |
 | `architecture-infrastructure` | domain, application | transport, `tauri` |
-| `architecture-transport-grpc` | application, models, domain (**amended 2026-12-07, F6a; log entry L32; ratified 2026-12-08 by ADR-031 and ADR-032**) | infrastructure, `tauri` |
+| `architecture-transport-grpc` | application, domain (**amended 2026-12-07, F6a; log entry L32; ratified 2026-12-08 by ADR-031 and ADR-032**; the row also carried `models` from F6 until 2026-12-09 — removal recorded below) | infrastructure, `tauri` |
 | `apps/desktop` (host) | all five above, plus `architecture-ir` (six crates, 2026-12-06) | — (only crate allowed to depend on `tauri`) |
 
 One crate this table does not carry, by decision of 2026-12-06: `architecture-ir`
@@ -177,6 +177,25 @@ on `ron`, and it must not read a repository, a file or a clock. A transport that
 can reach the engine is a transport that can bypass the use case it is supposed to
 call.
 
+**Amendment of 2026-12-09 (issue #40, Q1): the `transport → models` edge is
+removed.** The row above carried `architecture-models` from F6 onwards; the
+2026-12-07 measurement is kept as the record of what the manifest then declared.
+The edge was never exercised: `grep -rn 'architecture_models'
+crates/architecture-transport-grpc/src/` finds no `use`, and the wider
+`grep -rnE 'architecture[-_]models' crates/architecture-transport-grpc/` finds only
+prose — the underscore spelling is the only one Rust code can use, and the hyphen
+spelling is what a document writes when it names the package. The conversion goes
+protobuf → domain directly, and the DTOs are the vocabulary of the consumer the host
+serves, so the crate graph now says what the code does instead of carrying a footnote
+about an edge nothing uses:
+
+| From | To | Why | Verified |
+| --- | --- | --- | --- |
+| `architecture-transport-grpc` | `architecture-models` | **Removed 2026-12-09 (issue #40, Q1).** Declared since F6 with no code consumer; the DTOs belong to the consumer-facing layer, not to this crate | `crates/architecture-transport-grpc/Cargo.toml` names `architecture-application` and `architecture-domain` only, and command 2 no longer lists `architecture-models` |
+
+The `application` and `domain` edges are unchanged, and so is every prohibition in
+the paragraph above.
+
 ## 4. Verification commands
 
 Run in the order below; each has an expected empty/absence result.
@@ -184,7 +203,7 @@ Run in the order below; each has an expected empty/absence result.
 | # | Command | Expected |
 | --- | --- | --- |
 | 1 | `cargo tree -p architecture-application --depth 1 -e normal` | does **not** list `architecture-infrastructure` |
-| 2 | `cargo tree -p architecture-transport-grpc --depth 1 -e normal` | lists `architecture-application`, `architecture-models` and `architecture-domain` (the 2026-12-07 amendment, L32, ratified on 2026-12-08 by ADR-031 and ADR-032); does **not** list `architecture-infrastructure`, `tauri`, `petgraph` or `ron` |
+| 2 | `cargo tree -p architecture-transport-grpc --depth 1 -e normal` | lists `architecture-application` and `architecture-domain` (the 2026-12-07 amendment, L32, ratified on 2026-12-08 by ADR-031 and ADR-032); does **not** list `architecture-models` (edge removed 2026-12-09, issue #40/Q1), `architecture-infrastructure`, `tauri`, `petgraph` or `ron` |
 | 3 | `cargo tree -p architecture-domain -i tauri` | empty output |
 | 4 | `grep -rn architecture_infrastructure crates/architecture-application` | no matches |
 | 5 | `grep -rn "use super::\*" crates/architecture-infrastructure/src` | no matches (F1 gate) |

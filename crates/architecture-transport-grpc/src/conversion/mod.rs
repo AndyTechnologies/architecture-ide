@@ -13,8 +13,9 @@
 //! `proto.architecture.v1.Workspace` therefore requires naming
 //! `architecture_domain::Workspace` here, which is the edge amendment recorded in
 //! `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 and in log entry L32. It is not hidden by
-//! re-exporting domain types through `architecture-models`: that would keep the
-//! import path looking clean while the dependency stayed real.
+//! re-exporting domain types through `architecture-models` — a crate this one does not
+//! depend on: that would keep the import path looking clean while the dependency
+//! stayed real.
 //!
 //! # Validation
 //!
