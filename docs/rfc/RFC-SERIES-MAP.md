@@ -68,6 +68,7 @@ settling it locally.
 | What a fact must never contain (layer isolation) | RFC-002 | any later document |
 | Parser, grammar and language-library choices | RFC-003 | RFC-002, RFC-004, RFC-005 |
 | Per-language capability descriptors and fixture format | RFC-003 | RFC-002 |
+| Fact emission contract: which IR facts a frontend may assert from syntax, which it must refuse, and what it records instead | RFC-003 | RFC-002 (the fact, relation and evidence shape and the identity scheme stay its own, §8.1, §8.3, §8.7), RFC-004 (resolution and ambiguity semantics stay its own; a frontend may not resolve) |
 | Resolution and ambiguity semantics | RFC-004 | RFC-002, RFC-003, RFC-005 |
 | Graph query structure, indices, analysis backend | RFC-004 | RFC-002 (except forbid it in the IR) |
 | Rule/detection engine and detection result shape | RFC-004 | RFC-002, RFC-003, RFC-005 |
