@@ -4,9 +4,9 @@
 //! orchestrates domain values through injected ports and owns no concrete
 //! adapter, no framework and no transport encoding.
 //!
-//! Dependency direction (S1): `architecture-domain` and `architecture-models`
-//! only. It must never depend on `architecture-transport-grpc`, nor on `tauri`,
-//! `petgraph`, `tonic`, `prost` or `rayon`, and since F4 it no longer depends on
+//! Dependency direction (S1): `architecture-domain` only. It must never depend
+//! on `architecture-transport-grpc`, nor on `tauri`, `petgraph`, `tonic`,
+//! `prost` or `rayon`, and since F4 it no longer depends on
 //! `architecture-infrastructure` either: the temporary edge F1.6 introduced so the
 //! move of the old `src-tauri/src/application/mod.rs` could stay mechanical is
 //! gone (log entry L27).
