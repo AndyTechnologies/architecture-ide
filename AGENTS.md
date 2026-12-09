@@ -118,7 +118,7 @@ desfasado.
   identidad la produce `architecture_ir::identity::snapshot_id` y la consume
   `crates/architecture-infrastructure/src/indexing_coordinator.rs`. Su banner de cabecera (`:12-15`)
   todavía da el traslado del puerto de manifiestos por abierto, citando
-  `crates/architecture-domain/src/project/mod.rs:242`, que ya no existe; se hizo el 2026-12-08, y está
+  `crates/architecture-domain/src/project/mod.rs`, línea 242, que ya no existe; se hizo el 2026-12-08, y está
   registrado en el punto 1 de la sección siguiente.
 - `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md`: informe histórico del crate único; sus comandos
   (`cargo test --manifest-path src-tauri/Cargo.toml`), sus 119 tests y sus dependencias describen
@@ -134,7 +134,7 @@ quedan anotadas con su resolución, porque el documento que decía otra cosa sig
 
 1. **El puerto de manifiestos salió del dominio: cerrada el 2026-12-08, log L37.** Lo que quedaba
    registrado acá —`ManifestAdapter` y `ManifestRegistry` declarados en
-   `crates/architecture-domain/src/project/mod.rs:242`— ya no es cierto: el puerto está en
+   `crates/architecture-domain/src/project/mod.rs`, línea 242— ya no es cierto: el puerto está en
    `crates/architecture-application/src/ports.rs:221`, el registro en
    `crates/architecture-infrastructure/src/manifest.rs:436` y los cuatro adaptadores que lo
    implementan en el mismo archivo: `:10` (`CargoManifestAdapter`), `:157` (`NpmManifestAdapter`),

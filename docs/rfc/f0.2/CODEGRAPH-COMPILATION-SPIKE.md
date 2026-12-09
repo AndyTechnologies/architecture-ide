@@ -86,7 +86,7 @@ $ cargo check -p codegraph --no-default-features
 
 292 tree lines, 5 direct dependencies (`serde`, `serde_json`, `thiserror`, `log`,
 `uuid`), no `rocksdb`, no `librocksdb-sys`. `CodeGraph::in_memory()` is
-unconditional (`crates/codegraph/src/graph/codegraph.rs:85` → `MemoryBackend`), so
+unconditional (`crates/codegraph/src/graph/codegraph.rs:85` → `MemoryBackend`), so <!-- check-docs: intentional-dead-citation -->
 the memory backend needs no feature. Artifact: `libcodegraph-*.rmeta` 328 KB.
 
 ### 2.3 The RocksDB question — the claim is wrong as written
@@ -233,7 +233,7 @@ for any other parser.
 | Only `codegraph-memory` requires RocksDB unconditionally | **Confirmed** by its manifest; it is the one crate that cannot be pruned |
 | Copying `resolve_cross_file_imports` is the real risk (hidden module dependencies) | **Corrected (favourable).** Needs `codegraph` + `tracing` and 328 lines; not `indexer.rs`, `domain/` or the rest of `watcher.rs`. The real cost is `parser_registry` (32 unconditional parsers) |
 | No `rust-version`; `rust-toolchain.toml` pins 1.94.1 | **Confirmed**, and 1.94.1 built everything here |
-| `codegraph` repo version 0.21.2 | **Corrected.** `crates/codegraph/Cargo.toml:6` says `"0.2.0"`; `0.21.2` is `[workspace.package]`, inherited by server and memory only |
+| `codegraph` repo version 0.21.2 | **Corrected.** `crates/codegraph/Cargo.toml:6` says `"0.2.0"`; `0.21.2` is `[workspace.package]`, inherited by server and memory only | <!-- check-docs: intentional-dead-citation -->
 | 38 language parsers | **Confirmed** by counting members (the manifest's own comment says 27 and is stale upstream); 32 unconditional, 6 behind `extra-languages` |
 | Apache-2.0 `LICENSE` + 227-byte `NOTICE`, both required when vendoring | **Confirmed**, byte count included |
 | Subset timing/size against `@colbymchenry/codegraph` 1.6.0 | **NOT VERIFIED** — see §4 |

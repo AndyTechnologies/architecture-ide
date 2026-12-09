@@ -2,10 +2,10 @@
 """Document-consistency gate: does the documentation contradict itself?
 
 Run:
-    python3 scripts/check-docs.py                  # C1 + C2 enforced, C3 in report mode
-    python3 scripts/check-docs.py --enforce-c3     # C3 enforced as well
-    python3 scripts/check-docs.py --quiet          # no summary, only findings
-    python3 scripts/check-docs.py --root DIR       # evaluate a different tree (used by the tests)
+    python3 scripts/check-docs.py                # C1, C2 and C3 enforced
+    python3 scripts/check-docs.py --report-c3    # C1 + C2 enforced, C3 reported only (opt-out)
+    python3 scripts/check-docs.py --quiet        # no summary; findings and marked citations only
+    python3 scripts/check-docs.py --root DIR     # evaluate a different tree (used by the tests)
 
 Exit codes: 0 = no enforced violation, 1 = at least one violation, 2 = the gate could
 not evaluate the tree (a document changed shape; fix the parser, do not relax it).
@@ -33,8 +33,19 @@ What it checks
       citation whose first path segment is not a top-level entry of the tree is
       counted as ambiguous and not checked, and citations inside fenced code blocks
       are transcripts of past measurements, not pointers.
-      C3 runs in REPORT MODE by default (findings printed, exit code unaffected)
-      because the first run measured a backlog; see --enforce-c3 to make it fail.
+      C3 is ENFORCED by default.  A document may quote a path that is deliberately not
+      in this tree (a repository it describes but never vendored, a generated file) by
+      ending the citing line with the marker
+          <!-- check-docs: intentional-dead-citation -->
+      The marker is visible, not silent: every marked citation is printed on its own
+      line on every run, and a marker is only meaningful on a line that would otherwise
+      be a finding, so a marker covering nothing is itself a finding.  A marker is
+      refused when the cited file still exists: a wrong line number in a live file is a
+      rotted pointer to fix, not a quotation to keep (see check_citations).
+      `--report-c3` is the explicit opt-out, for a tree in the middle of a migration; it
+      prints the same findings and exits 0.  `--enforce-c3` is gone on purpose: enforced
+      is now the default, and a flag that only restated the default would be a second
+      way to say the same thing.
 
 What it does not check (deliberately; extending this gate needs owner approval, issue #44)
 
@@ -42,7 +53,8 @@ What it does not check (deliberately; extending this gate needs owner approval, 
   it as binding; a document that asserts something about the repository state (a file
   "not on main", a branch, a merge); dates written from an author date instead of the
   merge; open issues that describe an older tree.  A gate over documents cannot decide
-  those without a marker syntax that does not exist yet.
+  those from the tree: it would need a way to mark prose claims, and the marker this
+  gate has covers dead citations only.
 """
 
 import argparse
@@ -64,6 +76,7 @@ STATUS_LINE = re.compile(r"^- \*\*Status:\*\* (\S.*)$")
 DATE_PAREN = re.compile(r"\([^)]*\d{4}-\d{2}-\d{2}[^)]*\)")
 HISTORICAL_BANNER = re.compile(r"^>\s*\*\*(?:partially historical|historical)\b", re.IGNORECASE)
 CITATION = re.compile(r"([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+):(\d+(?:\s*[,-]\s*\d+)*)")
+MARKER_LINE = re.compile(r"<!--\s*check-docs:\s*intentional-dead-citation\s*-->\s*$")
 
 BANNER_SCAN_LINES = 40
 SKIP_DIRS = {
@@ -78,13 +91,16 @@ class GateError(Exception):
 
 
 class Violation:
-    def __init__(self, check, location, expected, found):
+    def __init__(self, check, location, expected=None, found=None, message=None):
         self.check = check
         self.location = location
         self.expected = expected
         self.found = found
+        self.message = message
 
     def render(self):
+        if self.message is not None:
+            return f"{self.check}: {self.location}: {self.message}"
         return f'{self.check}: {self.location}: expected {self.expected}, found {self.found}'
 
 
@@ -277,7 +293,19 @@ def parse_line_tokens(text):
 
 
 def check_citations(root):
-    violations, historical_docs, ambiguous, fenced = [], 0, 0, 0
+    """Return (violations, skip note, resolved count, marked citations).
+
+    A line may end with MARKER to record that a dead citation on it is a deliberate
+    quotation of a path that is not in this tree.  The marker is deliberately NOT
+    honoured when the cited file exists but the line does not: a live file is the
+    current contract, so an out-of-range line is a pointer that rotted and the reader
+    would follow it into the wrong place.  Allowing a marker there would turn the gate
+    into a silencer for exactly the defects it exists to catch, and a document could
+    accumulate markers instead of fixing its citations.  Missing files are different:
+    there is nothing in the tree to point at, so the line can only be a record of
+    something that was never here.
+    """
+    violations, marked, historical_docs, ambiguous, fenced = [], [], 0, 0, 0
     top_level = {entry.name for entry in root.iterdir()}
     checked = 0
     for path, relative in iter_documents(root):
@@ -295,6 +323,9 @@ def check_citations(root):
                 if CITATION.search(line):
                     fenced += 1
                 continue
+            location = f"{relative}:{index}"
+            # (citation, violation, may be marked as a deliberate quotation)
+            line_findings = []
             for match in CITATION.finditer(line):
                 target_path, numbers = match.group(1), match.group(2)
                 if target_path.split("/")[0] not in top_level:
@@ -303,12 +334,18 @@ def check_citations(root):
                 citation = f"{target_path}:{numbers}"
                 target = root / target_path
                 if not target.is_file():
-                    violations.append(
-                        Violation(
-                            "C3",
-                            f"{relative}:{index}",
-                            f"an existing file for `{citation}`",
-                            "file not found",
+                    line_findings.append(
+                        (
+                            citation,
+                            Violation(
+                                "C3",
+                                location,
+                                message=(
+                                    "the document cites a file that does not exist; "
+                                    f"citation: `{citation}`"
+                                ),
+                            ),
+                            True,
                         )
                     )
                     continue
@@ -316,20 +353,61 @@ def check_citations(root):
                 checked += 1
                 out_of_range = [n for n in parse_line_tokens(numbers) if not 1 <= n <= total]
                 if out_of_range:
+                    line_findings.append(
+                        (
+                            citation,
+                            Violation(
+                                "C3",
+                                location,
+                                message=(
+                                    "the document cites a line that does not exist; "
+                                    f"the file has {total} line(s); "
+                                    f"citation: `{citation}`"
+                                ),
+                            ),
+                            False,
+                        )
+                    )
+            if MARKER_LINE.search(line):
+                if not line_findings:
                     violations.append(
                         Violation(
                             "C3",
-                            f"{relative}:{index}",
-                            f"a line in 1..{total} for `{citation}`",
-                            ", ".join(str(n) for n in out_of_range),
+                            location,
+                            message=(
+                                "the deliberate-quotation marker covers no dead citation; "
+                                "remove the marker or fix the citation"
+                            ),
                         )
                     )
+                    continue
+                refused = False
+                for citation, violation, may_be_marked in line_findings:
+                    if may_be_marked:
+                        marked.append((location, citation))
+                    else:
+                        violations.append(violation)
+                        refused = True
+                if refused:
+                    violations.append(
+                        Violation(
+                            "C3",
+                            location,
+                            message=(
+                                "the deliberate-quotation marker is refused because the "
+                                "cited file exists; a wrong line number in a live file "
+                                "is a defect to fix, not a quotation to keep"
+                            ),
+                        )
+                    )
+                continue
+            violations.extend(violation for _citation, violation, _markable in line_findings)
     skip_note = (
         f"{historical_docs} historical document(s) not checked (their citations are dead "
         f"on purpose), {ambiguous} ambiguous citation(s) not checked (path does not start "
         f"at a top-level entry), {fenced} citation(s) inside fenced blocks ignored"
     )
-    return violations, skip_note, checked
+    return violations, skip_note, checked, marked
 
 
 def main(argv):
@@ -342,9 +420,9 @@ def main(argv):
         help="repository root to evaluate (default: the parent of scripts/)",
     )
     parser.add_argument(
-        "--enforce-c3",
+        "--report-c3",
         action="store_true",
-        help="fail on dead `path:line` citations instead of reporting them",
+        help="report dead `path:line` citations without failing (explicit opt-out)",
     )
     parser.add_argument(
         "--quiet",
@@ -359,7 +437,7 @@ def main(argv):
         files = parse_adr_files(root)
         parity, parity_skip = check_parity(rows, files, boundary, boundary_number)
         integrity = check_integrity(rows, files, boundary_number)
-        citations, citation_skip, citations_checked = check_citations(root)
+        citations, citation_skip, citations_checked, marked = check_citations(root)
     except GateError as error:
         print(f"check-docs: cannot evaluate the tree: {error}", file=sys.stderr)
         return EXIT_STRUCTURAL
@@ -367,9 +445,14 @@ def main(argv):
     findings = parity + integrity + citations
     for violation in findings:
         print(f"finding {violation.render()}")
+    for location, citation in marked:
+        print(
+            f"marked C3: {location}: deliberate quotation of a path that is not in "
+            f"this tree: `{citation}`"
+        )
 
-    enforced = parity + integrity + (citations if args.enforce_c3 else [])
-    c3_mode = "enforced" if args.enforce_c3 else "report mode"
+    enforced = parity + integrity + ([] if args.report_c3 else citations)
+    c3_mode = "report mode (--report-c3)" if args.report_c3 else "enforced"
 
     if not args.quiet:
         compared = sum(1 for entry in files.values() if entry[3] >= boundary_number)
@@ -379,15 +462,16 @@ def main(argv):
         print(f"check-docs: C2 register integrity: {len(rows)} row(s), {len(files)} ADR "
               f"file(s), {len(integrity)} violation(s)")
         print(f"check-docs: C3 citations: {citations_checked} citation(s) resolved, "
-              f"{len(citations)} finding(s), {c3_mode}")
+              f"{len(citations)} finding(s), {len(marked)} marked deliberate "
+              f"citation(s), {c3_mode}")
         print(f"check-docs:   skipped: {citation_skip}")
 
     if enforced:
         print(f"check-docs: {len(enforced)} violation(s); see the findings above")
         return EXIT_VIOLATION
-    if citations and not args.enforce_c3:
-        print(f"check-docs: {len(citations)} C3 finding(s) above are not enforced; "
-              f"rerun with --enforce-c3 to fail on them")
+    if citations and args.report_c3:
+        print(f"check-docs: {len(citations)} C3 finding(s) above are not enforced because "
+              f"--report-c3 was passed")
     if not args.quiet:
         print("check-docs: OK")
     return EXIT_OK

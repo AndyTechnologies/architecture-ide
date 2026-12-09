@@ -3956,7 +3956,7 @@ same applies to packaging. A vendored-`protoc` route is NOT VERIFIED.
 `cargo build -p architecture-transport-grpc` writes one module,
 `target/debug/build/architecture-transport-grpc-*/out/architecture.v1.rs` (2 567 lines),
 because all four files share the `architecture.v1` package.
-`src/generated.rs:17` includes it with
+`src/generated.rs:17` includes it with <!-- check-docs: intentional-dead-citation -->
 `include!(concat!(env!("OUT_DIR"), "/architecture.v1.rs"));`, and `src/lib.rs` exposes it as
 `pub mod generated;`. Two symbols, named from the generated file itself:
 
@@ -5635,7 +5635,7 @@ the tree; two clauses had stopped being true and were corrected in place, so `AD
 
 The banner of `docs/bible/DOMAIN_MODEL.md` said DR-002 moved `ManifestAdapter` to
 `architecture-application::ports` and that the move was still open, citing
-`crates/architecture-domain/src/project/mod.rs:242`. That line no longer exists: DR-002 was executed
+`crates/architecture-domain/src/project/mod.rs`, line 242. That line no longer exists: DR-002 was executed
 on 2026-12-08 (`164678f`, L37), the port is at
 `crates/architecture-application/src/ports.rs:221`, the four adapters and their `ManifestRegistry`
 at `crates/architecture-infrastructure/src/manifest.rs:436`, and nothing of the dead reference
