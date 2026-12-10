@@ -29,9 +29,9 @@
 [[claim]]
 id = "no-application-to-models"
 stated = [
-  "README.md:280",
-  "docs/LAYERS.md:163",
-  "docs/LAYERS.md:411",
+  "README.md:284",
+  "docs/LAYERS.md:172",
+  "docs/LAYERS.md:420",
 ]
 asserts = "architecture-application does not depend on architecture-models; the temporary edge F4 removed is never re-declared."
 resolves = { kind = "cargo-edge", from = "architecture-application", to = "architecture-models" }
@@ -41,8 +41,8 @@ digest = "sha256:5ad38304b535c2987dbd24657c1a11b884984ff600d9f389deb0d4e634fee79
 [[claim]]
 id = "no-transport-to-models"
 stated = [
-  "README.md:280",
-  "docs/rfc/RFC-002-canonical-ir.md:173",
+  "README.md:284",
+  "docs/rfc/RFC-002-canonical-ir.md:175",
   "docs/rfc/f0.2/DEPENDENCY-GRAPH.md:194",
 ]
 asserts = "architecture-transport-grpc does not depend on architecture-models; the edge removed on 2026-12-09 (issue #40) is never re-declared."
@@ -58,8 +58,8 @@ digest = "sha256:5ad38304b535c2987dbd24657c1a11b884984ff600d9f389deb0d4e634fee79
 [[claim]]
 id = "relation-core-is-six"
 stated = [
-  "docs/rfc/RFC-002-canonical-ir.md:273",
-  "docs/rfc/RFC-002-canonical-ir.md:320",
+  "docs/rfc/RFC-002-canonical-ir.md:285",
+  "docs/rfc/RFC-002-canonical-ir.md:332",
   "docs/rfc/RFC-003-parsing-and-language-frontends.md:330",
 ]
 asserts = "The relation core is closed at exactly six kinds; the seven deferred kinds are extended-tier entries, not variants of the core RelationKind enum."
