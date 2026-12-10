@@ -250,7 +250,7 @@ structural rather than missing data.
 - **What exists.** Every admitted file gets a `SnapshotFileEntry` with `admitted: bool`,
   `classification: FileClassification` (nine values, `workspace/mod.rs:11-21`) and
   `skip_reason: Option<String>` (`snapshot.rs:31-35`). The decision is computed in
-  `snapshot_entry` (`crates/architecture-infrastructure/src/indexing_coordinator.rs:208-242`).
+  `snapshot_entry` (`crates/architecture-infrastructure/src/indexing_coordinator.rs:208`).
 - **What does not exist.** A *typed* skip reason. `skip_reason` is free text: the classifier's own
   reason when it has one, and otherwise `format!("not analyzed: {:?}", classification)`
   (`indexing_coordinator.rs:228-229`). The same decision is *also* rendered as warnings with
@@ -546,7 +546,7 @@ today.** The evidence:
   the transport's own test support — `WorkspaceServiceClient`, `IndexingServiceClient`,
   `ConfigServiceClient` at `crates/architecture-transport-grpc/tests/support/mod.rs:776-778` — and
   nothing outside `tests/` names a client type
-  (`crates/architecture-transport-grpc/src/lib.rs:1-56` describes a server crate).
+  (`crates/architecture-transport-grpc/src/lib.rs` describes a server crate).
 - **TypeScript: generated, unconsumed.** Message and service-definition modules exist under
   `src/lib/grpc/generated/architecture/v1/` (`common.ts`, `config.ts`, `indexing.ts`,
   `workspace.ts`; no `graph.ts`), and **no module outside that directory imports them** except the
@@ -554,7 +554,7 @@ today.** The evidence:
 - **The desktop app still uses Tauri IPC for business operations.** Thirteen commands are
   registered at `apps/desktop/src-tauri/src/lib.rs:69`, and the frontend's single `invoke` call
   site is `calculate_statistics` (`src/lib/tauri/commands.ts:29`) — which RFC-001 `D3` says will be
-  deleted rather than published. The server exists and the host starts it (`apps/desktop/src-tauri/src/bootstrap.rs:1-40`),
+  deleted rather than published. The server exists and the host starts it (`apps/desktop/src-tauri/src/bootstrap.rs`),
   but no application code connects to it.
 
 The asymmetry is the argument: regenerate four message files and one service-definition file
@@ -608,7 +608,7 @@ wrong.
 
 **What is true today.** A snapshot's identity is a BLAKE3 digest over: the workspace, the sorted
 per-source entries, the config hash, the analyzer version, the sorted adapter versions and the
-schema version (`crates/architecture-ir/src/identity.rs:247-274`). Each per-source entry is **four
+schema version (`crates/architecture-ir/src/identity.rs:247`). Each per-source entry is **four
 canonical fields** — `path`, `content_hash`, `classification` discriminant, `admitted`
 (`identity.rs:195-221`, whose own doc comment calls them "its four identity fields"; projected from
 the domain by `snapshot.rs:159`). The path is hashed as bytes (`identity.rs:259`), and entries
@@ -789,7 +789,7 @@ applied to **every** existing operation and to `SL-1`'s. This is the breaking sl
 
 Each slice's gate is its own: `SL-1` and `SL-2` are verifiable by the generated-code diff plus a
 round-trip test per new message in the existing style
-(`crates/architecture-transport-grpc/src/generated.rs:21-40`, `src/lib/grpc/generated.test.ts`);
+(`crates/architecture-transport-grpc/src/generated.rs:31`, `src/lib/grpc/generated.test.ts`);
 `SL-3` is verifiable by "a files-only workspace's revision did not move" plus "the same text from two
 clients yields one revision"; `SL-4` is verifiable only once RFC-005 defines what a client is
 holding.
@@ -859,7 +859,7 @@ ErrorDetail                    // grows from common.proto:67-70 (`ErrorCode code
    therefore stable **by convention and by test, not by the compiler**. The precedent is in this
    repository and is named for the same reason: `EdgeKind::canonical_token()` returns a string
    frozen by `test_edge_kind_canonical_tokens` and `test_edge_kind_canonical_tokens_are_distinct`
-   (`crates/architecture-domain/src/architecture/edge.rs:28-45`, `:238-262`), and
+   (`crates/architecture-domain/src/architecture/edge.rs:37`, `:238-262`), and
    `NodeKind::canonical_token()` does the same (`node.rs:25-42`, tests at `:330-345`). In both cases
    the wire meaning is a token fixed by a test, because the compiler cannot freeze a vocabulary and
    a variant rename must not move an identity.
@@ -1140,7 +1140,7 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 | Six error families, 23 variants, 8 emitted codes | §6.3 table; `error_mapping.rs:38-47` |
 | Per-file decisions are computed and not retained | `snapshot.rs:14-36`; `indexing_coordinator.rs:208-242, 536-545, 612-627, 641` |
 | Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-274`; `snapshot.rs:159` |
-| The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`; `crates/architecture-infrastructure/src/persistence.rs:1-3, 29-60`; `crates/architecture-domain/src/architecture/snapshot.rs:178-232` |
+| The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`; `crates/architecture-infrastructure/src/persistence.rs:1-3, 29-60`; `crates/architecture-domain/src/architecture/snapshot.rs:178` |
 | Zero production gRPC clients | `crates/architecture-transport-grpc/tests/support/mod.rs:776-778`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; `src/lib/tauri/commands.ts:29` |
 
 ## 13. Closing statement

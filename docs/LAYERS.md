@@ -48,13 +48,13 @@ prueba.
 
 | Capa | Crate | Razón | Evidencia |
 | --- | --- | --- | --- |
-| 0 | `architecture-domain` | Define los tipos y las reglas del negocio —los value objects del grafo, los identificadores, el contrato `ArchitectureGraphRepository`— y no depende de ninguna capa superior, que es exactamente S1. | `crates/architecture-domain/src/lib.rs:1-27`; `crates/architecture-domain/Cargo.toml` (una sola dependencia normal, `serde`); G1 |
-| 0 | `architecture-ir` | Es la rama de identidad de la fuente de la verdad: deriva las identidades canónicas (nodo, arista, snapshot, warning) a partir de primitivas y es una hoja. Existe separada para que `architecture-domain` no cargue `blake3` ni `hex`. | `crates/architecture-ir/src/lib.rs:1-15`; `crates/architecture-ir/Cargo.toml` (`serde`, `blake3`, `hex`, `thiserror`, ningún crate del workspace); G2 |
+| 0 | `architecture-domain` | Define los tipos y las reglas del negocio —los value objects del grafo, los identificadores, el contrato `ArchitectureGraphRepository`— y no depende de ninguna capa superior, que es exactamente S1. | `crates/architecture-domain/src/lib.rs`; `crates/architecture-domain/Cargo.toml` (una sola dependencia normal, `serde`); G1 |
+| 0 | `architecture-ir` | Es la rama de identidad de la fuente de la verdad: deriva las identidades canónicas (nodo, arista, snapshot, warning) a partir de primitivas y es una hoja. Existe separada para que `architecture-domain` no cargue `blake3` ni `hex`. | `crates/architecture-ir/src/lib.rs`; `crates/architecture-ir/Cargo.toml` (`serde`, `blake3`, `hex`, `thiserror`, ningún crate del workspace); G2 |
 | 1 | `architecture-application` | Declara los casos de uso y los puertos técnicos; orquesta valores del dominio a través de puertos inyectados y no nombra al consumidor ni al transporte. Es el núcleo de S2 en su mitad de contrato. | `crates/architecture-application/src/ports.rs:79,178,221,245,267` (los cinco puertos, incluido `ManifestAdapter`, que se movió desde el dominio el 2026-12-08, log L37); `crates/architecture-application/Cargo.toml:7` (sólo `architecture-domain`); G3 |
 | 1 | `architecture-infrastructure` | Implementa los puertos que declara la capa 1: persistencia, filesystem, configuración, indexación y el backend `petgraph`. Es el motor concreto, no un adapter de transporte, y no conoce al consumidor. | `crates/architecture-infrastructure/Cargo.toml:13-15` (application, domain, ir; sin `architecture-models`, sin `architecture-transport-grpc`); `crates/architecture-infrastructure/src/indexing_coordinator.rs`, `src/graph/`; G4 |
 | 2 | `architecture-models` | Es exactamente lo que S3 describe como "definiciones extras tipo domain pero que solo aplican al transporte": DTOs, la conversión JSON de `MetadataMap` y el render RFC3339 de `Timestamp`. Es vocabulario de frontera, no el modelo interno. | `crates/architecture-models/src/models.rs`, `crates/architecture-models/src/metadata.rs`; `crates/architecture-models/Cargo.toml:7,16-20` (domain; `architecture-ir` sólo como dev-dependency); G5 |
 | 2 | `architecture-transport-grpc` | Es la otra mitad de la capa: prepara todo el servidor para que otros consumidores lo usen —bind, seguridad, límites, apagado—, implementa los servicios protobuf, la conversión proto ↔ aplicación y el mapeo de errores a `tonic::Status`. | `crates/architecture-transport-grpc/src/server/`, `src/services/`, `src/conversion/`, `src/error_mapping.rs`; `crates/architecture-transport-grpc/Cargo.toml:7,20`; G6 |
-| 3 | `architecture-ide` (`apps/desktop`) | Es el frontend de hoy: S4 dice que trae su propia arquitectura interna y que el arranque actual es la app de Tauri. El crate anfitrión vive en `apps/desktop/src-tauri`; el webview se sirve desde `dist`, cuyas fuentes están en `src/` en la raíz del repositorio (ver §2.3). | `apps/desktop/src-tauri/Cargo.toml:22-29`; `apps/desktop/src-tauri/src/composition.rs:1-40`; `apps/desktop/src-tauri/src/lib.rs:52`; G7, G8 |
+| 3 | `architecture-ide` (`apps/desktop`) | Es el frontend de hoy: S4 dice que trae su propia arquitectura interna y que el arranque actual es la app de Tauri. El crate anfitrión vive en `apps/desktop/src-tauri`; el webview se sirve desde `dist`, cuyas fuentes están en `src/` en la raíz del repositorio (ver §2.3). | `apps/desktop/src-tauri/Cargo.toml:22-29`; `apps/desktop/src-tauri/src/composition.rs`; `apps/desktop/src-tauri/src/lib.rs:52`; G7, G8 |
 
 Ninguno de los siete se movió respecto de la lectura del owner: `architecture-ir` queda en la capa 0
 por la razón de §2.1 y `architecture-models` queda en la capa 2 por la razón de §2.2. Lo que el mapa
@@ -124,8 +124,8 @@ que aparezca ninguna crate de la capa 2.
 
 - El **crate anfitrión** `architecture-ide`, en `apps/desktop/src-tauri`. Es el composition root:
   construye los adapters, arranca el servidor gRPC en el mismo proceso y publica el endpoint y la
-  credencial al WebView (`apps/desktop/src-tauri/src/composition.rs:1-40`,
-  `apps/desktop/src-tauri/src/bootstrap.rs:1-22`, `apps/desktop/src-tauri/src/lib.rs:65`). Para
+  credencial al WebView (`apps/desktop/src-tauri/src/composition.rs`,
+  `apps/desktop/src-tauri/src/bootstrap.rs`, `apps/desktop/src-tauri/src/lib.rs:65`). Para
   arrancar el servidor **enlaza** `architecture-transport-grpc`, y enlaza además las crates de las
   capas 0 y 1 para cablear el grafo de objetos (G7). Eso es una crate de capa 3 consumiendo capas
   inferiores: la dirección permitida.
