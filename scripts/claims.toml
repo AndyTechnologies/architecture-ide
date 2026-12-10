@@ -8,9 +8,21 @@
 # Shape of one entry:
 #
 #   id       stable identifier, unique in this file, named by every finding
-#   stated   the `path:line` (or `path`) locations the claim is stated at, so a
-#            finding names what to read; they are not citations and are not checked
-#            here -- check-docs.py owns citations, this gate owns facts (S5)
+#   stated   the document that asserts the claim. A path, never a line (decided
+#            2026-12-10):
+#            - `stated` answers one question -- which document asserts this claim --
+#              and a path answers it without ever going stale.
+#            - The content is verified by `digest`, not by where it is written down.
+#              A line number verifies nothing the digest does not already verify, and
+#              it rots every time the document above it grows a paragraph.
+#            - The evidence: 5 of the 9 entries this file carried already pointed at a
+#              row that did not assert the claim, a sixth was right until a two-line
+#              insertion in that document moved it, and all 6 resolved to a real line
+#              that said something else, so no existence check could have caught them.
+#              The two meant to name the six-kind core had never named it: at the
+#              commit this file was pinned at they were the headings "Consequences:"
+#              and "Three invariants make the record safe to consume:".
+#            check-claims.py rejects a `stated` entry that names a line.
 #   asserts  one sentence, the claim itself
 #   resolves one of the four supported kinds, and no other (S2):
 #              cargo-edge    { from, to }  a path dependency declared in
@@ -29,9 +41,8 @@
 [[claim]]
 id = "no-application-to-models"
 stated = [
-  "README.md:280",
-  "docs/LAYERS.md:163",
-  "docs/LAYERS.md:411",
+  "README.md",
+  "docs/LAYERS.md",
 ]
 asserts = "architecture-application does not depend on architecture-models; the temporary edge F4 removed is never re-declared."
 resolves = { kind = "cargo-edge", from = "architecture-application", to = "architecture-models" }
@@ -41,9 +52,9 @@ digest = "sha256:5ad38304b535c2987dbd24657c1a11b884984ff600d9f389deb0d4e634fee79
 [[claim]]
 id = "no-transport-to-models"
 stated = [
-  "README.md:280",
-  "docs/rfc/RFC-002-canonical-ir.md:173",
-  "docs/rfc/f0.2/DEPENDENCY-GRAPH.md:194",
+  "README.md",
+  "docs/rfc/RFC-002-canonical-ir.md",
+  "docs/rfc/f0.2/DEPENDENCY-GRAPH.md",
 ]
 asserts = "architecture-transport-grpc does not depend on architecture-models; the edge removed on 2026-12-09 (issue #40) is never re-declared."
 resolves = { kind = "cargo-edge", from = "architecture-transport-grpc", to = "architecture-models" }
@@ -58,9 +69,8 @@ digest = "sha256:5ad38304b535c2987dbd24657c1a11b884984ff600d9f389deb0d4e634fee79
 [[claim]]
 id = "relation-core-is-six"
 stated = [
-  "docs/rfc/RFC-002-canonical-ir.md:273",
-  "docs/rfc/RFC-002-canonical-ir.md:320",
-  "docs/rfc/RFC-003-parsing-and-language-frontends.md:330",
+  "docs/rfc/RFC-002-canonical-ir.md",
+  "docs/rfc/RFC-003-parsing-and-language-frontends.md",
 ]
 asserts = "The relation core is closed at exactly six kinds; the seven deferred kinds are extended-tier entries, not variants of the core RelationKind enum."
 resolves = { kind = "enum-members", file = "crates/architecture-ir/src/relation.rs", name = "RelationKind" }

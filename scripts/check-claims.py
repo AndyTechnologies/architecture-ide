@@ -9,8 +9,8 @@ Run:
 
 Exit codes: 0 = every claim still resolves to its recorded digest, 1 = at least one
 claim went stale (or its `expects` no longer describes the fact), 2 = the manifest
-cannot be parsed or a resolution cannot run (a missing target file, an unknown
-resolution kind, a bounded command that fails).
+cannot be parsed (including a `stated` entry that names a line) or a resolution cannot
+run (a missing target file, an unknown resolution kind, a bounded command that fails).
 
 This gate exists because twelve statements in this repository became false without
 anybody editing the document that contained them (issue #77): `check-docs.py` verifies
@@ -65,6 +65,9 @@ from pathlib import Path
 EXIT_OK, EXIT_STALE, EXIT_STRUCTURAL = 0, 1, 2
 
 DIGEST_PREFIX = "sha256:"
+# `stated` names a document, never a line: a colon followed by a digit is a line, a
+# range or a list of lines, and none of them can be a document path here.
+STATED_LINE_SUFFIX = re.compile(r":\d")
 DEPENDENCY_TABLES = {"dependencies", "dev-dependencies", "build-dependencies"}
 KINDS = ("cargo-edge", "enum-members", "symbol-exists", "count")
 CLAIM_KEYS = {"id", "stated", "asserts", "resolves", "expects", "digest"}
@@ -411,14 +414,24 @@ def validate_claim(entry, index):
     if not isinstance(claim_id, str) or not claim_id.strip():
         raise GateError(f"claim #{label}: `id` must be a non-empty string")
     label = f"{claim_id!r}"
+    stated = entry["stated"]
     if (
-        not isinstance(entry["stated"], list)
-        or not entry["stated"]
-        or not all(isinstance(item, str) and item.strip() for item in entry["stated"])
+        not isinstance(stated, list)
+        or not stated
+        or not all(isinstance(item, str) and item.strip() for item in stated)
     ):
         raise GateError(
-            f"claim {label}: `stated` must be a non-empty list of `path:line` strings"
+            f"claim {label}: `stated` must be a non-empty list of paths; `stated` names "
+            f"the document that asserts the claim, never a line"
         )
+    for item in stated:
+        if STATED_LINE_SUFFIX.search(item):
+            raise GateError(
+                f"claim {label}: `stated` entry {item!r} names a line, and `stated` "
+                f"names a document and never a line: the digest already verifies the "
+                f"content, and a line number rots every time the document above it "
+                f"grows a paragraph"
+            )
     if not isinstance(entry["asserts"], str) or not entry["asserts"].strip():
         raise GateError(f"claim {label}: `asserts` must be a non-empty string")
     if not isinstance(entry["expects"], str):
