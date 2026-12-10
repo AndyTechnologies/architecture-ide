@@ -55,6 +55,9 @@ pub enum EvidenceError {
     /// A derived fact arrived without the inputs it read.
     #[error("a derived fact requires at least one input fact")]
     MissingInputs,
+    /// An extracted or declared fact arrived with the inputs a derivation reads.
+    #[error("only a derived fact carries input ids")]
+    UnexpectedInputs,
     /// The evidence location path is empty.
     #[error("an evidence location requires a workspace-relative path")]
     EmptyLocationPath,
@@ -245,9 +248,9 @@ pub struct Evidence {
 impl Evidence {
     /// Build one evidence record, enforcing §8.4's attribution rules.
     ///
-    /// A derived fact carries its rule and at least one input; an extracted fact carries
-    /// no rule. `Inferred` and `Declared` are not constrained here: §8.5 and IR-7 own what
-    /// an inference must record, and IR-6 owns the declared path.
+    /// A derived fact carries its rule and at least one input; an extracted or declared
+    /// fact carries no rule and no inputs. `Inferred` is not constrained here: §8.5 and
+    /// IR-7 own what an inference must record.
     pub fn new(
         kind: EvidenceKind,
         location: EvidenceLocation,
@@ -270,8 +273,16 @@ impl Evidence {
                 if rule.is_some() {
                     return Err(EvidenceError::UnexpectedRule);
                 }
+                if !inputs.is_empty() {
+                    return Err(EvidenceError::UnexpectedInputs);
+                }
             }
-            FactMode::Declared | FactMode::Inferred => {}
+            FactMode::Declared => {
+                if !inputs.is_empty() {
+                    return Err(EvidenceError::UnexpectedInputs);
+                }
+            }
+            FactMode::Inferred => {}
         }
 
         Ok(Self {
@@ -462,6 +473,56 @@ mod tests {
                 BTreeSet::new(),
             ),
             Err(EvidenceError::UnexpectedRule)
+        );
+    }
+
+    /// §8.4's `inputs` row: only a derivation carries the fact ids it read, so an
+    /// extracted or declared record cannot arrive with them. `Inferred` stays
+    /// unconstrained here — §8.5 and IR-7 decide what an inference records.
+    #[test]
+    fn test_inputs_follow_the_mode() {
+        let inputs = BTreeSet::from([FactId::from_bytes([0x04; 32])]);
+
+        for mode in [FactMode::Extracted, FactMode::Declared] {
+            assert_eq!(
+                Evidence::new(
+                    EvidenceKind::Syntax,
+                    location(),
+                    producer(),
+                    mode,
+                    content_hash(),
+                    None,
+                    inputs.clone(),
+                ),
+                Err(EvidenceError::UnexpectedInputs)
+            );
+        }
+
+        assert!(
+            Evidence::new(
+                EvidenceKind::Semantic,
+                location(),
+                producer(),
+                FactMode::Inferred,
+                content_hash(),
+                None,
+                inputs,
+            )
+            .is_ok(),
+            "§8.5 and IR-7 own what an inference records"
+        );
+
+        assert_eq!(
+            Evidence::new(
+                EvidenceKind::Semantic,
+                location(),
+                producer(),
+                FactMode::Derived,
+                content_hash(),
+                Some(RuleRef::new("transitive-closure", "1").expect("rule")),
+                BTreeSet::new(),
+            ),
+            Err(EvidenceError::MissingInputs)
         );
     }
 

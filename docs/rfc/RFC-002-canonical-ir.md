@@ -250,6 +250,14 @@ Explicitly **not** facts: derived relations and derived components (§8.5), proj
 
 **It changes no identity and no schema version.** The record is keyed by path and is no term of `FactId`; parse state is already excluded from a snapshot's file entries by the type's own documentation (`crates/architecture-ir/src/identity.rs:189-195`); so changing a parse record changes neither a fact id nor a `SnapshotId`, and RFC-003 §8.7 requires a test asserting both directions. The document schema stays `1`: §8.6's rule is additive ⇒ minor, and only a removal, a rename or a change of meaning bumps the major. It does change the canonical **bytes** of every document, so a decoder that walks the document in order is updated once — today that is the golden-vector tests and nothing else (§11), and no stored document exists to migrate before Phase 7.
 
+**Corrected 2026-12-09 — that sentence measured a document that did not yet carry
+mandatory evidence (issue #63, IR-4).** "The document schema stays `1`" is true of the
+parse section and false as a claim about the document once §8.4's evidence became
+mandatory: that change alters the shape of every fact and raised `IR_SCHEMA_VERSION` to
+`2`. Read the two together and both stay true — the parse section bumps neither the
+schema nor any identity, and §8.6 holds the version the document itself carries. The
+`1 → 2` was produced by the evidence obligation, not by this section.
+
 ### 8.2 Entities, symbols and components (Q2)
 
 | Notion | What it is | Identity inputs | Extensional or derived | Relation to today |

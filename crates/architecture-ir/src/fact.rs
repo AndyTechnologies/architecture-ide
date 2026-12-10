@@ -337,16 +337,21 @@ pub fn fact_id(input: &FactIdentity<'_>) -> Digest {
     input.canonical_hash()
 }
 
-/// Rejected fact construction (§8.1 property 3, §8.4).
-///
-/// One case and no more: every other field of a [`Fact`] is total — a class, two
-/// strings, a closed mode enum and an ordered attribute map — so the only way to
-/// build a fact that violates the definition is to leave it unattributed.
+/// Rejected fact construction (§8.1 property 3, §8.4), and the one conflict
+/// [`FactSet::insert`] refuses.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FactError {
     /// The fact carries no evidence record.
     #[error("a fact requires at least one evidence record")]
     MissingEvidence,
+    /// The id is already recorded under another mode, which one assertion cannot be.
+    #[error("a recorded fact cannot change mode from {stored:?} to {incoming:?}")]
+    ModeConflict {
+        /// The mode of the fact already recorded.
+        stored: FactMode,
+        /// The mode the rejected fact arrived with.
+        incoming: FactMode,
+    },
 }
 
 /// A fact of the IR (§8.1).
@@ -490,7 +495,8 @@ impl FactSet {
         }
     }
 
-    /// Record a fact, returning the fact it replaced.
+    /// Record a fact, merging it into the fact already recorded under `id` and
+    /// returning that recorded fact when the id was already present.
     ///
     /// Recording the same fact twice yields one identical record (FR-IR-001); a
     /// correction is a new fact plus a supersession record (M7), never an edit of a
@@ -500,9 +506,42 @@ impl FactSet {
     /// fields are public and a struct literal can bypass the constructor: a fact with
     /// no evidence is rejected, and the rejection is total — the document is left
     /// exactly as it was, not half-written.
+    ///
+    /// # Merging into a recorded id
+    ///
+    /// §8.4's "records are added and never replaced" is the one rule quoted here: the
+    /// evidence sets are unioned, so two frontends asserting the same thing leave one
+    /// fact with two records. The other three are this crate's decisions, not
+    /// quotations. Attribute maps are unioned with the **stored** value winning on a
+    /// shared key, because §8.3 lets two relations that differ only in attributes
+    /// share an id and neither producer's key may be dropped. `scope_key` and
+    /// `subject_key` are identity inputs (§8.7), so the stored ones are kept
+    /// unverified: an id arriving with different keys is a caller error this does not
+    /// police. A differing `mode` is rejected whole, because §8.1 property 6 gives a
+    /// fact exactly one mode and one assertion cannot be both extracted and declared.
     pub fn insert(&mut self, id: FactId, fact: Fact) -> Result<Option<Fact>, FactError> {
         require_evidence(&fact.evidence)?;
-        Ok(self.facts.insert(id, fact))
+
+        let Some(stored) = self.facts.get_mut(&id) else {
+            self.facts.insert(id, fact);
+            return Ok(None);
+        };
+
+        if stored.mode != fact.mode {
+            return Err(FactError::ModeConflict {
+                stored: stored.mode,
+                incoming: fact.mode,
+            });
+        }
+
+        let previous = stored.clone();
+        stored.evidence.extend(fact.evidence);
+        for (key, value) in fact.attributes.as_map() {
+            if stored.attributes.get(key).is_none() {
+                stored.attributes.insert(key.clone(), value.clone());
+            }
+        }
+        Ok(Some(previous))
     }
 
     /// The fact recorded under `id`, if any.
