@@ -201,6 +201,24 @@ pub(crate) fn diagnostic_warnings(
         .collect()
 }
 
+/// The `(id, version)` pairs the snapshot identity carries (RFC-003 §8.6): the four
+/// manifest adapters plus the Rust frontend, registered where adapters are registered.
+///
+/// The frontend pair is an identity input, so adding it — or bumping the frontend
+/// version — changes the `SnapshotId` of every run and no fact id.
+pub(crate) fn snapshot_adapter_versions() -> Vec<(String, String)> {
+    vec![
+        ("cargo".to_string(), "0.1.0".to_string()),
+        ("npm".to_string(), "0.1.0".to_string()),
+        ("pnpm".to_string(), "0.1.0".to_string()),
+        ("typescript".to_string(), "0.1.0".to_string()),
+        (
+            crate::language::rust::ID.to_string(),
+            crate::language::rust::VERSION.to_string(),
+        ),
+    ]
+}
+
 /// Build the snapshot entry for one classified file and its hash attempt.
 ///
 /// A file that was admitted but could not be read is recorded as `Unreadable`
@@ -561,12 +579,7 @@ impl IndexingCoordinator {
 
         let config_hash =
             crate::config::hash_global_config(&crate::config::GlobalConfig::default());
-        let adapter_versions = vec![
-            ("cargo".to_string(), "0.1.0".to_string()),
-            ("npm".to_string(), "0.1.0".to_string()),
-            ("pnpm".to_string(), "0.1.0".to_string()),
-            ("typescript".to_string(), "0.1.0".to_string()),
-        ];
+        let adapter_versions = snapshot_adapter_versions();
 
         // The domain exposes canonical material as primitives only; the caller
         // maps it field by field into the IR's own input struct, so no domain

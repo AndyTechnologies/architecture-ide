@@ -34,6 +34,13 @@ tempfile = "3.8"
 # `architecture-infrastructure` may name it.
 petgraph = "0.8.3"
 
+# The parser RFC-003 §8.1 decided on, with the one grammar this slice ships. Only
+# `architecture-infrastructure` may name them: RFC-002 §8.8 keeps every parser,
+# grammar and language library out of the IR and out of the domain, and RFC-003 §7.2
+# keeps every parser type out of the frontend port.
+tree-sitter = "0.27.2"
+tree-sitter-rust = "0.24.2"
+
 # The gRPC transport family. These are the versions ADR-032 records as observed in
 # the F0.2 compatibility spike, and they are what crates.io resolves today for a
 # caret requirement on them (`cargo search` in F5, log entry L29): tonic /

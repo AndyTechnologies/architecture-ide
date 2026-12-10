@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::indexing_coordinator::{
-        IndexingCoordinator, current_timestamp, new_session_id,
+        IndexingCoordinator, current_timestamp, new_session_id, snapshot_adapter_versions,
     };
     use architecture_domain::IndexingConfig;
     use std::fs;
@@ -246,6 +246,49 @@ mod tests {
         let result = coordinator.retry_session(&fake_id);
 
         assert!(result.is_err());
+    }
+
+    /// The snapshot's adapter axis, pinned (RFC-003 §8.6): the four manifest adapters
+    /// plus the Rust frontend. Registering the frontend pair is what makes its version
+    /// an identity input, so the list is asserted here instead of staying implicit in
+    /// the run that builds it.
+    #[test]
+    fn test_snapshot_adapters_pin_the_rust_frontend_pair() {
+        assert_eq!(
+            snapshot_adapter_versions(),
+            vec![
+                ("cargo".to_string(), "0.1.0".to_string()),
+                ("npm".to_string(), "0.1.0".to_string()),
+                ("pnpm".to_string(), "0.1.0".to_string()),
+                ("typescript".to_string(), "0.1.0".to_string()),
+                ("rust-frontend".to_string(), "0.1.0".to_string()),
+            ]
+        );
+    }
+
+    /// The other half of the same rule: the pair is an identity input, so an inventory
+    /// identified with it and without it is two different `SnapshotId` values.
+    #[test]
+    fn test_frontend_pair_participates_in_the_snapshot_id() {
+        let full = snapshot_adapter_versions();
+        let without: Vec<(String, String)> = full
+            .iter()
+            .filter(|(id, _)| id != "rust-frontend")
+            .cloned()
+            .collect();
+
+        let identify = |adapters: &[(String, String)]| {
+            architecture_ir::identity::snapshot_id(&architecture_ir::identity::SnapshotIdentity {
+                workspace: "workspace:///",
+                files: &[],
+                config_hash: [0u8; 32],
+                analyzer_version: "0.1.0",
+                adapters,
+                schema_version: 1,
+            })
+        };
+
+        assert_ne!(identify(&full), identify(&without));
     }
 
     #[test]

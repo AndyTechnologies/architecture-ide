@@ -128,7 +128,7 @@ content of current `main` `33bb4eb`, byte-identical to the old branch tip
 
 | ID | Severity | Finding | Evidence | Status at revision 3 |
 | --- | --- | --- | --- | --- |
-| H1 | High | Application hard-wires infrastructure at eight call sites, so "application over contracts" is not true today and cannot be tested against a second backend. | `application/mod.rs:28, 40, 44, 68, 69, 245, 259, 263` | **Resolved** in F4 (log entry L27): the crate declares domain alone (`crates/architecture-application/Cargo.toml:7-12@sha256:1f54876fa9591876`) and holds `Arc<dyn Trait>` ports (`application.rs:28-39`). |
+| H1 | High | Application hard-wires infrastructure at eight call sites, so "application over contracts" is not true today and cannot be tested against a second backend. | `application/mod.rs:28, 40, 44, 68, 69, 245, 259, 263` | **Resolved** in F4 (log entry L27): the crate declares domain alone (`crates/architecture-application/Cargo.toml:7-12@sha256:2dc3137a85929aa7`) and holds `Arc<dyn Trait>` ports (`application.rs:28-39`). |
 | H2 | High | Infrastructure imports Tauri, so the core depends on the desktop shell. | `infrastructure/mod.rs:1753, 1772`; `commands/mod.rs:8` | **Resolved** in slice 1.5 (log entry L21): no Tauri type exists under `crates/`, and the only mention in the transport is an allowlist string (`server/settings.rs:332`). |
 | H3 | Critical | One 2 116-line infrastructure file with eight `use super::*` glob imports; modules cannot be compiled or reviewed in isolation. | `infrastructure/mod.rs:20, 60, 198, 217, 324, 408, 863, 1824` | **Resolved** in slice 1.4 (log entry L19): nine module files plus `error.rs`, explicit imports, no module-level glob. |
 | H4 | High | 22 lock unwraps: 17 in infrastructure (1379, 1398, 1406, 1413, 1420, 1436, 1437, 1443, 1453, 1463, 1479, 1493, 1682, 1699, 1715, 1778, 1792) and 5 in application (77, 99, 107, 113, 122). Poisoning panics with `panic = "abort"`. | as listed | **Open**, with new numbers: 20 production lock unwraps (12 in `indexing_coordinator.rs`, 6 in `session_bus.rs`, 2 in `application.rs`) plus 27 in the application test fake. D5 was not executed; F11 still owns it. |
@@ -768,7 +768,7 @@ mapped "unknown workspace/session/handle" wholesale to `NOT_FOUND`. That is true
 identifier answers **`INTERNAL`** with `error-code: internal` and the constant message
 `internal error`. It is deliberate. The application's cancel forwards the coordinator's
 failure through the port as a `PortError`
-(`crates/architecture-infrastructure/src/indexing_coordinator.rs:353-359@sha256:482052fac61e0a18` →
+(`crates/architecture-infrastructure/src/indexing_coordinator.rs:353-359@sha256:a6c48126899ccb9e` →
 `ApplicationError::Port`), and the transport may not parse an adapter message to recover
 a `NOT_FOUND`. The alternative — pre-checking that the session exists and then
 cancelling — would introduce a read-then-cancel race in which a session removed between
