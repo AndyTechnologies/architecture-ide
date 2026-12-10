@@ -1,0 +1,9 @@
+# malformed.rs | app::malformed | packages: -
+parse: partial 41..43 | rust-frontend 0.1.0
+declares rel:declares:app::malformed|app::malformed::broken
+declares rel:declares:app::malformed|app::malformed::first
+declares rel:declares:app::malformed|app::malformed::last
+entity app::malformed
+symbol app::malformed::broken
+symbol app::malformed::first
+symbol app::malformed::last

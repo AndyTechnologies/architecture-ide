@@ -264,3 +264,22 @@ onward as the next one.
   mode of its own evidence records can no longer disagree (`FactError::EvidenceModeMismatch`),
   because §8.1 property 6 gives one classifier per fact. Recorded here because the review
   that found the evidence-merge defect named this as the next one of the same family.
+- **L11** — 2026-12-09, T3 landed. The port is `LanguageFrontend` in
+  `architecture-application::ports` and the implementation is
+  `architecture-infrastructure::language::rust` on `tree-sitter 0.27.2` +
+  `tree-sitter-rust 0.24.2` (workspace pins, per RFC-003 §8.1). The IR edge in
+  `architecture-application` is approved by RFC-002 §7.2's own sentence that the assembler
+  lives in Application; `docs/LAYERS.md` G3/G4 and RFC-002 §7.2/§7.3 carry dated
+  corrections with freshly executed `cargo tree` output, so the documents and the tree
+  stop contradicting. Fixtures live in `crates/architecture-infrastructure/tests/fixtures/rust/`.
+  Measured: 25 application + 150 infrastructure + 6 frontend + 4 precedent tests pass twice
+  unchanged; clippy `-D warnings`, `cargo fmt --all --check` and `check-docs.py` all clean;
+  `cargo tree -p architecture-application --edges normal` shows no parser. Consequences
+  recorded rather than hidden: the snapshot adapter axis gains `("rust-frontend","0.1.0")`,
+  so every subsequent `SnapshotId` changes while fact ids do not (§8.6), and two tests make
+  that visible. Gaps named for the next slice: a `Fact` still carries no symbol kind, so
+  `SymbolId` cannot distinguish a struct from a function of the same name; two `use` lines
+  of one module importing the same package collapse onto one relation key, so `rust:glob`
+  is not yet trustworthy; and RFC-002 §8.1 says `FactSet` carries `parses` while the IR
+  does not have the field, because `DR-LF-02` is still a request.
+
