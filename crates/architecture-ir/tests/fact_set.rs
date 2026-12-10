@@ -6,15 +6,22 @@
 //! all (RFC-002 §8.12 invariant 2, FR-IR-017).
 //!
 //! The fixture is deliberately hostile to insertion order: its three facts are
-//! inserted in an order that is **not** their id order, and every attribute map —
-//! including the nested one — is inserted in an order that is not its key order.
-//! An implementation that let insertion order (or a `HashMap`) reach the bytes
-//! would fail `equal_fact_sets_encode_to_identical_bytes` and the pinned hash.
+//! inserted in an order that is **not** their id order, every attribute map —
+//! including the nested one — is inserted in an order that is not its key order, and
+//! every evidence set (§8.4) is filled in an order that is not its record order. An
+//! implementation that let insertion order (or a `HashMap`) reach the bytes would
+//! fail `equal_fact_sets_encode_to_identical_bytes` and the pinned hash.
+//!
+//! The pinned digest, the pinned byte count and the golden document are
+//! **regenerated** from the implementation and never edited by hand: the
+//! `#[ignore]`d `regenerate_golden_document` test at the end of this file prints all
+//! three.
 
 use architecture_ir::attribute::{AttributeMap, AttributeValue, FiniteFloat};
 use architecture_ir::canonical::CanonicalEncode;
+use architecture_ir::evidence::{Evidence, EvidenceKind, EvidenceLocation, Producer, RuleRef};
 use architecture_ir::fact::{
-    Fact, FactClass, FactId, FactMode, FactScope, FactSet, IR_SCHEMA_VERSION,
+    Fact, FactClass, FactError, FactId, FactMode, FactScope, FactSet, IR_SCHEMA_VERSION,
 };
 use architecture_ir::identity::Digest;
 
@@ -28,6 +35,27 @@ struct FixtureFact {
     subject_key: &'static str,
     mode: FactMode,
     attributes: Vec<(&'static str, AttributeValue)>,
+    evidence: Vec<FixtureEvidence>,
+}
+
+/// One fixture evidence record (§8.4), declared field by field so the builder below
+/// has nothing to invent.
+///
+/// Each fact's records are declared in their eventual set order, which is what makes
+/// the reversed builder hostile: a `BTreeSet` orders by content, so filling it in
+/// reverse must not move a byte.
+#[derive(Clone)]
+struct FixtureEvidence {
+    kind: EvidenceKind,
+    path: &'static str,
+    start: (u32, u32),
+    end: (u32, u32),
+    producer_id: &'static str,
+    producer_version: &'static str,
+    mode: FactMode,
+    content_byte: u8,
+    rule: Option<(&'static str, &'static str)>,
+    inputs: &'static [u8],
 }
 
 /// The three facts of the fixture, in the order they are *declared* here — which is
@@ -52,6 +80,32 @@ fn fixture_facts() -> Vec<FixtureFact> {
                 ),
                 ("rust:visibility", AttributeValue::from("public")),
             ],
+            evidence: vec![
+                FixtureEvidence {
+                    kind: EvidenceKind::Syntax,
+                    path: "crates/architecture-ir/src/lib.rs",
+                    start: (0, 0),
+                    end: (3, 0),
+                    producer_id: "ts-frontend",
+                    producer_version: "1.0.0",
+                    mode: FactMode::Extracted,
+                    content_byte: 0xa1,
+                    rule: None,
+                    inputs: &[],
+                },
+                FixtureEvidence {
+                    kind: EvidenceKind::Manifest,
+                    path: "Cargo.toml",
+                    start: (0, 0),
+                    end: (1, 12),
+                    producer_id: "cargo-manifest-reader",
+                    producer_version: "1.2.0",
+                    mode: FactMode::Extracted,
+                    content_byte: 0xa2,
+                    rule: None,
+                    inputs: &[],
+                },
+            ],
         },
         FixtureFact {
             id_byte: 0x01,
@@ -70,6 +124,32 @@ fn fixture_facts() -> Vec<FixtureFact> {
                 ),
                 ("cargo:kind", AttributeValue::from("normal")),
             ],
+            evidence: vec![
+                FixtureEvidence {
+                    kind: EvidenceKind::Manifest,
+                    path: "Cargo.toml",
+                    start: (2, 0),
+                    end: (2, 20),
+                    producer_id: "cargo-manifest-reader",
+                    producer_version: "1.2.0",
+                    mode: FactMode::Declared,
+                    content_byte: 0xb1,
+                    rule: None,
+                    inputs: &[],
+                },
+                FixtureEvidence {
+                    kind: EvidenceKind::Manifest,
+                    path: "workspace/Cargo.toml",
+                    start: (0, 0),
+                    end: (0, 9),
+                    producer_id: "cargo-manifest-reader",
+                    producer_version: "1.2.0",
+                    mode: FactMode::Declared,
+                    content_byte: 0xb2,
+                    rule: None,
+                    inputs: &[],
+                },
+            ],
         },
         FixtureFact {
             id_byte: 0x42,
@@ -84,6 +164,21 @@ fn fixture_facts() -> Vec<FixtureFact> {
                     AttributeValue::float(0.5).expect("0.5 is finite"),
                 ),
             ],
+            // A rule-produced record: it carries the rule that justified it and the
+            // facts it read (§8.4), so the encoding's rule flag and input section are
+            // pinned by the golden too.
+            evidence: vec![FixtureEvidence {
+                kind: EvidenceKind::Semantic,
+                path: "crates/architecture-ir/src/lib.rs",
+                start: (12, 4),
+                end: (12, 31),
+                producer_id: "relation-inference",
+                producer_version: "1.0.0",
+                mode: FactMode::Inferred,
+                content_byte: 0xc1,
+                rule: Some(("transitive-imports", "1")),
+                inputs: &[0x01, 0x7f],
+            }],
         },
     ]
 }
@@ -97,22 +192,56 @@ fn attribute_map(pairs: &[(&str, AttributeValue)]) -> AttributeMap {
     map
 }
 
+/// One evidence record, built by inserting its inputs in the order given.
+fn evidence(fixture: &FixtureEvidence) -> Evidence {
+    Evidence::new(
+        fixture.kind,
+        EvidenceLocation::new(
+            fixture.path,
+            fixture.start.0,
+            fixture.start.1,
+            fixture.end.0,
+            fixture.end.1,
+        )
+        .expect("the fixture range is ordered"),
+        Producer::new(fixture.producer_id, fixture.producer_version)
+            .expect("the fixture producer is attributed"),
+        fixture.mode,
+        Digest::from_bytes([fixture.content_byte; 32]),
+        fixture.rule.map(|(id, version)| {
+            RuleRef::new(id, version).expect("the fixture rule is attributed")
+        }),
+        fixture
+            .inputs
+            .iter()
+            .map(|byte| FactId::from_bytes([*byte; 32]))
+            .collect(),
+    )
+    .expect("the fixture evidence satisfies §8.4")
+}
+
 fn fact_id(byte: u8) -> FactId {
     FactId::from_bytes([byte; 32])
 }
 
-fn fact(fixture: &FixtureFact, reversed_attributes: bool) -> Fact {
+/// The fixture fact, with its attributes and its evidence set filled in the order
+/// given in `fixture_facts` — or in reverse when `reversed` is set.
+fn fact(fixture: &FixtureFact, reversed: bool) -> Fact {
     let mut attributes = fixture.attributes.clone();
-    if reversed_attributes {
+    let mut records = fixture.evidence.clone();
+    if reversed {
         attributes.reverse();
+        records.reverse();
     }
-    Fact {
-        class: fixture.class,
-        scope_key: fixture.scope_key.to_string(),
-        subject_key: fixture.subject_key.to_string(),
-        mode: fixture.mode,
-        attributes: attribute_map(&attributes),
-    }
+    Fact::new(
+        fixture.class,
+        fixture.scope_key,
+        fixture.subject_key,
+        fixture.mode,
+        attribute_map(&attributes),
+        records.iter().map(evidence).collect(),
+    )
+    .expect("a fixture fact carries evidence")
 }
 
 fn scope() -> FactScope {
@@ -123,23 +252,25 @@ fn scope() -> FactScope {
 }
 
 /// The same document, built by inserting the facts (0x7f, 0x01, 0x42) and every
-/// attribute map in reverse order.
+/// attribute map and evidence set in reverse order.
 fn fact_set_inserted_unsorted() -> FactSet {
     let mut set = FactSet::new(scope());
     for fixture in &fixture_facts() {
-        set.insert(fact_id(fixture.id_byte), fact(fixture, true));
+        set.insert(fact_id(fixture.id_byte), fact(fixture, true))
+            .expect("a fixture fact carries evidence");
     }
     set
 }
 
 /// The same document, built by inserting the facts in id order and every attribute
-/// map in declaration order.
+/// map and evidence set in declaration order.
 fn fact_set_inserted_sorted() -> FactSet {
     let mut set = FactSet::new(scope());
     let mut fixtures = fixture_facts();
     fixtures.sort_by_key(|fixture| fixture.id_byte);
     for fixture in &fixtures {
-        set.insert(fact_id(fixture.id_byte), fact(fixture, false));
+        set.insert(fact_id(fixture.id_byte), fact(fixture, false))
+            .expect("a fixture fact carries evidence");
     }
     set
 }
@@ -153,6 +284,44 @@ fn fixture_insertion_order_differs_from_fact_id_order() {
     // Inserted as 0x7f, 0x01, 0x42; iterated in id byte order.
     assert_eq!(keys, vec![fact_id(0x01), fact_id(0x42), fact_id(0x7f)]);
     assert_eq!(set.len(), 3);
+}
+
+/// The evidence half of the same hostility: the unsorted builder fills a fact's
+/// evidence set in an order that is not the order the set iterates in (§8.4 orders
+/// records by content), so an implementation that walked insertion order would leak
+/// it into the bytes.
+#[test]
+fn fixture_evidence_insertion_order_differs_from_set_order() {
+    let fixtures = fixture_facts();
+    let entity = fixtures
+        .iter()
+        .find(|fixture| fixture.id_byte == 0x7f)
+        .expect("the fixture holds the entity fact");
+    assert!(
+        entity.evidence.len() > 1,
+        "the hostility needs more than one evidence record"
+    );
+
+    let hostile = fact(entity, true);
+    let recorded = fact(entity, false);
+
+    // Two construction orders, one value: the set is content-ordered, not
+    // insertion-ordered.
+    assert_eq!(hostile, recorded);
+
+    let inserted: Vec<&str> = entity
+        .evidence
+        .iter()
+        .rev()
+        .map(|record| record.producer_id)
+        .collect();
+    let iterated: Vec<&str> = hostile
+        .evidence
+        .iter()
+        .map(|record| record.producer().id())
+        .collect();
+    assert_ne!(inserted, iterated);
+    assert_eq!(hostile.evidence.len(), entity.evidence.len());
 }
 
 /// Same logical content, different construction order: identical bytes and hash.
@@ -169,17 +338,60 @@ fn equal_fact_sets_encode_to_identical_bytes() {
     );
 }
 
+/// §8.1 property 3: a fact carries at least one evidence record, and the envelope
+/// refuses one that carries none. The rejection is total — the document is left
+/// exactly as it was, not partially written.
+#[test]
+fn a_fact_without_evidence_is_rejected_and_leaves_the_set_unchanged() {
+    let mut set = fact_set_inserted_unsorted();
+    let before: Vec<(FactId, Fact)> = set.iter().map(|(id, fact)| (*id, fact.clone())).collect();
+    let before_bytes = set.canonical_bytes();
+
+    let evidence_free = Fact::new(
+        FactClass::Entity,
+        "crates/architecture-ir/src/lib.rs",
+        "crate:architecture_ir",
+        FactMode::Extracted,
+        AttributeMap::new(),
+        Default::default(),
+    );
+    assert_eq!(evidence_free, Err(FactError::MissingEvidence));
+
+    let rejected = set.insert(
+        FactId::from_bytes([0x99; 32]),
+        Fact {
+            class: FactClass::Entity,
+            scope_key: "crates/architecture-ir/src/lib.rs".to_string(),
+            subject_key: "crate:architecture_ir".to_string(),
+            mode: FactMode::Extracted,
+            attributes: AttributeMap::new(),
+            evidence: Default::default(),
+        },
+    );
+    assert_eq!(rejected, Err(FactError::MissingEvidence));
+
+    assert_eq!(set.len(), before.len());
+    assert_eq!(
+        set.iter()
+            .map(|(id, fact)| (*id, fact.clone()))
+            .collect::<Vec<_>>(),
+        before
+    );
+    assert_eq!(set.canonical_bytes(), before_bytes);
+    assert!(set.get(&FactId::from_bytes([0x99; 32])).is_none());
+}
+
 /// The hash of a known `FactSet` is pinned. A mismatch means the canonical
 /// encoding changed: either the layout was edited without a schema-version bump,
 /// or an unordered container leaked into the bytes. The value is the BLAKE3 digest
-/// of the 784 bytes the documented layout produces for this fixture, verified by
+/// of the bytes the documented layout produces for this fixture, verified by
 /// re-deriving the layout from the module documentation instead of from the
 /// implementation.
 #[test]
 fn fact_set_golden_hash_is_pinned() {
     assert_eq!(
         fact_set_inserted_unsorted().canonical_hash().to_hex(),
-        "5a3c135beed49e4713b26d7d6284759a591ab873570b495fdd9ddfec675f2042"
+        "7b60ce88b7d81e274df90b957a796291698701191ede64bad72c218c4dc8e3ba"
     );
 }
 
@@ -192,7 +404,7 @@ fn fact_set_golden_hash_is_pinned() {
 fn golden_document_bytes_are_pinned() {
     let bytes = fact_set_inserted_unsorted().canonical_bytes();
 
-    assert_eq!(bytes.len(), 784);
+    assert_eq!(bytes.len(), 1695);
     assert_eq!(
         hex::encode(&bytes),
         include_str!("fixtures/fact-set.golden.hex").trim()
@@ -201,12 +413,15 @@ fn golden_document_bytes_are_pinned() {
 
 /// The schema version is on the document and is part of the hash input, and so is
 /// the workspace/snapshot scope every fact is inherited from.
+///
+/// §8.6's axis rule: the evidence section is a mandatory part of the document shape,
+/// so it moved the schema version instead of riding along additively.
 #[test]
 fn schema_version_and_scope_participate_in_the_hash() {
     let base = fact_set_inserted_unsorted();
     let base_hash = base.canonical_hash();
 
-    assert_eq!(IR_SCHEMA_VERSION, 1);
+    assert_eq!(IR_SCHEMA_VERSION, 2);
     assert_eq!(base.schema_version, IR_SCHEMA_VERSION);
 
     let bumped = FactSet {
@@ -261,4 +476,31 @@ fn non_finite_floats_are_rejected_at_construction() {
         AttributeValue::float(0.0).unwrap().canonical_bytes(),
         AttributeValue::float(-0.0).unwrap().canonical_bytes()
     );
+}
+
+/// Regeneration helper, **not** a proof: it prints the three pinned values the tests
+/// above assert, so nobody has to bootstrap them by hand. Run it only after a
+/// deliberate change to the documented layout, to the fixture or to the schema
+/// version:
+///
+/// ```text
+/// cargo test -p architecture-ir --test fact_set -- --ignored --nocapture
+/// ```
+///
+/// Then paste the printed digest into `fact_set_golden_hash_is_pinned`, the printed
+/// byte count into `golden_document_bytes_are_pinned`, and the printed hexadecimal
+/// into `tests/fixtures/fact-set.golden.hex`. The golden file is regenerated from the
+/// implementation, never hand-edited: a hand-written file would pin an expectation
+/// instead of the layout the crate actually produces, and the next reader could not
+/// tell which of the two moved.
+#[test]
+#[ignore = "regeneration helper: prints the pinned digest, byte count and golden hex"]
+fn regenerate_golden_document() {
+    let set = fact_set_inserted_unsorted();
+    let bytes = set.canonical_bytes();
+
+    println!("fact-set golden digest: {}", set.canonical_hash().to_hex());
+    println!("fact-set golden bytes: {}", bytes.len());
+    println!("fact-set golden hex:");
+    println!("{}", hex::encode(&bytes));
 }

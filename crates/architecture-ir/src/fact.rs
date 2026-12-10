@@ -6,10 +6,12 @@
 //!
 //! - [`FactSet`] is the document: the schema version, the scope every fact inherits
 //!   and the facts in [`FactId`] order;
-//! - [`Fact`] is the **IR-1 skeleton** of a fact (§11 IR-1, "fact-class types");
+//! - [`Fact`] is a fact of the IR: the class, the two canonical keys, the mode, the
+//!   typed attributes and the evidence that attributes it (§8.4);
 //! - [`FactClass`] and [`FactMode`] are the two classifiers §8.1 requires of every
 //!   fact (properties 1 and 6), with explicit canonical tokens pinned by a test;
-//! - attributes are §8.12's typed metadata, owned by [`crate::attribute`].
+//! - attributes are §8.12's typed metadata, owned by [`crate::attribute`];
+//! - evidence records are §8.4's attribution, owned by [`crate::evidence`].
 //!
 //! # Deliberately absent, with the step that adds each
 //!
@@ -18,7 +20,6 @@
 //!
 //! | Absent | Owner step | Consequence until it lands |
 //! | --- | --- | --- |
-//! | evidence records (§8.4): producer id + version, rule id + version, mode, content hash, input ids | IR-4 | §8.1 property 3 ("attributed") is not enforceable, so a fact in this envelope carries no evidence yet. Adding the field is additive, so it does not bump the schema version (§8.6) |
 //! | the thirteen relation kinds and the extended tier (§8.3) | IR-5 | the kinds are [`crate::relation::RelationKind`]; the relation record and the extended tier are still absent |
 //! | `ResolutionFact` (§8.3 invariant 2) | IR-6 | — |
 //! | derived relations (§8.5) | IR-7 | the envelope holds facts only, which is where derivations must stay |
@@ -35,11 +36,12 @@
 //! formatting are excluded by construction — `class` is the enum, and its
 //! [`FactClass::canonical_token`] is the only spelling that reaches the encoding.
 //!
-//! `mode`, `attributes` and the document's snapshot are **not** identity inputs, which
-//! is §8.7's list read literally: the id names the assertion, so a refinement of the
-//! same subject under the same keys keeps the id, and a fact keeps its id across the
-//! snapshots that re-derive it. §8.3 invariant 1 states the same rule for relations
-//! (FR-IR-016).
+//! `mode`, `attributes` and `evidence` are **not** identity inputs, which is §8.7's
+//! list read literally: the id names the assertion, so a refinement of the same
+//! subject under the same keys keeps the id, a fact keeps its id across the snapshots
+//! that re-derive it, and two producers asserting the same thing share one id and
+//! therefore one fact with two evidence records (§8.4). §8.3 invariant 1 states the
+//! same rule for relations (FR-IR-016).
 //!
 //! Only `FactId` is minted here. The other classes §8.7 lists are derived in the
 //! module that owns their vocabulary, because the fact model cannot mint them without
@@ -76,10 +78,18 @@
 //!     subject_key              length-prefixed UTF-8
 //!     mode                     length-prefixed canonical token
 //!     attributes               attribute map encoding (§8.12)
+//!     evidence                 8-byte count, then per record in set order:
+//!         …                    one `Evidence` record (§8.4: kind, location,
+//!                              producer, mode, content hash, optional rule and
+//!                              input ids), as [`crate::evidence`] encodes it
 //! ```
 //!
-//! Every collection in that layout is a [`BTreeMap`], so the order is the key order
-//! and two equal documents encode to identical bytes (FR-IR-017).
+//! Every collection in that layout is a [`BTreeMap`] or a [`BTreeSet`], so the order
+//! is the key order and two equal documents encode to identical bytes (FR-IR-017).
+//! The encoder stays total: it writes the count of whatever the value holds, and
+//! §8.1 property 3 is enforced before the document is written — [`Fact::new`] rejects
+//! a fact with no evidence and [`FactSet::insert`] rejects one that bypassed it —
+//! never repaired while the document is written.
 //!
 //! # Identity encoding
 //!
@@ -96,21 +106,29 @@
 //! ```
 //!
 //! [`BTreeMap`]: std::collections::BTreeMap
+//! [`BTreeSet`]: std::collections::BTreeSet
 
 use crate::attribute::AttributeMap;
 use crate::canonical::{CanonicalEncode, CanonicalEncoder};
+use crate::evidence::Evidence;
 use crate::identity::{Digest, IDENTITY_SCHEME_VERSION};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Version of the IR document schema (RFC-002 §8.6, "Schema version named,
 /// 2026-12-09").
 ///
-/// It is `1` at ratification and is bumped **only** on an incompatible change to the
-/// fact shape — a removal, a rename or a change of meaning — by the owner of the IR
-/// schema. An additive change does not bump it. A metadata shape change is a
-/// schema-version event inside this axis (§8.12 invariant 4), not a fifth version.
-pub const IR_SCHEMA_VERSION: u32 = 1;
+/// It was `1` at ratification and is `2` from the evidence step (IR-4): the evidence
+/// section is a **mandatory** part of the document layout, so a document written under
+/// `1` and one written under `2` are not the same shape. The owner of the IR schema
+/// decided the bump on 2026-12-09, when nothing persisted a document yet, so one shape
+/// was worth more than byte compatibility with a format nothing had written.
+///
+/// It is bumped **only** on an incompatible change to the fact shape — a removal, a
+/// rename or a change of meaning — by the owner of the IR schema. An additive change
+/// does not bump it. A metadata shape change is a schema-version event inside this
+/// axis (§8.12 invariant 4), not a fifth version.
+pub const IR_SCHEMA_VERSION: u32 = 2;
 
 /// Domain separator of the document encoding.
 ///
@@ -318,20 +336,35 @@ pub fn fact_id(input: &FactIdentity<'_>) -> Digest {
     input.canonical_hash()
 }
 
-/// The IR-1 skeleton of one fact.
+/// Rejected fact construction (§8.1 property 3, §8.4).
 ///
-/// It carries what §8.1's first, second, fourth, fifth and sixth properties need at
-/// this stage — a class, a canonical scope key, a canonical subject key, a mode and
-/// its typed attributes — and it inherits the workspace and the snapshot from the
-/// [`FactSet`] it belongs to (§8.1 property 4, §8.4).
+/// One case and no more: every other field of a [`Fact`] is total — a class, two
+/// strings, a closed mode enum and an ordered attribute map — so the only way to
+/// build a fact that violates the definition is to leave it unattributed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FactError {
+    /// The fact carries no evidence record.
+    #[error("a fact requires at least one evidence record")]
+    MissingEvidence,
+}
+
+/// A fact of the IR (§8.1).
+///
+/// It carries the six properties §8.1 requires: a class (typed), canonical keys from
+/// which [`Fact::id`] derives the identity (identified), at least one evidence record
+/// (attributed, §8.4), the workspace and snapshot inherited from the [`FactSet`] it
+/// belongs to (scoped), recording once and correcting by supersession (immutable) and
+/// a mode (mode-classified).
 ///
 /// `scope_key` and `subject_key` are the canonical keys §8.7 lists as `FactId`'s
 /// inputs: a workspace-relative path or package coordinate for the scope, and the
 /// subject's canonical key. Neither is an absolute path, a line number or an address,
 /// which §8.7 prohibits as identity inputs.
 ///
-/// Evidence (§8.4) is **not** here yet; see the module documentation for the step that
-/// adds it.
+/// Build it with [`Fact::new`], which enforces §8.1 property 3. The fields are public
+/// and the struct literal still compiles, which is deliberate — a reader or a decoder
+/// has to be able to write a fact it has already validated — but a producer takes
+/// `new` unless it has a reason it can state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fact {
     /// The class this fact belongs to.
@@ -344,9 +377,41 @@ pub struct Fact {
     pub mode: FactMode,
     /// Typed, key-ordered attributes (§8.12).
     pub attributes: AttributeMap,
+    /// The evidence records that attribute this fact (§8.4).
+    ///
+    /// A set and not a list: evidence is additive and never replaced, so two
+    /// frontends asserting the same thing produce one fact with two records, and the
+    /// content order keeps the bytes independent of which producer ran first.
+    pub evidence: BTreeSet<Evidence>,
 }
 
 impl Fact {
+    /// Build a fact, rejecting one that carries no evidence (§8.1 property 3).
+    ///
+    /// This is the documented construction path: a fact is *attributed* or it is not a
+    /// fact, and §8.4 requires at least one record. Nothing else is validated here,
+    /// because nothing else can be wrong: the class and the mode are closed enums,
+    /// the attribute map is already finite-and-ordered, and each [`Evidence`] enforced
+    /// its own rules when it was built.
+    pub fn new(
+        class: FactClass,
+        scope_key: impl Into<String>,
+        subject_key: impl Into<String>,
+        mode: FactMode,
+        attributes: AttributeMap,
+        evidence: BTreeSet<Evidence>,
+    ) -> Result<Self, FactError> {
+        require_evidence(&evidence)?;
+        Ok(Self {
+            class,
+            scope_key: scope_key.into(),
+            subject_key: subject_key.into(),
+            mode,
+            attributes,
+            evidence,
+        })
+    }
+
     /// This fact's identity inputs, scoped to `workspace` (§8.7).
     ///
     /// The workspace is a parameter and not a field because a fact inherits it from
@@ -363,13 +428,21 @@ impl Fact {
 
     /// This fact's id, derived from its content under `workspace` (§8.7).
     ///
-    /// `mode` and `attributes` do not participate, so a fact that only refines how
-    /// the same assertion was produced or what metadata it carries keeps the id of
-    /// the assertion.
+    /// `mode`, `attributes` and `evidence` do not participate, so a fact that only
+    /// refines how the same assertion was produced, what metadata it carries or who
+    /// else asserts it keeps the id of the assertion.
     #[must_use]
     pub fn id(&self, workspace: &str) -> FactId {
         FactId::from(fact_id(&self.identity(workspace)))
     }
+}
+
+/// §8.1 property 3, in one place for both construction paths.
+fn require_evidence(evidence: &BTreeSet<Evidence>) -> Result<(), FactError> {
+    if evidence.is_empty() {
+        return Err(FactError::MissingEvidence);
+    }
+    Ok(())
 }
 
 impl CanonicalEncode for Fact {
@@ -379,6 +452,10 @@ impl CanonicalEncode for Fact {
         encoder.push_str(&self.subject_key);
         self.mode.encode_canonical(encoder);
         self.attributes.encode_canonical(encoder);
+        encoder.push_len(self.evidence.len());
+        for record in &self.evidence {
+            record.encode_canonical(encoder);
+        }
     }
 }
 
@@ -417,8 +494,14 @@ impl FactSet {
     /// Recording the same fact twice yields one identical record (FR-IR-001); a
     /// correction is a new fact plus a supersession record (M7), never an edit of a
     /// recorded one.
-    pub fn insert(&mut self, id: FactId, fact: Fact) -> Option<Fact> {
-        self.facts.insert(id, fact)
+    ///
+    /// §8.1 property 3 is enforced here as well as in [`Fact::new`], because the
+    /// fields are public and a struct literal can bypass the constructor: a fact with
+    /// no evidence is rejected, and the rejection is total — the document is left
+    /// exactly as it was, not half-written.
+    pub fn insert(&mut self, id: FactId, fact: Fact) -> Result<Option<Fact>, FactError> {
+        require_evidence(&fact.evidence)?;
+        Ok(self.facts.insert(id, fact))
     }
 
     /// The fact recorded under `id`, if any.
@@ -509,7 +592,52 @@ mod tests {
         assert_eq!(tokens, vec!["extracted", "declared", "inferred", "derived"]);
     }
 
-    /// A new document starts at the ratified schema version and with no facts, and the
+    /// One evidence record, enough for §8.1 property 3 and nothing more.
+    fn evidence() -> Evidence {
+        Evidence::new(
+            crate::evidence::EvidenceKind::Syntax,
+            crate::evidence::EvidenceLocation::new("scope", 0, 0, 1, 0).expect("ordered range"),
+            crate::evidence::Producer::new("unit-test", "1").expect("attributed producer"),
+            FactMode::Extracted,
+            Digest::from_bytes([0x22; 32]),
+            None,
+            BTreeSet::new(),
+        )
+        .expect("extracted evidence is legal")
+    }
+
+    /// §8.1 property 3: a fact with no evidence is not a fact, and the constructor is
+    /// where that is refused. The evidence set is kept as given, so the eventual set
+    /// order is the only order the document can see.
+    #[test]
+    fn fact_new_requires_evidence() {
+        assert_eq!(
+            Fact::new(
+                FactClass::Entity,
+                "scope",
+                "subject",
+                FactMode::Extracted,
+                AttributeMap::new(),
+                BTreeSet::new(),
+            ),
+            Err(FactError::MissingEvidence)
+        );
+
+        let fact = Fact::new(
+            FactClass::Entity,
+            "scope",
+            "subject",
+            FactMode::Extracted,
+            AttributeMap::new(),
+            BTreeSet::from([evidence()]),
+        )
+        .expect("a fact with evidence is legal");
+        assert_eq!(fact.evidence.len(), 1);
+        assert_eq!(fact.scope_key, "scope");
+        assert_eq!(fact.subject_key, "subject");
+    }
+
+    /// A new document starts at the current schema version and with no facts, and the
     /// id orders by its bytes rather than by insertion.
     #[test]
     fn new_fact_set_is_versioned_and_ordered_by_id() {
@@ -529,8 +657,10 @@ mod tests {
                     subject_key: "subject".to_string(),
                     mode: FactMode::Extracted,
                     attributes: AttributeMap::new(),
+                    evidence: BTreeSet::from([evidence()]),
                 },
-            );
+            )
+            .expect("the fact carries evidence");
         }
 
         assert_eq!(set.len(), 3);
@@ -550,6 +680,7 @@ mod tests {
             subject_key: "subject".to_string(),
             mode: FactMode::Extracted,
             attributes: AttributeMap::new(),
+            evidence: BTreeSet::from([evidence()]),
         };
         let base_bytes = base.canonical_bytes();
 
@@ -577,10 +708,30 @@ mod tests {
                 )]),
                 ..base.clone()
             },
+            Fact {
+                evidence: BTreeSet::from([evidence(), second_evidence()]),
+                ..base.clone()
+            },
         ];
 
         for variant in &variants {
             assert_ne!(base_bytes, variant.canonical_bytes());
         }
+    }
+
+    /// A second, different record: the evidence set is part of the document, so a fact
+    /// with one more producer's agreement is a different value and different bytes.
+    fn second_evidence() -> Evidence {
+        Evidence::new(
+            crate::evidence::EvidenceKind::Manifest,
+            crate::evidence::EvidenceLocation::new("Cargo.toml", 0, 0, 0, 4)
+                .expect("ordered range"),
+            crate::evidence::Producer::new("manifest-reader", "1").expect("attributed producer"),
+            FactMode::Declared,
+            Digest::from_bytes([0x33; 32]),
+            None,
+            BTreeSet::new(),
+        )
+        .expect("declared evidence is legal")
     }
 }
