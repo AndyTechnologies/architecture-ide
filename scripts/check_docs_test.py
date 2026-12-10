@@ -9,6 +9,7 @@ effects: exit code, the exact discrepancy text, and that a failing run leaves th
 tree untouched.  The temporary directory is removed in teardown.
 """
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -41,6 +42,15 @@ def register_text(*rows, convention=CONVENTION):
     if convention:
         body += ["", convention]
     return "\n".join(body) + "\n"
+
+
+def digest(text):
+    """sha256 of the expected content, 16 hex characters (issue #82).
+
+    Deliberately does not normalise: a test that wants trailing whitespace ignored
+    writes the stripped content here and the whitespace into the fixture file.
+    """
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def adr_text(status, banner=None):
@@ -249,6 +259,26 @@ class GateTest(unittest.TestCase):
 
     MARKER = "<!-- check-docs: intentional-dead-citation -->"
 
+    def test_c3_marker_does_not_cover_a_content_mismatch(self):
+        # The marker means "the target does not exist on purpose"; a hash means "the
+        # target exists and must say this".  A changed line is a defect to fix, so the
+        # marker cannot silence it.
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\nTWO\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:2@sha256:{digest('two')}`. {self.MARKER}\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("the cited content changed", result.stdout)
+        self.assertIn(
+            "the deliberate-quotation marker is refused because the cited file exists",
+            result.stdout,
+        )
+        self.assertNotIn("marked C3:", result.stdout)
+
     def test_c3_marker_allows_a_quotation_of_a_path_that_is_not_in_the_tree(self):
         self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
         self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
@@ -331,6 +361,279 @@ class GateTest(unittest.TestCase):
             "the deliberate-quotation marker is refused because the cited file exists; "
             "a wrong line number in a live file is a defect to fix, not a quotation to keep",
             result.stdout,
+        )
+
+    # -- C3: the content hash (issue #82, S1-S5, S7) ---------------------------
+
+    def test_c3_hash_matching_the_line_content_passes(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:2@sha256:{digest('two')}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("1 with a content hash verified", result.stdout)
+
+    def test_c3_hash_mismatch_names_expected_found_and_the_line_as_it_reads_now(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        # The citation expects "two"; the line now says something else, and exists.
+        declared = digest("two")
+        self.write("crates/demo/src/lib.rs", "one\nTWO\nthree\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:2@sha256:{declared}`.\n",
+        )
+        before = self.snapshot()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        out = result.stdout
+        self.assertIn("finding C3: docs/CURRENT.md:1", out)
+        self.assertIn(f"expected sha256 {declared}", out)
+        self.assertIn(f"found sha256 {digest('TWO')}", out)
+        self.assertIn('the line now reads "TWO"', out)
+        self.assertIn(f"citation: `crates/demo/src/lib.rs:2@sha256:{declared}`", out)
+        self.assertNotIn("does not exist", out)
+        self.assertNoWrites(before)
+
+    def test_c3_hash_on_a_line_that_does_not_exist_is_a_dead_citation(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:9@sha256:{digest('three')}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            "the document cites a line that does not exist; the file has 2 line(s); "
+            "citation: `crates/demo/src/lib.rs:9@sha256:" + digest("three") + "`",
+            result.stdout,
+        )
+        self.assertNotIn("content changed", result.stdout)
+
+    def test_c3_a_citation_without_a_hash_still_passes_and_is_not_a_finding(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
+        self.write(
+            "docs/CURRENT.md",
+            "See `crates/demo/src/lib.rs:2` and `crates/demo/src/lib.rs:3`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("\nfinding ", "\n" + result.stdout)
+        self.assertIn("0 with a content hash verified", result.stdout)
+        self.assertIn("2 carrying no hash yet", result.stdout)
+        self.assertIn("0 too large to pin", result.stdout)
+
+    def test_c3_hash_ignores_trailing_whitespace_only(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo   \t\nthree\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:2@sha256:{digest('two')}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_c3_a_reformat_counts_as_a_change(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        # One space became two: trailing whitespace is ignored, nothing else is.
+        self.write("crates/demo/src/lib.rs", "a  b\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:1@sha256:{digest('a b')}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('the line now reads "a  b"', result.stdout)
+
+    def test_c3_a_malformed_hash_is_a_shape_error_not_silently_ignored(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\n")
+        self.write(
+            "docs/CURRENT.md",
+            "See `crates/demo/src/lib.rs:1@sha256:deadbeef` and "
+            "`crates/demo/src/lib.rs:1@sha256:notahexadecimalhash` and "
+            "`crates/demo/src/lib.rs:1@sha256:`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        out = result.stdout
+        self.assertIn("finding C3: docs/CURRENT.md:1", out)
+        self.assertEqual(out.count("is not 16 lowercase hex characters"), 3, out)
+        self.assertIn('found "deadbeef"', out)
+        self.assertIn('found "notahexadecimalhash"', out)
+        self.assertIn('found ""', out)
+        self.assertNotIn("content changed", out)
+        self.assertNotIn("does not exist", out)
+
+    def test_c3_hash_of_a_multi_line_citation_covers_the_block(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\nfour\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:2,4@sha256:{digest('two\nfour')}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_c3_hash_of_a_multi_line_citation_fails_when_one_line_changes(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\nFOUR\n")
+        declared = digest("two\nfour")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:2,4@sha256:{declared}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"expected sha256 {declared}", result.stdout)
+        self.assertIn(f"found sha256 {digest('two\nFOUR')}", result.stdout)
+        self.assertIn('the lines now read "two" / "FOUR"', result.stdout)
+
+    # -- C3: the size threshold (a region is not a content anchor) -------------
+
+    def lines(self, count):
+        return "".join(f"line {number}\n" for number in range(1, count + 1))
+
+    def test_c3_a_range_of_nine_lines_is_not_emitted_and_is_counted_as_too_large(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", self.lines(12))
+        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:1-9`.\n")
+        emitted = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+        self.assertEqual(emitted.stdout, "", "a range above the threshold must not be emitted")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("0 carrying no hash yet", result.stdout)
+        self.assertIn("1 too large to pin", result.stdout)
+        self.assertIn("1 citation(s) in 1 file(s)", result.stdout)
+        self.assertIn("docs/CURRENT.md: 1", result.stdout)
+        self.assertIn("a region rather than a content anchor, so not pinned and not emitted",
+                      result.stdout)
+
+    def test_c3_a_range_of_eight_lines_is_emitted_and_survives_verification(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", self.lines(12))
+        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:1-8`.\n")
+        # The hash covers the eight lines themselves, not the range endpoints.
+        expected = digest("\n".join(f"line {number}" for number in range(1, 9)))
+        emitted = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+        self.assertEqual(emitted.stdout, f"crates/demo/src/lib.rs:1-8@sha256:{expected}\n")
+        self.write("docs/CURRENT.md", f"See `{emitted.stdout.strip()}`.\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 with a content hash verified", result.stdout)
+        self.assertIn("0 too large to pin", result.stdout)
+
+    def test_c3_a_single_line_citation_is_not_affected_by_the_threshold(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", self.lines(12))
+        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:9`.\n")
+        emitted = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+        self.assertEqual(emitted.stdout, f"crates/demo/src/lib.rs:9@sha256:{digest('line 9')}\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("0 too large to pin", result.stdout)
+
+    def test_c3_a_hash_on_a_range_too_large_to_pin_is_a_finding(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", self.lines(12))
+        # A hash the gate will never compare must not sit in a document looking verified.
+        declared = digest("\n".join(f"line {number}" for number in range(1, 10)))
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:1-9@sha256:{declared}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("the citation carries a content hash but names 9 lines", result.stdout)
+        self.assertIn(
+            "the gate pins at most 8 lines and will not appear to verify this one",
+            result.stdout,
+        )
+        self.assertIn("0 with a content hash verified", result.stdout)
+        self.assertIn("1 too large to pin", result.stdout)
+
+    # -- C3: the emit mode (issue #82, T1) -------------------------------------
+
+    def test_c3_emit_mode_prints_the_hash_for_a_citation_that_has_none(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
+        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:2`.\n")
+        result = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, f"crates/demo/src/lib.rs:2@sha256:{digest('two')}\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_c3_emit_mode_prints_a_multi_line_citation_as_one_string(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
+        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:1-2`.\n")
+        result = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stdout, f"crates/demo/src/lib.rs:1-2@sha256:{digest('one\ntwo')}\n"
+        )
+
+    def test_c3_the_emitted_hash_is_the_one_the_gate_accepts(self):
+        # The emit mode and the verifier are one code path: what it prints, the gate
+        # accepts.  Applying the emitted string must turn the same tree green.
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\n")
+        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:2`.\n")
+        emitted = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+        self.write("docs/CURRENT.md", f"See `{emitted.stdout.strip()}`.\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 with a content hash verified", result.stdout)
+
+    def test_c3_emit_mode_prints_only_citations_that_carry_no_hash(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"Hashed `crates/demo/src/lib.rs:1@sha256:{digest('one')}` and bare "
+            "`crates/demo/src/lib.rs:2`.\n",
+        )
+        result = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, f"crates/demo/src/lib.rs:2@sha256:{digest('two')}\n")
+
+    def test_c3_emit_mode_does_not_hide_findings_or_change_the_exit_code(self):
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("docs/CURRENT.md", "See `docs/GONE.md:12`.\n")
+        result = self.run_gate("--emit-citation-hashes")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("finding C3: docs/CURRENT.md:1", result.stderr)
+        self.assertIn(
+            "the document cites a file that does not exist; citation: `docs/GONE.md:12`",
+            result.stderr,
         )
 
     # -- options preserved by this change (behaviour tests) --------------------

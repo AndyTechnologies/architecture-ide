@@ -6,6 +6,9 @@ Run:
     python3 scripts/check-docs.py --report-c3    # C1 + C2 enforced, C3 reported only (opt-out)
     python3 scripts/check-docs.py --quiet        # no summary; findings and marked citations only
     python3 scripts/check-docs.py --root DIR     # evaluate a different tree (used by the tests)
+    python3 scripts/check-docs.py --emit-citation-hashes   # print the content hash of
+                                                 # every citation that carries none
+                                                 # yet; diagnostics go to stderr
 
 Exit codes: 0 = no enforced violation, 1 = at least one violation, 2 = the gate could
 not evaluate the tree (a document changed shape; fix the parser, do not relax it).
@@ -50,6 +53,48 @@ What it checks
       is now the default, and a flag that only restated the default would be a second
       way to say the same thing.
 
+      A citation may pin down what it expects to find, in the citation itself:
+          path:line@sha256:<16 hex>
+      The gate hashes the live line and compares.  The hash lives inside the citation
+      and not in a sidecar, so the reader of the sentence sees what the citation
+      expects (issue #82, S3).  Algorithm sha256 from hashlib, 16 hex characters,
+      matching scripts/claims.toml (S4).  Normalisation strips trailing whitespace
+      from the line and NOTHING else, so a reformat counts as a change: that is a
+      decision someone has to make.
+
+      The two failures are separate, and the reader needs to tell them apart (S2):
+        - the line does not exist: a dead citation, what C3 has always reported;
+        - the line exists with different content: the finding prints the expected
+          hash, the hash the line has now, and the line as it reads now, because the
+          reader has to decide whether the sentence or the citation is wrong.
+      A citation that names several lines (`path:12-14,36`) names 12, 13, 14 and 36.
+      Up to 8 lines it is pinned as one block: the hash covers those lines, each
+      normalised, joined by a newline in citation order, and a single-line citation is
+      the one-line case of the same function.  Above 8 lines it is NOT pinned and NOT
+      emitted: a range that large is a region, not a content anchor, and a hash over it
+      would fire on every edit anywhere inside it — and the answer to a tripwire that
+      always fires is to re-pin it mechanically without reading it, which is the
+      appearance of verification and none of it.  A range citation is therefore a
+      weaker claim than a line citation, and the gate says so instead of pretending:
+      the run counts those citations as their own class, with the files they live in,
+      so the number is visible and cannot be mistaken for coverage.  A declared hash on
+      a citation above the threshold is a finding, because the gate cannot verify it and
+      will not appear to.  The citations naming 51 lines or more are candidates to be
+      rewritten into precise citations: a documentation task, not this gate's, and the
+      summary is how they are found.
+      A citation without `@sha256:` behaves exactly as it did before the hash existed:
+      resolving it is enough, and a missing hash is NOT a finding yet.  It becomes one
+      after the backfill (issue #82, S7 and T3), which is why the run prints how many
+      citations still carry no hash.
+
+      `--emit-citation-hashes` prints, one per line on stdout, every citation that
+      resolves and carries no hash, with the hash of what it finds now appended: that
+      is how the backfill is applied, and it is the same function that verifies, so an
+      emitted hash and a checked hash cannot disagree.  It is not a mode that relaxes
+      anything: findings still print (on stderr, so stdout stays a clean patch to
+      apply), the summary is suppressed, and the exit code still reports every finding.
+      A flag that printed and exited 0 would be `--report-c3`, which already exists.
+
 What it does not check (deliberately; extending this gate needs owner approval, issue #44)
 
   Prose claims; a document that declares itself a proposal while other documents cite
@@ -61,6 +106,8 @@ What it does not check (deliberately; extending this gate needs owner approval, 
 """
 
 import argparse
+import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -78,8 +125,18 @@ ADR_ID = re.compile(r"^ADR-(\d+)$")
 STATUS_LINE = re.compile(r"^- \*\*Status:\*\* (\S.*)$")
 DATE_PAREN = re.compile(r"\([^)]*\d{4}-\d{2}-\d{2}[^)]*\)")
 HISTORICAL_BANNER = re.compile(r"^>\s*\*\*(?:partially historical|historical)\b", re.IGNORECASE)
-CITATION = re.compile(r"([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+):(\d+(?:\s*[,-]\s*\d+)*)")
+CITATION = re.compile(
+    r"([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+):(\d+(?:\s*[,-]\s*\d+)*)"
+    r"(?:@sha256:([0-9A-Za-z]*))?"
+)
 MARKER_LINE = re.compile(r"<!--\s*check-docs:\s*intentional-dead-citation\s*-->\s*$")
+
+HASH_PREFIX = "@sha256:"
+HASH_LENGTH = 16
+HASH_SHAPE = re.compile(r"[0-9a-f]{%d}" % HASH_LENGTH)
+# A citation naming more lines than this is a region, not a content anchor, and is not
+# pinned: see the threshold paragraph of the module docstring.
+MAX_PINNED_LINES = 8
 
 BANNER_SCAN_LINES = 40
 SKIP_DIRS = {
@@ -283,20 +340,102 @@ def is_historical(lines):
     return any(HISTORICAL_BANNER.match(line) for line in lines[:BANNER_SCAN_LINES])
 
 
+def content_digest(lines, numbers):
+    """The 16-hex sha256 of the content a citation expects to find.
+
+    The content is the cited lines, each with trailing whitespace stripped and nothing
+    else, joined by a newline in the order the citation names them.  A single-line
+    citation is therefore the plain case: the hash of that one line.  `numbers` is the
+    expanded citation (see parse_line_tokens), never its range endpoints: hashing the
+    endpoints of `1-27` would verify two lines and claim to have verified 27.
+    """
+    content = "\n".join(lines[number - 1].rstrip() for number in numbers)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:HASH_LENGTH]
+
+
+def hash_shape_error(value):
+    """Return why `value` cannot be a content hash, or None when it is one.
+
+    A hash that does not parse must be reported, never dropped: a citation whose hash
+    is silently ignored is a citation that verifies nothing while looking pinned.
+    """
+    if HASH_SHAPE.fullmatch(value):
+        return None
+    return (
+        f"the citation's content hash is not {HASH_LENGTH} lowercase hex characters "
+        f"(sha256), so the gate cannot compare it; found {json.dumps(value, ensure_ascii=False)}"
+    )
+
+
+def describe_contents(contents):
+    """The live content of the cited lines, quoted so spacing and emptiness are visible."""
+    shown = " / ".join(json.dumps(text, ensure_ascii=False) for text in contents)
+    if len(contents) == 1:
+        return f"the line now reads {shown}"
+    return f"the lines now read {shown}"
+
+
 def parse_line_tokens(text):
-    """'3' / '6,431' / '1-27' / '22-29' -> [3] / [6, 431] / [1, 27] / [22, 29]."""
+    """'3' / '6,431' / '1-27' / '22-29,36' -> the lines themselves.
+
+    A range is expanded, not reduced to its endpoints: the number of lines a citation
+    names is what decides whether it is a content anchor or a region, and what the
+    content hash covers.  A descending range ('27-1') keeps its two endpoints, so the
+    out-of-range check still reports a pointer that cannot be followed.
+    """
     numbers = []
     for token in re.split(r"\s*,\s*", text.strip()):
         parts = [part.strip() for part in token.split("-")]
         for part in parts:
             if not part.isdigit():
                 raise ValueError(f"unparseable line reference {token!r}")
-            numbers.append(int(part))
+        if len(parts) == 2 and int(parts[0]) <= int(parts[1]):
+            numbers.extend(range(int(parts[0]), int(parts[1]) + 1))
+        else:
+            numbers.extend(int(part) for part in parts)
     return numbers
 
 
+class CitationReport:
+    """What check_citations found, so main can print it without a seven-field tuple."""
+
+    def __init__(self):
+        self.violations = []
+        self.marked = []  # (document:line, citation) of deliberate quotations
+        self.unhashed = []  # citations that could be pinned and carry no hash yet
+        self.pinned = 0  # hashes compared against the live content
+        self.unpinned_by_document = {}  # document -> citations too large to pin
+        self.resolved = 0
+        self.historical_docs = 0
+        self.ambiguous = 0
+        self.fenced = 0
+
+    def skip_note(self):
+        return (
+            f"{self.historical_docs} historical document(s) not checked (their citations "
+            f"are dead on purpose), {self.ambiguous} ambiguous citation(s) not checked "
+            f"(path does not start at a top-level entry), {self.fenced} citation(s) inside "
+            f"fenced blocks ignored"
+        )
+
+    def unpinned_count(self):
+        return sum(self.unpinned_by_document.values())
+
+    def unpinned_note(self):
+        total = self.unpinned_count()
+        if not total:
+            return "none"
+        by_file = ", ".join(
+            f"{document}: {count}" for document, count in self.unpinned_by_document.items()
+        )
+        return (
+            f"{total} citation(s) in {len(self.unpinned_by_document)} file(s), a region "
+            f"rather than a content anchor, so not pinned and not emitted; by file: {by_file}"
+        )
+
+
 def check_citations(root):
-    """Return (violations, skip note, resolved count, marked citations).
+    """Return a CitationReport for the citations of the current (non-historical) documents.
 
     A line may end with MARKER to record that a dead citation on it is a deliberate
     quotation of a path that is not in this tree.  The marker is deliberately NOT
@@ -307,14 +446,19 @@ def check_citations(root):
     accumulate markers instead of fixing its citations.  Missing files are different:
     there is nothing in the tree to point at, so the line can only be a record of
     something that was never here.
+
+    A citation may also carry `@sha256:<16 hex>`: the hash of the content it expects
+    to find, in the citation itself (issue #82).  The report's `unhashed` list is what
+    `--emit-citation-hashes` prints, so the hash the backfill writes is produced by the
+    same function that verifies it.  A citation above MAX_PINNED_LINES is classified
+    instead of pinned: its hash, if it has one, cannot be verified and is reported.
     """
-    violations, marked, historical_docs, ambiguous, fenced = [], [], 0, 0, 0
+    report = CitationReport()
     top_level = {entry.name for entry in root.iterdir()}
-    checked = 0
     for path, relative in iter_documents(root):
         lines = read_text(path).splitlines()
         if is_historical(lines):
-            historical_docs += 1
+            report.historical_docs += 1
             continue
         in_fence = False
         for index, line in enumerate(lines, 1):
@@ -324,17 +468,19 @@ def check_citations(root):
                 continue
             if in_fence:
                 if CITATION.search(line):
-                    fenced += 1
+                    report.fenced += 1
                 continue
             location = f"{relative}:{index}"
             # (citation, violation, may be marked as a deliberate quotation)
             line_findings = []
             for match in CITATION.finditer(line):
-                target_path, numbers = match.group(1), match.group(2)
+                target_path, numbers, declared = match.group(1), match.group(2), match.group(3)
+                # The citation exactly as the document writes it, hash included: the
+                # reader has to be able to find the text the finding is about.
+                citation = match.group(0)
                 if target_path.split("/")[0] not in top_level:
-                    ambiguous += 1
+                    report.ambiguous += 1
                     continue
-                citation = f"{target_path}:{numbers}"
                 target = root / target_path
                 if not target.is_file():
                     line_findings.append(
@@ -352,9 +498,11 @@ def check_citations(root):
                         )
                     )
                     continue
-                total = len(read_text(target).splitlines())
-                checked += 1
-                out_of_range = [n for n in parse_line_tokens(numbers) if not 1 <= n <= total]
+                target_lines = read_text(target).splitlines()
+                total = len(target_lines)
+                report.resolved += 1
+                referenced = parse_line_tokens(numbers)
+                out_of_range = [number for number in referenced if not 1 <= number <= total]
                 if out_of_range:
                     line_findings.append(
                         (
@@ -371,9 +519,76 @@ def check_citations(root):
                             False,
                         )
                     )
+                    continue
+                if len(referenced) > MAX_PINNED_LINES:
+                    # A region, not an anchor: pinning it would fire on every edit
+                    # anywhere inside it, and a tripwire that always fires is re-pinned
+                    # mechanically without being read.  Counted, never verified, never
+                    # emitted, and a declared hash here is reported rather than dropped.
+                    report.unpinned_by_document[relative] = (
+                        report.unpinned_by_document.get(relative, 0) + 1
+                    )
+                    if declared is not None:
+                        line_findings.append(
+                            (
+                                citation,
+                                Violation(
+                                    "C3",
+                                    location,
+                                    message=(
+                                        f"the citation carries a content hash but names "
+                                        f"{len(referenced)} lines; the gate pins at most "
+                                        f"{MAX_PINNED_LINES} lines and will not appear to "
+                                        f"verify this one; citation: `{citation}`"
+                                    ),
+                                ),
+                                False,
+                            )
+                        )
+                    continue
+                actual = content_digest(target_lines, referenced)
+                if declared is None:
+                    # A missing hash is not a finding yet; it is what the backfill has
+                    # still to apply (issue #82, S7 and T3).
+                    report.unhashed.append(f"{citation}{HASH_PREFIX}{actual}")
+                    continue
+                shape = hash_shape_error(declared)
+                if shape is not None:
+                    line_findings.append(
+                        (
+                            citation,
+                            Violation(
+                                "C3",
+                                location,
+                                message=f"{shape}; citation: `{citation}`",
+                            ),
+                            False,
+                        )
+                    )
+                    continue
+                report.pinned += 1
+                if declared == actual:
+                    continue
+                contents = [target_lines[number - 1].rstrip() for number in referenced]
+                line_findings.append(
+                    (
+                        citation,
+                        Violation(
+                            "C3",
+                            location,
+                            message=(
+                                "the cited content changed; "
+                                f"expected sha256 {declared}, found sha256 {actual}, "
+                                f"{describe_contents(contents)}; "
+                                f"citation: `{citation}`"
+                            ),
+                        ),
+                        False,
+                    )
+                )
             if MARKER_LINE.search(line):
                 if not line_findings:
-                    violations.append(
+                    report.violations.append(
                         Violation(
                             "C3",
                             location,
@@ -387,12 +602,12 @@ def check_citations(root):
                 refused = False
                 for citation, violation, may_be_marked in line_findings:
                     if may_be_marked:
-                        marked.append((location, citation))
+                        report.marked.append((location, citation))
                     else:
-                        violations.append(violation)
+                        report.violations.append(violation)
                         refused = True
                 if refused:
-                    violations.append(
+                    report.violations.append(
                         Violation(
                             "C3",
                             location,
@@ -404,13 +619,10 @@ def check_citations(root):
                         )
                     )
                 continue
-            violations.extend(violation for _citation, violation, _markable in line_findings)
-    skip_note = (
-        f"{historical_docs} historical document(s) not checked (their citations are dead "
-        f"on purpose), {ambiguous} ambiguous citation(s) not checked (path does not start "
-        f"at a top-level entry), {fenced} citation(s) inside fenced blocks ignored"
-    )
-    return violations, skip_note, checked, marked
+            report.violations.extend(
+                violation for _citation, violation, _markable in line_findings
+            )
+    return report
 
 
 def main(argv):
@@ -432,7 +644,21 @@ def main(argv):
         action="store_true",
         help="print no summary; violations and findings are still printed",
     )
+    parser.add_argument(
+        "--emit-citation-hashes",
+        action="store_true",
+        help=(
+            "print, one per line on stdout, every resolved `path:line` citation that "
+            "carries no content hash yet, with the hash of the content it finds now "
+            "appended (@sha256:...); the strings are ready to be applied as the "
+            "backfill. Findings and the summary go to stderr and the exit code is "
+            "unchanged, so this is not a way to ignore a finding"
+        ),
+    )
     args = parser.parse_args(argv)
+
+    # In emit mode stdout carries only citations, so the output can be applied as-is.
+    report = sys.stderr if args.emit_citation_hashes else sys.stdout
 
     root = Path(args.root).resolve()
     try:
@@ -440,42 +666,51 @@ def main(argv):
         files = parse_adr_files(root)
         parity, parity_skip = check_parity(rows, files, boundary, boundary_number)
         integrity = check_integrity(rows, files, boundary_number)
-        citations, citation_skip, citations_checked, marked = check_citations(root)
+        citations = check_citations(root)
     except GateError as error:
         print(f"check-docs: cannot evaluate the tree: {error}", file=sys.stderr)
         return EXIT_STRUCTURAL
 
-    findings = parity + integrity + citations
+    findings = parity + integrity + citations.violations
     for violation in findings:
-        print(f"finding {violation.render()}")
-    for location, citation in marked:
+        print(f"finding {violation.render()}", file=report)
+    for location, citation in citations.marked:
         print(
             f"marked C3: {location}: deliberate quotation of a path that is not in "
-            f"this tree: `{citation}`"
+            f"this tree: `{citation}`",
+            file=report,
         )
+    if args.emit_citation_hashes:
+        for emitted in citations.unhashed:
+            print(emitted)
 
-    enforced = parity + integrity + ([] if args.report_c3 else citations)
+    enforced = parity + integrity + ([] if args.report_c3 else citations.violations)
     c3_mode = "report mode (--report-c3)" if args.report_c3 else "enforced"
 
-    if not args.quiet:
+    if not args.quiet and not args.emit_citation_hashes:
         compared = sum(1 for entry in files.values() if entry[3] >= boundary_number)
         print(f"check-docs: C1 status parity: {compared} ADR file(s) compared, "
               f"{len(parity)} violation(s)")
         print(f"check-docs:   skipped: {parity_skip}")
         print(f"check-docs: C2 register integrity: {len(rows)} row(s), {len(files)} ADR "
               f"file(s), {len(integrity)} violation(s)")
-        print(f"check-docs: C3 citations: {citations_checked} citation(s) resolved, "
-              f"{len(citations)} finding(s), {len(marked)} marked deliberate "
-              f"citation(s), {c3_mode}")
-        print(f"check-docs:   skipped: {citation_skip}")
+        print(f"check-docs: C3 citations: {citations.resolved} citation(s) resolved, "
+              f"{citations.pinned} with a content hash verified, "
+              f"{len(citations.unhashed)} carrying no hash yet, "
+              f"{citations.unpinned_count()} too large to pin, "
+              f"{len(citations.violations)} finding(s), "
+              f"{len(citations.marked)} marked deliberate citation(s), {c3_mode}")
+        print(f"check-docs:   skipped: {citations.skip_note()}")
+        print(f"check-docs:   not pinned (more than {MAX_PINNED_LINES} lines): "
+              f"{citations.unpinned_note()}")
 
     if enforced:
-        print(f"check-docs: {len(enforced)} violation(s); see the findings above")
+        print(f"check-docs: {len(enforced)} violation(s); see the findings above", file=report)
         return EXIT_VIOLATION
-    if citations and args.report_c3:
-        print(f"check-docs: {len(citations)} C3 finding(s) above are not enforced because "
-              f"--report-c3 was passed")
-    if not args.quiet:
+    if citations.violations and args.report_c3:
+        print(f"check-docs: {len(citations.violations)} C3 finding(s) above are not "
+              f"enforced because --report-c3 was passed", file=report)
+    if not args.quiet and not args.emit_citation_hashes:
         print("check-docs: OK")
     return EXIT_OK
 
