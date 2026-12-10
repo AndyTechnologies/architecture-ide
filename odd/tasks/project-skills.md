@@ -58,3 +58,8 @@ L1. «vale, ahora quiero definir un conjunto de skills del proyecto, que tanto y
 L2. Decisiones del 2026-12-10: **siete skills** (no cinco, no tres), **ninguna vendorizada**, **dos agentes**. El criterio que las separa: una skill es conocimiento; un agente es contexto + superficie de herramientas, y sólo se crea cuando hace falta aislamiento o restricción.
 
 L3. **Restricción medida:** los agentes viven en `~/.pi/agent/agents/<nombre>.md` — nivel usuario. Pi no descubre agentes desde el repositorio. Las definiciones se versionan en `.agents/agents/` y se instalan con un paso documentado; sin él, Luis no las recibe.
+L4. **#74 mergeada** (`309ae36`), #72 cerrada. `AGENTS.md` en 34 líneas, siete skills, dos agentes, `check-skills.py` en verde con 17 tests.
+
+L5. **`clean-repo` aplicada, y encontró un hueco en sí misma.** El usuario eligió borrar la rama en las dos partes. Verificado antes de borrar: `git diff` del árbol de la rama contra `main` no mostraba pérdida —los cuatro paths del PR están en `main`, y la única diferencia era `RFC-002`, que es #71— y los cuatro commits no son ancestros porque el merge fue squash.
+
+   **El hueco:** `clean-repo` dice "nunca `-D` para pasar por encima de una negativa que la regla existe para evitar". Con squash merge, `git branch -d` se niega **siempre**, y esa negativa no significa trabajo sin mergear. La skill tiene que distinguir las dos negativas: la que significa commits huérfanos, y la que significa "el historial difiere porque el merge fue squash". Se cierra verificando el árbol, no el historial.
