@@ -65,17 +65,31 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
 
 ## Tasks
 
-- **T1** — Fact substrate in `architecture-ir`: fact classes, entity and symbol kinds,
-  relation kind tokens, evidence record, and the `FactId`/`EntityId`/`SymbolId`/
-  `RelationId` derivations. Spec: S5, S7, S8. Route: worker, surface
-  `crates/architecture-ir/src/`. Commit: _pending_.
-- **T2** — `architecture-parsing` crate: `SourceParser` contract, `ParseResult` over IR
-  facts, TypeScript frontend, fixtures and contract tests. Spec: S1–S5, S7. Commit:
-  _pending_.
-- **T3** — Rust frontend on the same contract without changing it; a contract change is
-  the finding that the design is not language-independent. Spec: S4. Commit: _pending_.
-- **T4** — Indexer passes 1 and 2 over the contract: physical structure, per-file
-  extraction, pending references kept unresolved. Spec: S6. Commit: _pending_.
+- **T1** — Vocabularies and identities in `architecture-ir`: `EntityKind`/`EntityId`/`entity_id`
+  (`entity.rs`), `SymbolKind`/`SymbolId`/`symbol_id` (`symbol.rs`),
+  `RelationKind`/`RelationId`/`relation_id` (`relation.rs`), with every token pinned by a
+  test. Spec: S5, S7, S8. Done: `f628258`, additive — no existing derivation or encoding
+  moved, `cargo test -p architecture-ir` 50 passed, clippy and fmt clean, zero workspace
+  edges.
+- **T2** — Evidence record (§8.4, crate step IR-4): producer id + version, rule id +
+  version, mode, content hash and input ids, and how it rides on `Fact` and on the
+  fact-set encoding. **Decision needed first**: the module docs call the field additive
+  (no schema bump) while the golden document hash in `tests/fact_set.rs` pins the bytes
+  today, so either the encoding gains an optional section or the schema version and the
+  golden fixture move with it. Spec: S5, S7.
+- **T3** — `architecture-parsing` crate: `SourceParser` contract, `ParseResult` over IR
+  facts, TypeScript frontend, fixtures and contract tests. Spec: S1–S5, S7.
+- **T4** — Rust frontend on the same contract without changing it; a contract change is
+  the finding that the design is not language-independent. Spec: S4.
+- **T5** — Indexer passes 1 and 2 over the contract: physical structure, per-file
+  extraction, pending references kept unresolved. Spec: S6.
+
+## Slice boundary
+
+The first slice is 1018 authored lines over two commits (`1e04d3d` the feature document,
+`f628258` T1), past the ~400-line review budget. T1 does not split cleanly by module
+without leaving a half vocabulary, so the delivery shape when publishing is a chained
+PR: this branch as the first slice, T2 onward as the next one.
 
 ## Log
 
@@ -176,3 +190,10 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
   references it is forbidden to resolve (S3). RFC-002 does not say what identifies a
   target that has not been resolved yet. Pending owner decision, recorded on issue #63;
   T1 lands the parts that do not depend on the answer.
+- **L4** — 2026-12-09, correction to the issue's own premise. The issue text and its
+  first comment said `architecture-ir` held only `identity`: that measurement was taken
+  on `docs/how-it-works` (`79e3c0c`), not on `main` (`21164ca`). On `main` the IR already
+  owns the versioned `FactSet`, `FactId`/`fact_id`, `FactClass`, `FactMode`, the
+  canonical encoder and the §8.12 attributes (IR-1, IR-2, #51, #56). T1 was re-scoped
+  accordingly: it adds only the vocabularies and identities the fact envelope cannot
+  mint, which are exactly the rows its own module documentation listed as blocked.
