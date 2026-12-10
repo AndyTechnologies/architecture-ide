@@ -254,6 +254,14 @@ Explicitly **not** facts: derived relations and derived components (§8.5), proj
 
 **It changes no identity and no schema version.** The record is keyed by path and is no term of `FactId`; parse state is already excluded from a snapshot's file entries by the type's own documentation (`crates/architecture-ir/src/identity.rs:189-195`); so changing a parse record changes neither a fact id nor a `SnapshotId`, and RFC-003 §8.7 requires a test asserting both directions. The document schema stays `1`: §8.6's rule is additive ⇒ minor, and only a removal, a rename or a change of meaning bumps the major. It does change the canonical **bytes** of every document, so a decoder that walks the document in order is updated once — today that is the golden-vector tests and nothing else (§11), and no stored document exists to migrate before Phase 7.
 
+**Corrected 2026-12-09 — that sentence measured a document that did not yet carry
+mandatory evidence (issue #63, IR-4).** "The document schema stays `1`" is true of the
+parse section and false as a claim about the document once §8.4's evidence became
+mandatory: that change alters the shape of every fact and raised `IR_SCHEMA_VERSION` to
+`2`. Read the two together and both stay true — the parse section bumps neither the
+schema nor any identity, and §8.6 holds the version the document itself carries. The
+`1 → 2` was produced by the evidence obligation, not by this section.
+
 ### 8.2 Entities, symbols and components (Q2)
 
 | Notion | What it is | Identity inputs | Extensional or derived | Relation to today |
@@ -458,6 +466,22 @@ This is how derived relations stay traceable without duplicating facts: they are
 `ArchitectureGraph.analyzer_version` (`graph.rs:19`) is the ancestor of this tuple and is replaced by it (§8.9), not kept beside it.
 
 **Schema version named, 2026-12-09.** A reader must be able to find the value, so it is stated: the **IR document schema version is `1`** at ratification, beside `CURRENT_SCHEMA_VERSION: u32 = 1` (`graph.rs:33`) and `IDENTITY_SCHEME_VERSION: u8 = 1` (`crates/architecture-ir/src/identity.rs:20`). It is bumped by the owner of the IR schema — the same authority that amends this document — and **only** on an incompatible change to the fact shape: a removal, a rename, or a change of meaning, which is a design change carrying its own amendment and never a refactor. An additive change does not bump it; it is the minor change the axis rule above already defines. This is the script `proto/README.md` §"Field numbering and reservation" applies to the wire — a field number is never reused and never renumbered, so an addition is a new field — and the two are bumped for the same reason: so that a version number can never be used to hide a refactor.
+
+**Raised to `2`, 2026-12-09 (issue #63, IR-4).** The IR document schema version is now
+`2` (`IR_SCHEMA_VERSION`, `crates/architecture-ir/src/fact.rs`). The change is the one
+this section's own rule classifies: §8.4's evidence became **mandatory** for a fact, so
+a `Fact` without an evidence record no longer exists and the document encoding gained
+the evidence section. That is a change of shape, not an addition — a reader of a `1`
+document must be told the difference rather than infer it from a shorter byte stream —
+so it takes a version, and the byte-level golden was regenerated from the implementation
+instead of hand-edited. Hiding it behind "additive" would have been exactly the defect
+the paragraph above forbids.
+
+No migration is owed and none is implied: at the time of the change no production code
+persists or reads an IR document — the assembler is IR-9 and does not exist, and the
+enforcement point is `crates/architecture-ir` alone. The decision, its date and its
+reason therefore live here, in the document that owns the axis, and not only in a pull
+request body that no reader of this RFC will ever see.
 
 **Recorded 2026-12-09 — the snapshot identity is workspace-scoped (RFC-006 §10.2 `Q-2`, decided 2026-12-07).** RFC-006 §10.2 routed this question to RFC-002's owner, and the owner decided it on 2026-12-07: **a snapshot identity is workspace-scoped**, and cross-workspace comparison is done on the **content digest**, which is global, not on the snapshot identity. It is no longer an open question of this RFC; this paragraph is the record, and §8.7's `SnapshotId` row is read subject to it. The reasons are the ones RFC-006 §10.2 gives and they are structural: the snapshot digest covers the full manifest (`SnapshotIdentity.workspace` at `crates/architecture-ir/src/identity.rs:225-244`, hashed first in `snapshot_id` at `:247`), two workspaces resolve the same text against different manifests and therefore produce different facts, and a workspace-independent snapshot identity would let two different fact sets share one identity. Two identities answer two questions and both are needed: the content digest answers *is this the same text?*, and the snapshot identity answers *is this the same fact?*. Consequence for any consumer: a revision stays correct **within** a workspace, and reuse **across** workspaces is delivered by the content digest.
 

@@ -19,12 +19,21 @@
 //! [`fact::FactSet`] envelope, its typed attributes (§8.12) and the canonical byte
 //! encoding the determinism contract compares (FR-IR-017); and, from IR-2, the
 //! derivation of a fact's identity from its own content (§8.7), so a producer can mint
-//! a [`fact::FactId`] instead of being handed 32 bytes. The steps RFC-002 §11
-//! schedules beyond that — the version tuple and `IrDocumentId`, the evidence record,
-//! the relation core, derived relations and the migration bridge — do not exist here,
-//! and each module names the step that adds it.
+//! a [`fact::FactId`] instead of being handed 32 bytes. From issue #63 it also owns
+//! the typed vocabularies and identities the fact classes need — [`entity`],
+//! [`symbol`] and [`relation`] — because §8.7 puts the derivation here and never in
+//! the domain (DR-001). From IR-4 it owns [`evidence`]: the record that attributes a
+//! fact to a producer, a rule, a place in content and the ids it read (§8.4), carried
+//! on [`fact::Fact`] and encoded with the document. The steps RFC-002 §11 schedules
+//! beyond that — the version tuple and `IrDocumentId`, the relation record and the
+//! extended tier, derived relations and the migration bridge — do not exist here, and
+//! each module names the step that adds it.
 
 pub mod attribute;
 pub mod canonical;
+pub mod entity;
+pub mod evidence;
 pub mod fact;
 pub mod identity;
+pub mod relation;
+pub mod symbol;
