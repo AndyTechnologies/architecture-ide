@@ -12,7 +12,7 @@
   (`crates/architecture-transport-grpc/src/middleware/security.rs:85`); CSP is set in
   both strings (`apps/desktop/src-tauri/tauri.conf.json:25,35`); the decode cap is 4 MiB
   and the request timeout 30 s (`settings.rs:32,37`); the endpoint and token travel to the
-  window behind two guards (`apps/desktop/src-tauri/src/bootstrap.rs:30-36,297-330`). The
+  window behind two guards (`apps/desktop/src-tauri/src/bootstrap.rs:32-34,299`). The
   amendments are the rows of "Amendments measured on 2026-12-08" below.
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/f0.2/LOCAL-SERVER-SECURITY.md`,

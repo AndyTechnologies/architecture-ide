@@ -109,11 +109,11 @@ Three more facts sharpen it, and each corrects a premise worth stating precisely
 
 1. **The domain carries the distinction, and nothing produces a graph to apply it to.** The
    five-value `ResolutionStatus` (`Resolved`, `External`, `Unresolved`, `Ambiguous`, `Unsupported`)
-   is at `crates/architecture-domain/src/architecture/edge.rs:87-100`, with three constructors
+   is at `crates/architecture-domain/src/architecture/edge.rs:87-98`, with three constructors
    (`external` `:179`, `unresolved` `:199`, `resolved` `:159`) and three ready-made queries on the
    graph — `unresolved_edges` (`graph.rs:123-128`), `ambiguous_edges` (`:131-136`),
    `external_edges` (`:139-144`). But the indexing coordinator never builds a graph: it holds
-   sessions, tokens, a bus and a thread pool (`crates/architecture-infrastructure/src/indexing_coordinator.rs:245-264`)
+   sessions, tokens, a bus and a thread pool (`crates/architecture-infrastructure/src/indexing_coordinator.rs:247,249,255,257`)
    and mentions no graph at all. The only production-adjacent code that constructs an
    `ArchitectureEdge` is the shared contract suite (`crates/architecture-infrastructure/src/graph/contract_suite.rs:66`).
    `architecture-ir` is identity only — two files, `identity.rs` and `lib.rs`, 808 lines, no fact
@@ -126,7 +126,7 @@ Three more facts sharpen it, and each corrects a premise worth stating precisely
    empty answer that means "not implemented" is worse than an error, because a client cannot
    distinguish it from a clean workspace.
 3. **No service exposes any of it.** The four published files serve workspace lifecycle, four
-   configuration scopes as two RPCs, and indexing sessions with one stream (`proto/README.md:27-38`).
+   configuration scopes as two RPCs, and indexing sessions with one stream (`proto/README.md:27-39`).
    No message in them carries a node, an edge, a location, a resolution status, a file decision or
    a revision a request can name (§5.2).
 
@@ -170,10 +170,10 @@ proposal-level: they fix a shape and a vocabulary, and they are not a `.proto` f
 
 | Id | Scenario | What the engine already holds | Shape proposed on the wire |
 | --- | --- | --- | --- |
-| `S-1` | the graph | `ArchitectureGraph` (`crates/architecture-domain/src/architecture/graph.rs:11-29`), materialised only by `ArchitectureGraphRepository::snapshot` (`crates/architecture-domain/src/architecture/graph_repository.rs:322-331`); node and edge values: `ArchitectureNode` (`node.rs:246-268`), `ArchitectureEdge` (`edge.rs:111-127`) | `GraphService.GetGraph(GetGraphRequest) → GetGraphResponse` carrying `Graph`, `GraphNode`, `GraphEdge` |
+| `S-1` | the graph | `ArchitectureGraph` (`crates/architecture-domain/src/architecture/graph.rs:11-30`), materialised only by `ArchitectureGraphRepository::snapshot` (`crates/architecture-domain/src/architecture/graph_repository.rs:322-331`); node and edge values: `ArchitectureNode` (`node.rs:246-268`), `ArchitectureEdge` (`edge.rs:111-127`) | `GraphService.GetGraph(GetGraphRequest) → GetGraphResponse` carrying `Graph`, `GraphNode`, `GraphEdge` |
 | `S-2` | symbol queries | `NodeKind::Symbol` (`node.rs:22`) plus `name`/`qualified_name` (`node.rs:251-255`); no index by name exists — `nodes_by_kind` is a linear filter (`graph.rs:98-100`) | `FindSymbolsRequest → FindSymbolsResponse`, `SymbolMatch` |
 | `S-3` | position queries | `SourceLocation`, five zero-based fields (`node.rs:145-156`); nodes carry `source_location` (`node.rs:264`), edges carry it too (`edge.rs:120-121`) | `GetElementsAtPositionRequest → GetElementsAtPositionResponse` |
-| `S-4` | analyzer and config versions | `SourceSnapshot.schema_version`, `.analyzer_version`, `.config_hash`, `.adapter_versions` (`crates/architecture-domain/src/architecture/snapshot.rs:104-114`); `ArchitectureGraph.analyzer_version`/`.schema_version` (`graph.rs:16-19`) | `AnalysisVersions` inside every response that answers about a revision |
+| `S-4` | analyzer and config versions | `SourceSnapshot.schema_version`, `.analyzer_version`, `.config_hash`, `.adapter_versions` (`crates/architecture-domain/src/architecture/snapshot.rs:84,86,88,90`); `ArchitectureGraph.analyzer_version`/`.schema_version` (`graph.rs:16-19`) | `AnalysisVersions` inside every response that answers about a revision |
 | `S-5` | per-file admission decision and skip reason | `SnapshotFileEntry.admitted`, `.classification`, `.skip_reason` (`snapshot.rs:31-35`, struct at `:14-36`); `FileClassification`, nine values (`crates/architecture-domain/src/workspace/mod.rs:11-21`) | `FileDecision` |
 | `S-6` | the graph diff | `GraphDiff` — added/removed node ids, added/removed edge ids, changed node ids (`graph_repository.rs:116-131`), produced by `replace_with` (`:312-317`) | `GraphChanges` |
 
@@ -234,7 +234,7 @@ even though one message could answer both.
 ### 4.3 `S-4` — analyzer and config versions
 
 A consumer that caches anything needs to know what produced it. The four axes exist as fields
-(`snapshot.rs:104-114`) and RFC-002 §8.6 makes them the document's version tuple; RFC-002 `G-10`
+(`snapshot.rs:84,86,88,90`) and RFC-002 §8.6 makes them the document's version tuple; RFC-002 `G-10`
 records the gap that today `analyzer_version` exists at graph level (`graph.rs:19`) and adapter
 versions only inside the snapshot identity. `AnalysisVersions` therefore carries exactly RFC-002's
 four axes — `schema_version`, `identity_scheme_version`, extractor set (`adapter_id` + `version`),
@@ -342,7 +342,7 @@ that refusal is `E-1`'s entry in the taxonomy of §6.
 
 **Today: a revision exists in the domain and no request can name it.** `SnapshotId` is a 32-byte
 BLAKE3 digest over the canonical identity inputs — workspace, sorted per-file entries, config hash,
-analyzer version, sorted adapter versions, schema version (`crates/architecture-ir/src/identity.rs:223-274`),
+analyzer version, sorted adapter versions, schema version (`crates/architecture-ir/src/identity.rs:247`),
 and `SourceSnapshot::identity_entries` documents the per-entry projection (`snapshot.rs:159`).
 It already reaches the wire — `IndexingSession.snapshot_id` (`indexing.proto:200-202`),
 `SessionSnapshot.snapshot_id` (`:321-323`), `SessionDelta`, `SessionTerminal` — but **only in
@@ -376,7 +376,7 @@ One paragraph, one rule, and it is the whole point: **every operation carries th
 in the same names, and the typed refusal of §6 lives in the same place in every response.** A
 per-operation spelling of "which state" or "which request" is how a contract with twelve
 operations acquires twelve dialects, and a generated client then has to know the difference. The
-existing contract already follows this discipline for emptiness and presence (`proto/README.md:69-115`);
+existing contract already follows this discipline for emptiness and presence (`proto/README.md:69-75`, `proto/README.md:95-99`);
 the envelope extends it to correlation and state.
 
 ## 6. The error taxonomy
@@ -726,7 +726,7 @@ the code is what a reviewer will read.
   (`crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`,
   legacy is the same shape); and the persistence adapter is scaffolding whose four methods all
   return `AppError::Internal { message: "not implemented - Phase 7" }`
-  (`crates/architecture-infrastructure/src/persistence.rs:1-3, 29-60`).
+  (`crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57`).
 - **So the blocker is retention, and the owner is Phase 7.** "Persistence and incremental indexing"
   (`docs/bible/ROADMAP.md:195`) is exactly the work that turns the existing `verify` into a
   service operation: with a persisted previous result, `VerifySnapshot` answers with
@@ -895,7 +895,7 @@ the owner §7.3 routed the question to.
 1. **The snapshot identity covers the full manifest, and the manifest is a determinism invariant of
    this project.** The digest is taken over the workspace, the sorted per-source entries, the config
    hash, the analyzer version, the sorted adapter versions and the schema version
-   (`crates/architecture-ir/src/identity.rs:223-274`, inputs at `:250-253`). Dropping the workspace
+   (`crates/architecture-ir/src/identity.rs:247`, inputs at `:250-253`). Dropping the workspace
    from those inputs would mean dropping one input that makes a revision a statement about an
    *analysis* (§7.2's "what must stay unchanged").
 2. **The same text in two workspaces resolves against different manifests, and therefore produces
@@ -1079,7 +1079,7 @@ and it reports a refusal as a success with no data. The mitigation is timing, no
 document's position is that it must happen before Phase 5 wires one.
 
 **C-2 — Generated code must be regenerated and committed, and a stale artifact is a silent bug.**
-`crates/architecture-transport-grpc/src/generated.rs:3-11` compiles the four files at build time into
+`crates/architecture-transport-grpc/src/generated.rs:3-10` compiles the four files at build time into
 `OUT_DIR`, and the TypeScript side is generated into `src/lib/grpc/generated/` by `bun run proto:gen`
 (`proto/README.md:6-8, 178-182`). A `.proto` change therefore arrives as two diffs — Rust rebuilds
 implicitly, TypeScript does not — so a slice that forgets the TypeScript regeneration passes its
@@ -1128,9 +1128,9 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 
 | Claim | Evidence |
 | --- | --- |
-| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:198, 203, 215-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs:69`; no other caller |
+| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:214-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs:69`; no other caller |
 | `get_warnings` returns an empty collection instead of failing | `application.rs:226-232` |
-| The domain models resolution but nothing builds a graph | `edge.rs:87-100, 159-211`; `graph.rs:123-144`; `indexing_coordinator.rs:245-264`; `architecture-ir/src/` holds `identity.rs` and `lib.rs` only |
+| The domain models resolution but nothing builds a graph | `edge.rs:87-98, 159, 179, 199`; `graph.rs:123-144`; `indexing_coordinator.rs:245-264`; `architecture-ir/src/` holds `identity.rs` and `lib.rs` only |
 | No graph service is published | `proto/README.md:19-20, 54-58`; `crates/architecture-transport-grpc/src/generated.rs:3-5`; `proto/architecture/v1/` contains four files |
 | No request carries a correlation identifier | search for `request_id`/idempotency across `proto/architecture/v1/` returns only the pagination comment at `proto/architecture/v1/workspace.proto:44` |
 | No request can name a revision | `snapshot_id` appears only at `indexing.proto:202, 323, 341, 367` (all response members) |
@@ -1139,8 +1139,8 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 | `OrphanEndpoint` names edge and missing node, and cannot reach a client | `graph_repository.rs:158-163, 191-196`; `ports.rs:47`; `error.rs:32-34`; `error_mapping.rs:100` |
 | Six error families, 23 variants, 8 emitted codes | §6.3 table; `error_mapping.rs:38-47` |
 | Per-file decisions are computed and not retained | `snapshot.rs:14-36`; `indexing_coordinator.rs:208-242, 536-545, 612-627, 641` |
-| Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-274`; `snapshot.rs:159` |
-| The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`; `crates/architecture-infrastructure/src/persistence.rs:1-3, 29-60`; `crates/architecture-domain/src/architecture/snapshot.rs:178` |
+| Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-204`; `snapshot.rs:159` |
+| The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`; `crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57`; `crates/architecture-domain/src/architecture/snapshot.rs:178` |
 | Zero production gRPC clients | `crates/architecture-transport-grpc/tests/support/mod.rs:776-778`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; `src/lib/tauri/commands.ts:29` |
 
 ## 13. Closing statement
