@@ -33,9 +33,11 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
   lenguaje puede tener sus propias reglas de extracción." / "El parser extrae
   referencias, pero no las resuelve." / "No crear registros de gramáticas ni
   abstracciones adicionales innecesarias."
-- **S4.** Language order, verbatim: "Primera implementación: comenzar con TypeScript,
-  validar el contrato mediante pruebas y posteriormente incorporar Rust para comprobar
-  que el diseño es realmente independiente del lenguaje."
+- **S4.** ~~Language order, verbatim from the request: "Primera implementación: comenzar
+  con TypeScript, validar el contrato mediante pruebas y posteriormente incorporar Rust
+  para comprobar que el diseño es realmente independiente del lenguaje."~~ **Superseded
+  2026-12-09 by RFC-003 (Accepted) and the owner's decision (L7): Rust first, end to end;
+  TypeScript afterwards, and its value is proving the model is language-neutral.**
 - **S5.** Contract fit, verbatim: "los contratos deberán ajustarse a la Canonical IR
   existente en el repositorio." Concretely `docs/rfc/RFC-002-canonical-ir.md` §8:
   fact classes (§8.1), relations (§8.3), evidence (§8.4), identity inputs (§8.7),
@@ -52,14 +54,16 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
   // 3ª pasada: buscar símbolo destino, resolver referencia, registrar relación
   verificarGrafo()
   ```
-- **S7.** Substrate decision, approved by the owner on 2026-12-09, verbatim: "A" /
-  "la qu3nproposes" (crate name) / "y pazos dev es quien lo hace". Frozen by that
-  approval: `EntityFact`, `SymbolFact` and `RelationFact` limited to `Imports`,
-  `Declares` and `References`, the §8.7 identity inputs and the five mandatory §8.4
-  evidence fields are built in `architecture-ir`; the parser crate is
-  `architecture-parsing` in `crates/`, inside Infrastructure; `ResolutionFact`,
-  `AttributeFact`, `Component` and the relations `Composes`, `Creates`, `DelegatesTo`,
-  `Emits`, `SubscribesTo` stay out.
+- **S7.** Substrate decision, from the owner on 2026-12-09: "A" / "la qu3nproposes" /
+  "y pazos dev es quien lo hace", re-framed the same day against RFC-003 (L7). What
+  stands: the entity, symbol and relation vocabularies, the §8.7 identity inputs and the
+  five mandatory §8.4 evidence fields are built in `architecture-ir`.
+  What does not stand, and is corrected here rather than quietly kept: there is **no
+  `architecture-parsing` crate** — RFC-003 §7.2/§8.8 put a parser port in
+  `architecture-application` and the parser in `architecture-infrastructure`, and a new
+  crate would need a layer assignment the RFC refuses; and the relation core is **six**
+  kinds (`Contains`, `Declares`, `Implements`, `Imports`, `Calls`, `Creates`), not three,
+  with `References` and the other six deferred to the extended tier.
 - **S8.** No existing identity moves: `node_id`, `edge_id`, `snapshot_id` and
   `warning_id` keep their inputs, their encoding and their pinned digests, as in #56.
 
@@ -82,15 +86,17 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
   rejecting an empty set before mutating, schema 2, golden regenerated
   (`7b60ce88…`, 1695 bytes) by an ignored helper test. 45 + 6 + 8 tests pass, clippy and
   fmt clean, zero workspace edges. Spec: S5, S7.
-- **T3** — `architecture-parsing` crate: `SourceParser` contract, `ParseResult` over IR
-  facts, TypeScript frontend, fixtures and contract tests. The relation record carries
-  `target: Resolved(FactId) | Pending { written }`, decided by the owner on 2026-12-09,
-  so the parser can emit references it must not resolve; the extension is carried to
-  RFC-002 §8.3 in the same task. Spec: S1–S5, S7.
-- **T4** — Rust frontend on the same contract without changing it; a contract change is
-  the finding that the design is not language-independent. Spec: S4.
+- **T3** — Parser port in `architecture-application`, Tree-sitter implementation in
+  `architecture-infrastructure`, `SourceParser` contract over IR facts, and the Rust
+  frontend with fixtures and contract tests. No new crate (S7). Note that the relation
+  record's `target: Resolved(FactId) | Pending { written }` question was overtaken by
+  RFC-003: `References` is deferred, so the parser emits six core kinds and no pending
+  references at all. Spec: S1, S2, S3, S5, S7.
+- **T4** — TypeScript frontend on the same contract as the neutrality proof; a contract
+  change needed to admit it is the finding that the design is not language-neutral.
+  Spec: S4.
 - **T5** — Indexer passes 1 and 2 over the contract: physical structure, per-file
-  extraction, pending references kept unresolved. Spec: S6.
+  extraction. Resolution stays out of scope. Spec: S6.
 
 ## Slice boundary
 
@@ -216,3 +222,15 @@ onward as the next one.
   empty rule id or version as `EmptyProducerId`/`EmptyProducerVersion`, whose messages
   talk about the producer. Fixed with `EmptyRuleId`/`EmptyRuleVersion` rather than left
   as a misleading error from an inherited type.
+- **L7** — 2026-12-09, owner correction against RFC-003, verbatim from the PR review:
+  "**Lenguaje primero: Rust.** El dueño lo confirmó hoy. TypeScript entra después, y su
+  valor es probar que el modelo es neutral." / "**Sin crate nueva.** El parser va en
+  `architecture-infrastructure` detrás de un puerto en `architecture-application`. Si
+  hace falta una crate, es porque el puerto quedó mal, y eso se discute antes." /
+  "**Los seis kinds**, no tres, y `References` espera al resolver." Consequences recorded
+  in S4 and S7, and the tasks re-scoped: T3 is the port plus the Rust frontend, T4 is
+  TypeScript as the neutrality proof, T5 is the indexer. The base of the original plan,
+  `79e3c0c`, is not an ancestor of `main`: RFC-003 did not exist there.
+- **L8** — 2026-12-09, the schema bump of T2 is registered as a dated amendment to
+  RFC-002 §8.6 instead of living only in the code and in a PR body, because the document
+  is the authority in this repository.
