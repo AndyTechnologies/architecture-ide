@@ -8,15 +8,18 @@
 //! behind a different digest.
 //!
 //! The fixture is deliberately hostile to construction order, as IR-1's
-//! `tests/fact_set.rs` is: the attribute map is built twice in two different orders,
-//! and the two facts must be equal values with equal ids.
+//! `tests/fact_set.rs` is: the attribute map and the evidence set (§8.4) are each
+//! built twice in two different orders, and the two facts must be equal values with
+//! equal ids.
 
 use architecture_ir::attribute::{AttributeMap, AttributeValue};
 use architecture_ir::canonical::CanonicalEncode;
+use architecture_ir::evidence::{Evidence, EvidenceKind, EvidenceLocation, Producer};
 use architecture_ir::fact::{
     Fact, FactClass, FactId, FactIdentity, FactMode, FactScope, FactSet, fact_id,
 };
 use architecture_ir::identity::{Digest, IDENTITY_SCHEME_VERSION};
+use std::collections::BTreeSet;
 
 /// The workspace every fixture fact is scoped to. `FactScope::workspace` is the
 /// "normalized canonical workspace identity" that §8.7's `FactId` row calls
@@ -38,14 +41,15 @@ fn attributes(pairs: &[(&str, AttributeValue)]) -> AttributeMap {
     map
 }
 
-/// The fixture fact, with its attributes inserted in declaration order.
+/// The fixture fact, with its attributes and its evidence set inserted in declaration
+/// order.
 fn base_fact() -> Fact {
-    Fact {
-        class: FactClass::Entity,
-        scope_key: SCOPE_KEY.to_string(),
-        subject_key: SUBJECT_KEY.to_string(),
-        mode: FactMode::Extracted,
-        attributes: attributes(&[
+    Fact::new(
+        FactClass::Entity,
+        SCOPE_KEY,
+        SUBJECT_KEY,
+        FactMode::Extracted,
+        attributes(&[
             ("ir:absent", AttributeValue::Null),
             (
                 "ir:nested",
@@ -56,13 +60,65 @@ fn base_fact() -> Fact {
             ),
             ("rust:visibility", AttributeValue::from("public")),
         ]),
-    }
+        BTreeSet::from([syntax_evidence(), manifest_evidence()]),
+    )
+    .expect("the fixture fact carries evidence")
 }
 
-/// The same fixture fact, with every attribute map inserted in reverse order.
-fn base_fact_attributes_reversed() -> Fact {
-    Fact {
-        attributes: attributes(&[
+/// The evidence read from the syntax tree of the analysed file, which §8.4's set
+/// orders first because its kind sorts first.
+fn syntax_evidence() -> Evidence {
+    Evidence::new(
+        EvidenceKind::Syntax,
+        EvidenceLocation::new(SCOPE_KEY, 0, 0, 3, 0).expect("an ordered range"),
+        Producer::new("ts-frontend", "1.0.0").expect("an attributed producer"),
+        FactMode::Extracted,
+        Digest::from_bytes([0x31; 32]),
+        None,
+        BTreeSet::new(),
+    )
+    .expect("extracted evidence without a rule is legal")
+}
+
+/// A second evidence record of the same fact: evidence is additive, never replaced
+/// (§8.4), and the set orders by content rather than by arrival.
+fn manifest_evidence() -> Evidence {
+    Evidence::new(
+        EvidenceKind::Manifest,
+        EvidenceLocation::new("Cargo.toml", 1, 0, 1, 24).expect("an ordered range"),
+        Producer::new("cargo-manifest-reader", "1.2.0").expect("an attributed producer"),
+        FactMode::Extracted,
+        Digest::from_bytes([0x32; 32]),
+        None,
+        BTreeSet::new(),
+    )
+    .expect("extracted evidence without a rule is legal")
+}
+
+/// A third record, for the proof that evidence is not an identity input: adding one
+/// more producer's agreement leaves the assertion's id alone.
+fn semantic_evidence() -> Evidence {
+    Evidence::new(
+        EvidenceKind::Semantic,
+        EvidenceLocation::new(SCOPE_KEY, 12, 4, 12, 31).expect("an ordered range"),
+        Producer::new("semantic-analyzer", "2.0.0").expect("an attributed producer"),
+        FactMode::Inferred,
+        Digest::from_bytes([0x33; 32]),
+        None,
+        BTreeSet::new(),
+    )
+    .expect("inferred evidence is not constrained by IR-4")
+}
+
+/// The same fixture fact, with every attribute map and the evidence set built in
+/// reverse order.
+fn base_fact_reversed_order() -> Fact {
+    Fact::new(
+        FactClass::Entity,
+        SCOPE_KEY,
+        SUBJECT_KEY,
+        FactMode::Extracted,
+        attributes(&[
             ("rust:visibility", AttributeValue::from("public")),
             (
                 "ir:nested",
@@ -73,8 +129,9 @@ fn base_fact_attributes_reversed() -> Fact {
             ),
             ("ir:absent", AttributeValue::Null),
         ]),
-        ..base_fact()
-    }
+        BTreeSet::from([manifest_evidence(), syntax_evidence()]),
+    )
+    .expect("the fixture fact carries evidence")
 }
 
 /// Same logical fact, different construction order: the same id. The id is a
@@ -83,11 +140,23 @@ fn base_fact_attributes_reversed() -> Fact {
 #[test]
 fn equal_facts_derive_equal_ids_whatever_the_construction_order() {
     let forward = base_fact();
-    let reversed = base_fact_attributes_reversed();
+    let reversed = base_fact_reversed_order();
 
     assert_eq!(forward, reversed);
     assert_eq!(forward.canonical_bytes(), reversed.canonical_bytes());
     assert_eq!(forward.id(WORKSPACE), reversed.id(WORKSPACE));
+
+    // The evidence hostility is real: the reversed builder filled the set in the
+    // opposite order to the one the set iterates in, and both facts carry every
+    // record.
+    assert_eq!(forward.evidence.len(), 2);
+    let inserted_reversed: Vec<&str> = ["cargo-manifest-reader", "ts-frontend"].to_vec();
+    let iterated: Vec<&str> = forward
+        .evidence
+        .iter()
+        .map(|record| record.producer().id())
+        .collect();
+    assert_ne!(inserted_reversed, iterated);
 
     // The fact-level convenience and the explicit input struct are the same
     // derivation, not two.
@@ -161,13 +230,15 @@ fn fact_id_covers_every_identity_input_of_the_spec() {
     );
 }
 
-/// `mode` and `attributes` are **not** identity inputs: §8.7's `FactId` row lists
-/// scheme version, workspace id, fact class, canonical scope key and canonical
-/// subject key, and nothing else. The id names the assertion, so an inference about
-/// the same subject under the same keys keeps the id of the extraction it refines —
-/// the same rule §8.3 invariant 1 states for relations (FR-IR-016).
+/// `mode`, `attributes` and `evidence` are **not** identity inputs: §8.7's `FactId`
+/// row lists scheme version, workspace id, fact class, canonical scope key and
+/// canonical subject key, and nothing else. The id names the assertion, so an
+/// inference about the same subject under the same keys keeps the id of the
+/// extraction it refines — the same rule §8.3 invariant 1 states for relations
+/// (FR-IR-016) — and two producers asserting the same relation share one id with two
+/// evidence records (§8.4) instead of minting two facts.
 #[test]
-fn mode_and_attributes_are_not_identity_inputs() {
+fn mode_attributes_and_evidence_are_not_identity_inputs() {
     let base = base_fact();
     let base_id = base.id(WORKSPACE);
 
@@ -179,11 +250,17 @@ fn mode_and_attributes_are_not_identity_inputs() {
         attributes: attributes(&[("rust:visibility", AttributeValue::from("private"))]),
         ..base_fact()
     };
+    let corroborated = Fact {
+        evidence: BTreeSet::from([syntax_evidence(), manifest_evidence(), semantic_evidence()]),
+        ..base_fact()
+    };
 
     assert_ne!(base, derived);
     assert_ne!(base, attributed);
+    assert_ne!(base.evidence.len(), corroborated.evidence.len());
     assert_eq!(base_id, derived.id(WORKSPACE));
     assert_eq!(base_id, attributed.id(WORKSPACE));
+    assert_eq!(base_id, corroborated.id(WORKSPACE));
 
     // The snapshot is not an identity input either: it scopes the document (§8.1
     // property 4) and the fact keeps its id across snapshots.
@@ -195,8 +272,12 @@ fn mode_and_attributes_are_not_identity_inputs() {
         workspace: WORKSPACE.to_string(),
         snapshot: Digest::from_bytes([0x22; 32]),
     });
-    first.insert(base.id(&first.scope.workspace), base_fact());
-    second.insert(base.id(&second.scope.workspace), base_fact());
+    first
+        .insert(base.id(&first.scope.workspace), base_fact())
+        .expect("the fixture fact carries evidence");
+    second
+        .insert(base.id(&second.scope.workspace), base_fact())
+        .expect("the fixture fact carries evidence");
 
     assert_eq!(first.iter().next(), second.iter().next());
 }
@@ -275,12 +356,12 @@ fn a_derived_fact_id_keys_the_document() {
     let fact = base_fact();
     let id = fact.id(&set.scope.workspace);
 
-    assert_eq!(set.insert(id, fact.clone()), None);
+    assert_eq!(set.insert(id, fact.clone()), Ok(None));
     assert_eq!(set.get(&id), Some(&fact));
     assert_eq!(set.len(), 1);
 
     // Recording the same fact twice yields one identical record (FR-IR-001).
-    assert_eq!(set.insert(id, fact.clone()), Some(fact));
+    assert_eq!(set.insert(id, fact.clone()), Ok(Some(fact)));
     assert_eq!(set.len(), 1);
 
     // The envelope orders by id bytes, not by insertion.
@@ -290,7 +371,8 @@ fn a_derived_fact_id_keys_the_document() {
     };
     let other_id = other.id(&set.scope.workspace);
     assert_ne!(id, other_id);
-    set.insert(other_id, other);
+    set.insert(other_id, other)
+        .expect("the fixture fact carries evidence");
     let ids: Vec<FactId> = set.iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, {
         let mut sorted = vec![id, other_id];
