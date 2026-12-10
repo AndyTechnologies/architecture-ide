@@ -15,6 +15,7 @@
 - **Amended:** 2026-12-06 — domain purity and crate count recorded by DR-004 (`docs/rfc/RFC-002-canonical-ir.md` §7.2 / §14.3; log entry L8 in `odd/tasks/refactor-grpc-and-layering.md`). `architecture-domain` depends on no crate outside itself except `serde` with `derive`, recorded as the single deliberate exception because the domain value objects need a stable canonical encoding and removing it would force every consumer to reimplement it; identity derivation (`NodeId::from_canonical_identity`, `EdgeId::from_parts`, `SnapshotId::from_manifest`, `WarningId::from_content`) is owned by `architecture-ir`, which carries `blake3` and `hex`; `chrono` is replaced by `Timestamp(u64)` epoch milliseconds supplied by the caller, so `Workspace::new()` no longer reads the wall clock. The same decision makes `architecture-ir` a crate of F1, so the split above creates six crates rather than five and `apps/desktop` depends on all six; the crate table rows and every original sentence remain as written. **Corrected 2026-12-08:** the "six crates" half stands and the "depends on all six" half is false. `apps/desktop` declares **five** path dependencies and receives `architecture-ir` only transitively: `cargo tree -p architecture-ide --depth 1 -e normal` lists `architecture-application`, `architecture-domain`, `architecture-infrastructure`, `architecture-models`, `architecture-transport-grpc` (plus `serde`, `serde_json`, `tauri`), and `cargo tree -p architecture-ide -i architecture-ir -e normal` shows the single path `architecture-ir` ← `architecture-infrastructure` ← `architecture-ide`. The host manifest is `apps/desktop/src-tauri/Cargo.toml`, which names no `architecture-ir` entry.
 - **Amended:** 2026-12-06 — domain metadata recorded as a typed closed model by DR-005 (`docs/rfc/RFC-002-canonical-ir.md` §8.12 / §14.3; log entry L9 in `odd/tasks/refactor-grpc-and-layering.md`). Domain metadata is a typed closed model — `MetadataMap` over `BTreeMap<String, MetadataValue>` with a closed value enum (`String`, `Int`, `Float`, `Bool`, `List`, `Nested`, explicit `Null`), finite floats only and a `METADATA_SCHEMA_VERSION` constant — and JSON conversion lives at the `architecture-models` boundary, so `serde_json` is 0 uses inside `architecture-domain` and the `architecture-domain` row above is satisfied by removing uses rather than by forbidding imports. Every original sentence and the crate table remain as written.
 - **Amended:** 2026-12-09 — the `models` half of the `architecture-transport-grpc` row was removed (issue #40, Q1; `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3, amendment of 2026-12-09). No code under `crates/architecture-transport-grpc/src/` ever used `architecture_models` — the one mention was prose in the crate's module doc-comment, whose dependency list was the defect — so the declaration was a false statement in the crate graph. The crate table row stays as written, with the dated note below it.
+- **Amended:** 2026-12-10 — the `models` half of the `architecture-application` row was removed (issue #75; `6763ee6`, 2026-12-07; `docs/rfc/RFC-002-canonical-ir.md` §7.2, amendment of 2026-12-10). No file under `crates/architecture-application/src/` ever named `architecture_models` and the crate has no tests directory, so the declaration was residue F4 left in the manifest rather than an edge the code used; `crates/architecture-application/Cargo.toml:7` declares `architecture-domain` alone. The same note classifies the row's other entry, and does not withdraw it: the `architecture-ir` permission stated below the table is a permission that stands with no measurement yet. The crate table row stays as written, with the dated note below it.
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/RFC-001-refactor-grpc.md`,
   `docs/rfc/f0.2/DEPENDENCY-GRAPH.md`, `docs/rfc/f0.2/ERROR-BOUNDARIES.md`,
@@ -64,6 +65,38 @@ of the consumer the host serves rather than this crate's. The manifest now decla
 — no `architecture-models`, no `architecture-infrastructure`, no `tauri`. The
 `architecture-domain` edge stays permitted, for the reason row 3 of "Divergences
 measured on 2026-12-08" records.
+
+**Amended 2026-12-10 (issue #75): the `models` half of the
+`architecture-application` row is removed, and the `architecture-ir` permission is
+classified rather than changed.** The row above still reads `domain, models`,
+because this repository does not retro-edit an accepted ADR; the two entries are
+corrected by different notes, because they are not the same kind of claim.
+
+**`models` — a permission that was withdrawn.** `architecture-application` declared
+`architecture-models` and never used it: no file under
+`crates/architecture-application/src/` names `architecture_models` or a `models::`
+path, and the crate has no `tests/` directory, so the declaration was residue F4 left
+in the manifest rather than an edge the code exercised. `6763ee6` dropped it on
+2026-12-07 and recorded it as "Residue from F4". The manifest is the authority now:
+`crates/architecture-application/Cargo.toml:7` declares `architecture-domain` alone,
+and `cargo tree -p architecture-application --depth 1 -e normal` lists that one edge.
+The "Accepted" block above measured exactly that on 2026-12-08, so the measurement
+was already in this ADR while the row contradicting it carried no note.
+
+**`architecture-ir` — a permission that stands, with the measurement absent.** The
+paragraph above the table makes `architecture-ir` a leaf consumed by
+`architecture-models`, `architecture-application` and `architecture-infrastructure`,
+so application is permitted the edge; the row above never listed it, and nothing about
+that permission changed. DR-001 option O2's consumer budget still permits it and
+RFC-002 §7.2 assigns the IR → `ArchitectureGraph` assembler to application, but no
+such dependency is declared — `crates/architecture-application/Cargo.toml:7` is the
+crate's only path dependency — and what is missing is IR-9, the assembler step
+itself, not a permission. This is the split RFC-002 §7.2's amendment of 2026-12-10
+records for the same two entries, stated here in the same terms so the two documents
+cannot be read as disagreeing.
+
+The prohibitions the row carries are unchanged: infrastructure, transport, `tauri`,
+`petgraph`, `tonic`, `prost` and `rayon` stay forbidden to `architecture-application`.
 
 Supporting decisions:
 
