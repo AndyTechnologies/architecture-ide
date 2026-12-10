@@ -47,6 +47,26 @@ possible, and the business surface cannot be versioned independently.
    instead of declaring it; a declared edge that the gate can check is better than a
    forwarded type that it cannot. Decision 2 is kept as written above and the
    infrastructure prohibition stands unchanged.
+
+   **Amendment 2026-12-10.** The `models` half of decision 2 is withdrawn, and
+   decision 2 is kept as written above. `architecture-transport-grpc` no longer
+   depends on `architecture-models`: the edge was removed on 2026-12-09 (issue #40,
+   Q1, `e9f7408`) because no file under `crates/architecture-transport-grpc/src/`
+   ever named it and the conversion goes protobuf → domain directly, so the DTOs are
+   the vocabulary of the consumer the host serves rather than this crate's. The
+   manifest declares `architecture-application` and `architecture-domain`
+   (`crates/architecture-transport-grpc/Cargo.toml:7,20`), and
+   `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists those two
+   only. The same removal reached the sentence that follows the edge list:
+   "Application therefore returns `models` types at its boundary" is no longer how
+   that boundary works — F4's `models` edge was dropped on 2026-12-07 in `6763ee6`,
+   so `crates/architecture-application/Cargo.toml:7` declares `architecture-domain`
+   alone and application returns domain value types, which ADR-031's Consequences
+   records since 2026-12-08
+   (`docs/bible/decisions/ADR-031-layered-architecture-and-core-isolation.md`).
+   `architecture-models` stays the host's DTO vocabulary and the `ErrorDto`
+   correction in the table below stands unchanged; the infrastructure and `tauri`
+   prohibitions stand unchanged too.
 3. Services: `WorkspaceService` (`OpenWorkspace`, `CloseWorkspace`,
    `ListWorkspaces`), `ConfigService` (`GetGlobalConfig`, `SaveGlobalConfig`,
    `GetProjectConfig`, `SaveProjectConfig`), `IndexingService` (`StartIndexing`,
@@ -95,7 +115,7 @@ here.
 
 | # | Decision in this ADR | Built | Evidence | Owed |
 | --- | --- | --- | --- | --- |
-| 1 | Decision 2: the transport depends on **application and models only**, never on infrastructure or domain | The crate names `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` and neither `architecture-infrastructure` nor `tauri` | **Closed 2026-12-08.** Decision 2 is amended above rather than rewritten: the transport may also name `architecture-domain` public value types because application's public surface is domain typed, so conversion must name `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36`); the prohibition was aimed at domain internals, a declared edge the gate can check beats a type forwarded through `architecture-models`, and the infrastructure and `tauri` prohibitions stand |
+| 1 | Decision 2: the transport depends on **application and models only**, never on infrastructure or domain | The crate names `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` and neither `architecture-infrastructure` nor `tauri` | **Closed 2026-12-08.** Decision 2 is amended above rather than rewritten: the transport may also name `architecture-domain` public value types because application's public surface is domain typed, so conversion must name `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36`); the prohibition was aimed at domain internals, a declared edge the gate can check beats a type forwarded through `architecture-models`, and the infrastructure and `tauri` prohibitions stand. **Amended 2026-12-10:** the `models` half of the same sentence is a target that changed, not a prohibition that moved — `architecture-models` was removed from this crate's manifest on 2026-12-09 (issue #40, Q1, `e9f7408`) because no file under `src/` named it, and `crates/architecture-transport-grpc/Cargo.toml:7,20` now declares `architecture-application` and `architecture-domain`. This row's "Decision in this ADR" cell keeps decision 2's original wording; decision 2 itself is amended above |
 | 2 | Decision 2: "models exposes a sanitised `ErrorDto`" | No such type; the sanitisation lives in the transport | `grep -rn "ErrorDto" crates/architecture-models/src` prints nothing; `crates/architecture-transport-grpc/src/error_mapping.rs:1-31` (constant messages, allowlisted codes) and `:225` (the table test) | Amendment: sanitisation is implemented at the transport boundary, not as a models DTO |
 | 3 | Decision 3: `ConfigService` with four RPCs — `GetGlobalConfig`, `SaveGlobalConfig`, `GetProjectConfig`, `SaveProjectConfig` | Two RPCs, `GetConfig` and `UpdateConfig`, with the scope in the request | `proto/architecture/v1/config.proto:100,104` and its header (`:3-9`): `ConfigScope` selects global or project, so a new scope is an enum value, not an RPC | Amendment (F6c): the four operations collapse to two plus a `ConfigTarget`; `WorkspaceService` and `IndexingService` match decision 3 method for method (`workspace.proto:29,38,46`; `indexing.proto:29,34,37,44,50,56`) |
 | 4 | Decision 4: `WatchIndexingSession` is **server streaming only** | Server streaming only | `proto/architecture/v1/indexing.proto:56` `returns (stream IndexingEvent)`; no client-streaming or bidirectional RPC exists anywhere in `proto/` | Confirmed, no action |
