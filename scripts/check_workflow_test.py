@@ -72,6 +72,9 @@ EXPECTED_GATES = (
     "python3 scripts/check-docs.py",
     "python3 scripts/check_docs_test.py",
     "python3 scripts/check_docs_coverage_test.py",
+    # The resolution check, by the import it compiles: a version print is not proof
+    # that protoc can do its job, and the run that proved it needs to stay pinned.
+    'import "google/protobuf/struct.proto";',
     # The ten gates of `docs/LAYERS.md` §4, by the distinguishing part of each
     # command. They are copied from the document, so a change here is a change to
     # the document's gate and has to be deliberate.
@@ -327,16 +330,34 @@ def rule_lint_split(workflow):
 
 
 def rule_protoc_where_cargo_builds(workflow):
+    """`protoc` and its well-known type definitions, wherever cargo compiles.
+
+    Two packages, on purpose: Debian/Ubuntu ship the binary in `protobuf-compiler` and
+    the `google/protobuf/*.proto` definitions in `libprotobuf-dev`. Install only the
+    first and protoc runs but resolves nothing, which is the second CI failure.
+    """
     problems = []
+    installers = ("apt-get install", "apt install", "apk add", "dnf install", "brew install")
     for job in workflow.jobs.values():
         runs = [step.run(workflow.lines) for step in job.steps]
         if not any(verb in run for run in runs for verb in CARGO_BUILD_VERBS):
             continue
-        if "protobuf-compiler" not in job.text and "PROTOC" not in job.text:
+        if any("PROTOC" in run for run in runs):
+            continue
+        # Only what an install command actually installs counts: the job's comments
+        # and its own error message name these packages too, and prose is not a package.
+        installed = "\n".join(run for run in runs if any(verb in run for verb in installers))
+        missing = [
+            package
+            for package in ("protobuf-compiler", "libprotobuf-dev")
+            if package not in installed
+        ]
+        if missing:
             problems.append(
                 f"{workflow.name}:`{job.name}` runs a cargo build, test or lint but "
-                f"never installs `protoc`; architecture-transport-grpc needs it in "
-                f"its build script and the first CI run failed exactly there"
+                f"does not install {' or '.join(missing)}; architecture-transport-grpc "
+                f"needs protoc in its build script, and protoc needs the well-known "
+                f"type definitions to resolve the google/protobuf imports"
             )
     return problems
 
@@ -369,7 +390,7 @@ RULES = (
     ("no `if:` on a command", rule_no_conditional_gate),
     ("a timeout on every job", rule_every_job_has_timeout),
     ("the lint split rule", rule_lint_split),
-    ("protoc wherever cargo builds", rule_protoc_where_cargo_builds),
+    ("protoc and its imports wherever cargo builds", rule_protoc_where_cargo_builds),
     ("a toolchain wherever cargo runs", rule_toolchain_where_cargo_runs),
     ("every expected gate still present", rule_expected_gates_present),
 )
@@ -486,10 +507,23 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_cargo_job_without_protoc_is_caught(self):
         path = self.mutated(
-            "install -y --no-install-recommends build-essential protobuf-compiler\n",
-            "install -y --no-install-recommends build-essential\n",
+            "install -y --no-install-recommends \\\n            build-essential protobuf-compiler libprotobuf-dev\n",
+            "install -y --no-install-recommends build-essential libprotobuf-dev\n",
         )
-        self.assert_caught(path, "protoc wherever cargo builds", "protoc", "rust")
+        self.assert_caught(path, "protoc and its imports wherever cargo builds", "protobuf-compiler", "rust")
+
+    def test_a_cargo_job_without_the_well_known_protos_is_caught(self):
+        """The second CI failure: the binary installed, its data absent."""
+        path = self.mutated(
+            "build-essential protobuf-compiler libprotobuf-dev\n",
+            "build-essential protobuf-compiler\n",
+        )
+        self.assert_caught(
+            path,
+            "protoc and its imports wherever cargo builds",
+            "libprotobuf-dev",
+            "rust",
+        )
 
     def test_a_removed_gate_is_caught(self):
         path = self.mutated(

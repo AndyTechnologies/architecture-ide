@@ -42,22 +42,46 @@
 #
 # External tools, and which job installs what. Each of these is assumed by a build
 # script or a gate, and a tool that is assumed rather than installed is a red run.
-# This list exists because the first CI run died on the first one:
+# This list exists because the first two CI runs each died on the first one:
 #
-#   tool                 needed by         installed where
-#   protoc               rust, host        both jobs, `protobuf-compiler`. Required by
-#                                          crates/architecture-transport-grpc/build.rs
-#                                          (ADR-032, RFC-001 R11) and NOT vendored. It is
-#                                          a library build script, so the "fast" job needs
-#                                          it as much as the host does.
-#   cc, as, ld (gcc)     rust, host        both jobs, `build-essential`. blake3 compiles C
-#                                          and x86-64 assembly through cc-rs; the objects
-#                                          are real files under target/debug/build/blake3-*/out.
-#   pkg-config           host              host only (gtk/webkit2gtk -sys crates)
-#   webkit2gtk, gtk      host              host only
-#   cargo, rustc         rust, host, layers  dtolnay/rust-toolchain@1.98.0
-#   bun 1.4.1            frontend          oven-sh/setup-bun@v2
-#   python3              docs              the runner image's python3, stdlib only
+#   tool                 needed by            installed where
+#   protoc               rust, host           both jobs: `protobuf-compiler` (the binary)
+#                                            and `libprotobuf-dev` (its data — see below)
+#   cc, as, ld (gcc)     rust, host           both jobs, `build-essential`
+#   pkg-config           host                 host only
+#   webkit2gtk, gtk      host                 host only, via their `-dev` packages
+#   cargo, rustc         rust, host, layers   dtolnay/rust-toolchain@1.98.0
+#   bun 1.4.1            frontend             oven-sh/setup-bun@v2
+#   python3              docs                 the runner image's python3, stdlib only
+#
+# The second failure taught the difference this table did not have a column for: a tool
+# being installed is not the same as a tool being able to do its job. `protoc` ran, and
+# the build still failed with `google/protobuf/struct.proto: File not found`, because
+# the binary does not carry the well-known type definitions. So, per tool, what it needs
+# beyond the binary:
+#
+#   protoc        The well-known type definitions. Debian/Ubuntu ship them in
+#                 `libprotobuf-dev`, NOT in `protobuf-compiler`, under
+#                 /usr/include/google/protobuf; protoc resolves them from the include
+#                 directory next to its own binary (`<dirname protoc>/../include`, i.e.
+#                 /usr/include for /usr/bin/protoc) or from `-I`. Verified here by
+#                 copying protoc somewhere its ../include is empty: the same two lines
+#                 of error come back verbatim. This repository imports exactly two of
+#                 them, and nothing else from google/protobuf:
+#                   google/protobuf/struct.proto      imported by proto/architecture/v1/common.proto:17
+#                   google/protobuf/timestamp.proto   imported by proto/architecture/v1/indexing.proto:20
+#                                                     and proto/architecture/v1/workspace.proto:19
+#                 Both Rust jobs compile an import of struct.proto in their version
+#                 step, so a missing definition fails the job that owns it, by name,
+#                 instead of a build script three steps later.
+#   cc, as, ld    The C library and its system headers. `build-essential` pulls them;
+#                 a compiler without headers fails in exactly the same shape.
+#   pkg-config    The `.pc` files, which come from the library's own `-dev` package and
+#                 not from pkg-config. `libwebkit2gtk-4.1-dev` and `libgtk-3-dev` are in
+#                 the host list for that reason.
+#   bun           A lockfile that matches package.json; `--frozen-lockfile` turns a
+#                 mismatch into a failure instead of a silent dependency update.
+#   python3       Nothing: every script in scripts/ is standard library only.
 #
 # What the runner image happens to provide is not counted on: gcc is preinstalled on
 # ubuntu-24.04, and it is still installed explicitly, because "it was there" is how a
@@ -128,19 +152,33 @@ jobs:
       #
       # What this job does need, and did not have on the first run: `protoc`, because
       # architecture-transport-grpc is a library whose build script generates its
-      # Rust from proto/, and a C compiler and assembler for blake3. No version pin
-      # on protoc: apt decides. The next step prints what was actually installed, so
-      # a version too old for the generated code fails the build with that version
-      # in the log, and only then is there evidence to pin.
-      - name: Install protoc and a C toolchain
+      # Rust from proto/, and a C compiler and assembler for blake3. `libprotobuf-dev`
+      # is the *data*: `protobuf-compiler` ships the binary without the well-known type
+      # definitions, and the second run failed with `google/protobuf/struct.proto: File
+      # not found` with the binary already installed. No version pin on protoc: apt
+      # decides, and the step below prints what was actually installed.
+      - name: Install protoc, the well-known protos and a C toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential protobuf-compiler
+          sudo apt-get install -y --no-install-recommends \
+            build-essential protobuf-compiler libprotobuf-dev
 
-      - name: Record the tool versions this job actually used
+      # Prints are not proof. `protoc --version` succeeded on the run that then failed
+      # to compile, so this step also compiles the exact import this repository uses,
+      # with the same single `-I` the build passes. A missing definition fails here,
+      # in the job that owns the requirement, with a sentence naming the package.
+      - name: Record the tool versions and prove protoc resolves its imports
         run: |
           protoc --version
           cc --version | head -1
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf 'syntax = "proto3";\npackage ci.check;\nimport "google/protobuf/struct.proto";\nmessage Check { google.protobuf.Struct value = 1; }\n' > "$work/check.proto"
+          if ! protoc -I "$work" --descriptor_set_out="$work/check.pb" "$work/check.proto"; then
+            echo "::error::protoc is installed but cannot resolve google/protobuf/struct.proto, the import proto/architecture/v1/common.proto uses. The binary does not carry the well-known type definitions: on Debian/Ubuntu they are in libprotobuf-dev, under /usr/include/google/protobuf, and protoc looks for them in the include directory next to its own binary (/usr/include for /usr/bin/protoc). Install libprotobuf-dev next to protobuf-compiler." >&2
+            exit 1
+          fi
+          echo "protoc resolved google/protobuf/struct.proto"
 
       - name: Cache cargo registry index and crate downloads
         uses: actions/cache@v4
@@ -209,23 +247,34 @@ jobs:
       - name: Rust toolchain 1.98.0
         uses: dtolnay/rust-toolchain@1.98.0
 
-      # `protobuf-compiler` is here for the same reason as in `rust`, not because of
-      # Tauri: architecture-transport-grpc generates its Rust in a build script and
-      # needs protoc (ADR-032, RFC-001 R11). One apt-get for both lists — a second
-      # `apt-get update` in the same job is a minute bought with nothing.
+      # `protobuf-compiler` and `libprotobuf-dev` are here for the same reason as in
+      # `rust`, not because of Tauri: architecture-transport-grpc generates its Rust in
+      # a build script and needs protoc, and protoc then needs the well-known type
+      # definitions to resolve the `google/protobuf/struct.proto` import. One apt-get
+      # for both lists -- a second `apt-get update` in the same job is a minute bought
+      # with nothing.
       - name: Install the Tauri Linux system packages, protoc and a C toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config curl wget file libssl-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
-            libayatana-appindicator3-dev libxdo-dev protobuf-compiler
+            libayatana-appindicator3-dev libxdo-dev \
+            protobuf-compiler libprotobuf-dev
 
-      - name: Record the tool versions this job actually used
+      - name: Record the tool versions and prove protoc resolves its imports
         run: |
           protoc --version
           cc --version | head -1
           pkg-config --modversion webkit2gtk-4.1 gtk+-3.0
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          printf 'syntax = "proto3";\npackage ci.check;\nimport "google/protobuf/struct.proto";\nmessage Check { google.protobuf.Struct value = 1; }\n' > "$work/check.proto"
+          if ! protoc -I "$work" --descriptor_set_out="$work/check.pb" "$work/check.proto"; then
+            echo "::error::protoc is installed but cannot resolve google/protobuf/struct.proto, the import proto/architecture/v1/common.proto uses. The binary does not carry the well-known type definitions: on Debian/Ubuntu they are in libprotobuf-dev, under /usr/include/google/protobuf, and protoc looks for them in the include directory next to its own binary (/usr/include for /usr/bin/protoc). Install libprotobuf-dev next to protobuf-compiler." >&2
+            exit 1
+          fi
+          echo "protoc resolved google/protobuf/struct.proto"
 
       - name: Cache cargo registry index and crate downloads
         uses: actions/cache@v4
