@@ -10,7 +10,10 @@ Run:
 Exit codes: 0 = no enforced violation, 1 = at least one violation, 2 = the gate could
 not evaluate the tree (a document changed shape; fix the parser, do not relax it).
 
-There is no CI yet (issue #30), so this runs by hand and in review.
+This runs in CI — the `docs` job of .github/workflows/ci.yml — and by hand before a
+PR that touches documentation (docs/WAY-OF-WORKING.md, section 8). CI is the
+enforcement; the hand run is the backstop, and its pasted output tells the reviewer
+what the branch said at that moment, not what CI will say when it finishes.
 
 What it checks
 
