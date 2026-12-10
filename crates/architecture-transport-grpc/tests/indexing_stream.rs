@@ -456,3 +456,52 @@ async fn a_lagged_watch_ends_with_resource_exhausted() {
         "a lagged close is not a cancellation"
     );
 }
+
+/// A poisoned bus mid-stream ends the stream with `INTERNAL` and delivers nothing: the
+/// session did not finish, so the client must not see a clean close, and the poison is
+/// not a cancellation (issue #30, H4).
+///
+/// This is the adapter arm's test, not the mapping table's. `forward` has to choose the
+/// status for `WatchPoll::Poisoned` and stop, and the failure this pins is the one a
+/// client cannot distinguish from success: a stream that ended with `Ok(None)` would say
+/// the session produced everything it was going to.
+#[tokio::test]
+async fn a_poisoned_watch_ends_with_internal_error() {
+    let running = session("sess-1", "/fake/alpha", DomainStatus::Hashing);
+    let script = vec![
+        snapshot_event(1, &running),
+        delta_event(2, Some(DomainStatus::Hashing), 1, 1),
+    ];
+    let coordinator = Arc::new(ScriptedCoordinator::new().with_session(running, script));
+    coordinator.poison(&architecture_domain::SessionId::from_string(
+        "sess-1".to_string(),
+    ));
+    let mut harness = Harness::start(Fixture::scripted(Arc::clone(&coordinator))).await;
+    let authorization = harness.authorization.clone();
+
+    let mut stream = watch(&mut harness.indexing, "sess-1", 1, &authorization).await;
+    let mut delivered = 0;
+    let status = loop {
+        match stream.message().await {
+            Ok(Some(_)) => delivered += 1,
+            Ok(None) => panic!("a poisoned bus must end with a status, not a clean close"),
+            Err(status) => break status,
+        }
+    };
+
+    assert_eq!(
+        delivered, 0,
+        "a state nobody can read serves no event, not even the replay it had queued"
+    );
+    assert_eq!(status.code(), Code::Internal);
+    assert_eq!(error_code(&status), Some("internal"));
+    assert_eq!(
+        status.message(),
+        "internal error",
+        "the lock's name is local detail and never reaches the wire"
+    );
+    assert!(
+        coordinator.cancelled().is_empty(),
+        "a poison is not a cancellation"
+    );
+}

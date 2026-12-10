@@ -56,6 +56,19 @@ value the frontend may branch on. Codes are ASCII, lowercase, and frozen once
 shipped; new failures get a new code rather than reusing one with different
 meaning.
 
+### 3.1.1 Poison in the streaming contract
+
+Two values of the session watch carry a poisoned lock into the transport without
+being `ApplicationError`s, because the transport matches on them directly:
+`WatchError::Poisoned { lock }` when a watch cannot be opened, and
+`WatchPoll::Poisoned { lock }` when the state cannot be read mid-stream. Both use the
+row this table already fixes for `Poisoned` — `INTERNAL` with code `internal` — and
+neither invents a code. The two answers this table rules out are the two tempting
+ones: a poisoned store is not `NOT_FOUND` (§5) and it is not an empty result, so a
+watch is never closed as if the session had ended. The `lock` field names the lock
+for the local log; the message on the wire stays the constant `internal error`, and
+the name never crosses the boundary (§4 rules 3 and 6).
+
 ### 3.2 Current variants → target layer
 
 | Current `AppError` variant | Target | Note |
@@ -123,6 +136,49 @@ Panic policy (`panic = "abort"` in the release profile, `H18`) is **deferred to
 F11**. Until then the contract is: poisoning is a typed error, not a process
 abort, and the tests in level A/B cover the poisoned path by injecting a panic in
 a test-owned thread rather than by aborting the process.
+
+### 5.1 The session bus, closed (issue #30 H4, 2026-12-10)
+
+The table above is the pre-refactor measurement, taken over the old
+`infrastructure/mod.rs` and `application/mod.rs`. The session bus's acquisitions are
+the first of that list to be eliminated, and they are eliminated as this section
+demands rather than contained:
+
+| Acquisition | Failure it now reports |
+| --- | --- |
+| `register`, `publish`, `remove`, `subscriber_count` | `AppError::PoisonedLock { lock }`, projected to `AppErrorIpc::Internal` so the IPC surface does not widen |
+| `watch` | `WatchError::Poisoned { lock }`, mapped to `INTERNAL` / `internal` |
+| `pull` and its `Condvar` reacquisition | `WatchPoll::Poisoned { lock }`, mapped to `INTERNAL` / `internal` |
+| `Drop for SessionWatchHandle` | none: it skips the subscriber removal and does not panic |
+
+The last row is the one decided non-panicking path in the workspace. `Drop` cannot
+return an error and it runs while a panic may already be unwinding, so panicking
+there would abort the process on top of the failure that caused the poison. Skipping
+the removal leaves a subscriber nobody can poll again, which is the lesser defect and
+is documented in the code.
+
+Recovering the guard is not an alternative to any of these:
+`unwrap_or_else(|error| error.into_inner())` is forbidden, because a poisoned bus is
+state a panicking thread may have left half-written.
+
+#### The criterion, and why a `grep` was not one
+
+`grep -c 'lock().unwrap()' = 0` was the acceptance criterion, and it undercounts by
+two on the tree it was written for: one acquisition and its unwrap sat on
+consecutive lines, and the `Condvar` reacquisition reacquires the same mutex where no
+line contains the pattern. A criterion that reports zero while two poisoning paths
+remain certifies what it did not look at.
+
+The rule is therefore enforced by `python3 scripts/check-locks.py`, which reads
+tokens rather than lines: it reports an acquisition whose result is unwrapped even
+when the two are on different lines (`L1`), a silent recovery of the same
+acquisition (`L2`), and a `Condvar` wait whose result is unwrapped (`L3`). Its
+behaviour tests, `scripts/check_locks_test.py`, pin both shapes the grep missed.
+
+`RwLock` `read()`/`write()` acquisitions are the same defect class and are **not**
+covered by that gate: they are the coordinator's own maps, they were not what H4
+measured, and closing them is a separate edit. Saying so here is cheaper than a gate
+whose summary implies coverage it does not have.
 
 ## 6. Verification
 

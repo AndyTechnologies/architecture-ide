@@ -174,11 +174,26 @@ pub fn session_not_readable() -> Status {
     status(ErrorCode::Internal, "internal error")
 }
 
-/// The two conditions `WatchIndexingSession` reports **before** the first message
-/// (`docs/rfc/f0.2/STREAMING-PROTOCOL.md` §6, §11).
+/// The session state is behind a poisoned lock: a thread panicked while it held the
+/// guard, so the state may be half-written.
 ///
-/// The mapping is exhaustive on the watch error on purpose: a third condition cannot
-/// compile without a decision here, the same way [`application_status`] handles a new
+/// This is the row `docs/rfc/f0.2/ERROR-BOUNDARIES.md` §3.1 already fixes for
+/// `Poisoned` — `INTERNAL` with code `internal` — applied to the session contracts.
+/// The two things that document forbids are exactly the two tempting answers here: a
+/// poisoned store is not `NOT_FOUND` (§5, "must not be reported as `NOT_FOUND`") and
+/// it is not an empty result, so a watch cannot be closed as if the session had ended.
+/// The message is the same constant `application_status` emits for an infrastructure
+/// failure, and the lock's name stays in the local log (§4 rule 3).
+pub fn poisoned_lock() -> Status {
+    status(ErrorCode::Internal, "internal error")
+}
+
+/// The conditions `WatchIndexingSession` reports **before** the first message
+/// (`docs/rfc/f0.2/STREAMING-PROTOCOL.md` §6, §11): an unknown session, a position the
+/// session cannot satisfy, and — the one the bus can add — a state nobody can read.
+///
+/// The mapping is exhaustive on the watch error on purpose: a variant cannot compile
+/// without a decision here, the same way [`application_status`] handles a new
 /// application variant. The message for an out-of-range position is a constant and
 /// does not echo the session's newest sequence: a client that asked for a position it
 /// cannot have learns the rule, not the server's state.
@@ -189,6 +204,9 @@ pub fn watch_status(error: &WatchError) -> Status {
             ErrorCode::InvalidArgument,
             "from_sequence is beyond the session's last sequence",
         ),
+        // A third condition reached this table, and it is the one that is neither the
+        // client's fault nor an absent resource.
+        WatchError::Poisoned { .. } => poisoned_lock(),
     }
 }
 
@@ -303,8 +321,8 @@ mod tests {
         }
     }
 
-    /// The streaming table's rows: the two rejections that arrive before the first
-    /// message, and the one end that is a failure.
+    /// The streaming table's rows: the rejections that arrive before the first message,
+    /// the end that is a failure, and the poison that is neither.
     #[test]
     fn the_streaming_table_is_mapped_and_sanitised() {
         let missing = WatchError::SessionNotFound {
@@ -314,6 +332,9 @@ mod tests {
             requested: 9,
             last_sequence: 3,
         };
+        let poisoned = WatchError::Poisoned {
+            lock: "session bus state",
+        };
 
         let cases = [
             (watch_status(&missing), Code::NotFound, "not_found"),
@@ -322,8 +343,10 @@ mod tests {
                 Code::InvalidArgument,
                 "invalid_argument",
             ),
+            (watch_status(&poisoned), Code::Internal, "internal"),
             (session_not_found(), Code::NotFound, "not_found"),
             (session_not_readable(), Code::Internal, "internal"),
+            (poisoned_lock(), Code::Internal, "internal"),
             (
                 watch_lagged(),
                 Code::ResourceExhausted,
@@ -350,6 +373,29 @@ mod tests {
             !watch_status(&missing).message().contains("sess-1"),
             "the message is a constant, not the identifier the client sent"
         );
+    }
+
+    /// A poisoned lock is not an absent resource and not an empty answer: it is the
+    /// `internal` row of `ERROR-BOUNDARIES.md` §3.1, and the lock's name never crosses
+    /// the boundary (§4 rule 3).
+    #[test]
+    fn a_poisoned_lock_is_internal_and_never_not_found() {
+        let watch_error = WatchError::Poisoned {
+            lock: "session bus state",
+        };
+        let before_the_stream = watch_status(&watch_error);
+        let during_the_stream = poisoned_lock();
+
+        for status in [before_the_stream, during_the_stream] {
+            assert_eq!(status.code(), Code::Internal);
+            assert_eq!(code_of(&status).as_deref(), Some("internal"));
+            assert_eq!(status.message(), "internal error");
+            assert!(
+                !status.message().contains("session bus state"),
+                "the lock's name is local detail: {}",
+                status.message()
+            );
+        }
     }
 
     /// The code strings are the proto enum names lower-cased: that identity is what
