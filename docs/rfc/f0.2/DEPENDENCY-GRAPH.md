@@ -64,7 +64,7 @@ the runtime path by dependency injection.
 | `architecture-ir` (`NEW`, 2026-12-06) | — (no workspace crate); third-party: `serde`, `blake3`, `hex`, `thiserror` | domain, models, application, infrastructure, transport, desktop, `tauri`, `petgraph`, `tonic`, `prost`, `rayon`, `ron`, any parser or rule engine |
 | `architecture-domain` | — (no workspace crate). Third-party: `serde` with `derive` **only** (2026-12-06, DR-004) | infrastructure, application, models, transport, desktop, `tauri`, `petgraph`, `prost`, `tonic`, `rayon`, `ron`, and any third-party crate other than `serde` — `blake3`, `hex`, `chrono` and `serde_json` included |
 | `architecture-models` | domain; third-party `serde_json` for the domain metadata conversion boundary (2026-12-06, DR-005) | infrastructure, application |
-| `architecture-application` | domain, models | infrastructure, transport, `tauri`, `petgraph`, `tonic`, `prost`, `rayon` |
+| `architecture-application` | domain, models (**the `models` half was removed on 2026-12-07, in F4 (`6763ee6`) — removal recorded below**) | infrastructure, transport, `tauri`, `petgraph`, `tonic`, `prost`, `rayon` |
 | `architecture-infrastructure` | domain, application | transport, `tauri` |
 | `architecture-transport-grpc` | application, domain (**amended 2026-12-07, F6a; log entry L32; ratified 2026-12-08 by ADR-031 and ADR-032**; the row also carried `models` from F6 until 2026-12-09 — removal recorded below) | infrastructure, `tauri` |
 | `apps/desktop` (host) | all five above, plus `architecture-ir` (six crates, 2026-12-06) | — (only crate allowed to depend on `tauri`) |
@@ -195,6 +195,22 @@ about an edge nothing uses:
 
 The `application` and `domain` edges are unchanged, and so is every prohibition in
 the paragraph above.
+
+**Amendment of 2026-12-10 (F4, `6763ee6`): the `application → models` edge is
+removed.** The row above carried `architecture-models`; the dependency list it
+states is kept as the record of what this table declared. The edge never had a
+consumer, and the commit that removed it records the measurement: no
+`architecture_models` and no `models::` anywhere in the crate, tests included, and
+the crate has no `tests` directory — so the declaration was F4 residue. The manifest
+is the authority — `crates/architecture-application/Cargo.toml` declares
+`architecture-domain` alone — and the removal is recorded here rather than by
+rewriting the row:
+
+| From | To | Why | Verified |
+| --- | --- | --- | --- |
+| `architecture-application` | `architecture-models` | **Removed 2026-12-07 (F4, `6763ee6`).** Declared with no code consumer; the DTOs are the vocabulary of the consumer-facing layer, not of the use cases | `crates/architecture-application/Cargo.toml` declares `architecture-domain` alone, and `cargo tree -p architecture-application --depth 1 -e normal` lists no `architecture-models` |
+
+The `domain` edge on this row is unchanged, and so is every prohibition in it.
 
 ## 4. Verification commands
 
