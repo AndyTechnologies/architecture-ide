@@ -7,7 +7,7 @@
 > computed by `architecture_ir::identity::snapshot_id`
 > (`crates/architecture-ir/src/identity.rs:247-278`) from an explicit `SnapshotIdentity`,
 > and the caller stores the digest with `SnapshotId::from_bytes`
-> (`crates/architecture-infrastructure/src/indexing_coordinator.rs:573-585`). §10's
+> (`crates/architecture-infrastructure/src/indexing_coordinator.rs:573`). §10's
 > input list and hashing order are unchanged and still describe the implementation
 > exactly. The paths `domain/architecture/snapshot.rs` and
 > `domain/architecture/identifiers.rs` (§10.1 and the §10 closing paragraph) are now

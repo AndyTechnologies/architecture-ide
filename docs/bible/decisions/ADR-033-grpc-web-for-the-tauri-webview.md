@@ -8,7 +8,7 @@
   `crates/architecture-transport-grpc/src/server/mod.rs:291` `.accept_http1(true)`,
   `:295` `.layer(tonic_web::GrpcWebLayer::new())`, with the `CorsLayer` outside it at
   `:294` and the order documented at `:250-263`; the explicit Origin/Host rejection is
-  `crates/architecture-transport-grpc/src/middleware/security.rs:86-118`; both CSP
+  `crates/architecture-transport-grpc/src/middleware/security.rs:85`; both CSP
   strings carry the loopback wildcard (`apps/desktop/src-tauri/tauri.conf.json:25` for
   `csp`, `:35` for `devCsp`). The amendments are the rows of "Amendments measured on
   2026-12-08" below.
@@ -133,6 +133,6 @@ the host, and the WebView's CSP currently allows only `ipc:` and
   unimplemented.
 - The D6 outcome is recorded here from the spike (`GRPC-WEB-COMPATIBILITY.md`
   §5). Of what F6 owed, the explicit Origin/Host rejection is implemented
-  (`crates/architecture-transport-grpc/src/middleware/security.rs:86-118`); the
+  (`crates/architecture-transport-grpc/src/middleware/security.rs:85`); the
   connection limits and the ordered shutdown are still owed and are tabulated in
   ADR-034 rows 3 and 4.

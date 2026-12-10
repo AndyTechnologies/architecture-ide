@@ -4,12 +4,12 @@
   and security) and F7 (host bootstrap), with three items still owed (rows 2–4 below).
 - **Date:** 2026-12-06
 - **Accepted:** 2026-12-08 — measured: the bind is loopback with an OS-assigned port and
-  refuses anything else (`crates/architecture-transport-grpc/src/server/settings.rs:204-212`,
+  refuses anything else (`crates/architecture-transport-grpc/src/server/settings.rs:206`,
   the validation `with_bind_address` calls);
   the token is 32 CSPRNG bytes compared in constant time
   (`crates/architecture-transport-grpc/src/server/token.rs:29,69,122`); Origin and Host
   are refused with `PERMISSION_DENIED` before dispatch
-  (`crates/architecture-transport-grpc/src/middleware/security.rs:86-118`); CSP is set in
+  (`crates/architecture-transport-grpc/src/middleware/security.rs:85`); CSP is set in
   both strings (`apps/desktop/src-tauri/tauri.conf.json:25,35`); the decode cap is 4 MiB
   and the request timeout 30 s (`settings.rs:32,37`); the endpoint and token travel to the
   window behind two guards (`apps/desktop/src-tauri/src/bootstrap.rs:30-36,297-330`). The
@@ -97,8 +97,8 @@ product yet.
 
 | # | Decision in this ADR | Built | Evidence | Owed |
 | --- | --- | --- | --- | --- |
-| 1 | Items 1, 2, 3, 5, 7, 9: in-process server, loopback + `:0`, one CSPRNG token compared in constant time, CSP in both strings, sanitised errors, no auth claim from CORS | Implemented | `crates/architecture-transport-grpc/src/server/settings.rs:204-212`; `server/token.rs:29,69,122,131`; `apps/desktop/src-tauri/tauri.conf.json:25,35`; `crates/architecture-transport-grpc/src/error_mapping.rs:1-31` | Confirmed, no action |
-| 2 | Item 4: Origin allowlist **per platform**, strict Host validation, explicit rejection before dispatch | The explicit rejection is implemented; the allowlist is still the F6 default | `middleware/security.rs:86-118` (Host then Origin, `PERMISSION_DENIED`), `:171-207` (tests); the list itself is `server/settings.rs:40-52`, whose doc says "The origins the desktop host allows until F7 observes the per-platform set" and "this list is the F6 default" | Amendment: the per-platform strings were not fixed from observed WebView behaviour; the three-origin default is what ships |
+| 1 | Items 1, 2, 3, 5, 7, 9: in-process server, loopback + `:0`, one CSPRNG token compared in constant time, CSP in both strings, sanitised errors, no auth claim from CORS | Implemented | `crates/architecture-transport-grpc/src/server/settings.rs:206`; `server/token.rs:29,69,122,131`; `apps/desktop/src-tauri/tauri.conf.json:25,35`; `crates/architecture-transport-grpc/src/error_mapping.rs:1-31` | Confirmed, no action |
+| 2 | Item 4: Origin allowlist **per platform**, strict Host validation, explicit rejection before dispatch | The explicit rejection is implemented; the allowlist is still the F6 default | `middleware/security.rs:85` (Host then Origin, `PERMISSION_DENIED`), `:171-207` (tests); the list itself is `server/settings.rs:40-52`, whose doc says "The origins the desktop host allows until F7 observes the per-platform set" and "this list is the F6 default" | Amendment: the per-platform strings were not fixed from observed WebView behaviour; the three-origin default is what ships |
 | 3 | Item 6: limits — maximum message size, **maximum concurrent connections**, **maximum streams**, one stream per session per subscriber | Only the message size (and a request timeout) exist | `server/settings.rs:32` (`DEFAULT_MAX_DECODING_MESSAGE_SIZE`, 4 MiB) and `:37` (30 s); `grep -rn "concurrency_limit\|max_connection\|max_stream" crates/architecture-transport-grpc/src` prints nothing | Amendment: the concurrency and stream limits are not implemented and are not claimed |
 | 4 | Item 8: shutdown invalidates the token, closes the listener and **drains in-flight streams with a deadline**; "a handler-level drain is part of the requirement" | The token invalidation and listener close are implemented; the deadline drain is not | `server/mod.rs:331` invalidates the token after `serve` returns, and `:315-317` serves with `serve_with_incoming_shutdown` and a `watch` signal; `server/shutdown.rs:33-38` documents the drain but only publishes the signal — no deadline or in-flight-stream bookkeeping exists in the crate | Amendment: the spike's drain requirement is not built; shutdown is signal-only |
 | 5 | Item 10: disconnecting an observer does **not** cancel indexing | Implemented | `crates/architecture-transport-grpc/src/services/indexing.rs:211-240`: the forwarding task returns when the receiver is dropped, and `:216-217` records that dropping the watch removes the subscription and never fires the cancellation token | Confirmed, no action |
