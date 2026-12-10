@@ -1,26 +1,12 @@
 //! Symbols and their kind vocabulary (RFC-002 §8.2).
-//!
-//! A symbol is a declaration **inside** a container: function, struct, trait, class,
-//! interface, enum, type alias, const, field, binding. A symbol has exactly one
-//! container — a declaration visible in two scopes is two symbols, and resolution is
-//! what unifies them, not identity (§8.2).
-//!
-//! `ordinal` exists for one reason and no other: two declarations of the same name in
-//! the same container are otherwise indistinguishable. It participates in the identity
-//! **only** when it is present, so the ordinary case keeps a name-only identity and a
-//! rename-free insertion above a symbol never moves it (§8.7: line and column are
-//! prohibited identity inputs; this is what makes that prohibition survivable).
 
 use crate::canonical::{CanonicalEncode, CanonicalEncoder};
 use crate::identity::{Digest, IDENTITY_SCHEME_VERSION};
 use std::fmt;
 
-/// The symbol classes of §8.2, extended by the declarations a syntax frontend can see
-/// (`enum`, `type alias`).
+/// The symbol classes of §8.2, extended by `Enum` and `TypeAlias`.
 ///
-/// A class member is a [`SymbolKind::Function`] or a [`SymbolKind::Field`] whose
-/// container is the class symbol: §8.2 lists the classes by what is declared, and a
-/// method declares a function.
+/// A method is a [`SymbolKind::Function`] whose container is the class symbol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SymbolKind {
     /// A function or method declaration.
@@ -70,10 +56,7 @@ impl CanonicalEncode for SymbolKind {
     }
 }
 
-/// The identity of one symbol, as raw bytes (§8.7).
-///
-/// Opaque and digest-backed like [`crate::fact::FactId`], with the same total order
-/// over its bytes.
+/// The identity of one symbol, as raw bytes (§8.7), ordered by those bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SymbolId(Digest);
 
@@ -127,11 +110,9 @@ impl CanonicalEncode for SymbolId {
     }
 }
 
-/// Canonical identity inputs of one symbol (§8.7).
+/// Canonical identity inputs of one symbol (§8.7), in the spec's order.
 ///
-/// The inputs, in the spec's order and without the scheme version: the container
-/// entity id, the symbol kind, the declared name and the ordinal, which stays `None`
-/// until a name repeats inside the container.
+/// The ordinal stays `None` until a name repeats inside the container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SymbolIdentity<'a> {
     /// Entity id of the container the declaration sits in.
@@ -164,8 +145,7 @@ impl CanonicalEncode for SymbolIdentity<'_> {
 
 /// The identity of a symbol, derived from its canonical inputs (§8.7).
 ///
-/// It survives line and column movement and insertion above the declaration, because
-/// neither position nor content participates.
+/// It survives position movement: neither line nor column participates.
 #[must_use]
 pub fn symbol_id(input: &SymbolIdentity<'_>) -> Digest {
     input.canonical_hash()
@@ -255,8 +235,7 @@ mod tests {
         );
     }
 
-    /// The identity does not move when the declaration moves: no position or content
-    /// participates, so two symbols with the same inputs are the same symbol.
+    /// The identity does not move when the declaration moves.
     #[test]
     fn test_symbol_identity_survives_position() {
         let first = symbol(SymbolKind::Function, "parse", None);
@@ -268,8 +247,7 @@ mod tests {
         assert_eq!(symbol_id(&first), symbol_id(&moved));
     }
 
-    /// The parts are length-prefixed, so a name that swallows the next field's bytes
-    /// cannot collide with a different declaration.
+    /// The parts are length-prefixed, so a field boundary cannot be crossed.
     #[test]
     fn test_symbol_id_cannot_collide_across_field_boundaries() {
         assert_ne!(

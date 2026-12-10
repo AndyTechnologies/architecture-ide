@@ -1,32 +1,4 @@
 //! Evidence and provenance of a fact (RFC-002 §8.4, crate step IR-4).
-//!
-//! §8.1's third property makes a fact *attributed*: at least one evidence record with
-//! a producer id and version. This module is that record, and it is the reason a fact
-//! in a [`crate::fact::FactSet`] can answer "who asserts this, over which content, from
-//! which rule".
-//!
-//! # What each field is for
-//!
-//! | Field | Rule |
-//! | --- | --- |
-//! | [`Producer`] | `id` and `version` are **required and non-empty**: an anonymous assertion is unattributable, and a cache cannot invalidate what it cannot version |
-//! | [`EvidenceKind`] | the same four-way partition the domain already uses; consumers switch on it |
-//! | [`EvidenceLocation`] | a workspace-relative path and a zero-based range, resolved against `content_hash` |
-//! | `mode` | extracted, declared, inferred or derived (§8.1 property 6) |
-//! | `content_hash` | the hash of the analysed bytes, so evidence points at content and not at a mutable file |
-//! | [`RuleRef`] | required for a derived fact, absent for an extracted one — a derived fact without its rule is unexplainable (§8.4) |
-//! | `inputs` | the fact ids a derivation read; empty otherwise |
-//!
-//! # Evidence is additive, never replaced
-//!
-//! Two frontends asserting the same relation produce **one** fact with two evidence
-//! records (§8.4), which is why a fact holds a set: agreement and disagreement stay
-//! visible instead of last-writer-wins. The set is ordered by content, so the bytes do
-//! not depend on which producer ran first.
-//!
-//! `context: Option<String>` is deliberately **not** here: §8.4 says free text is for
-//! display, and anything a consumer reasons about becomes a typed field or a namespaced
-//! attribute.
 
 use crate::canonical::{CanonicalEncode, CanonicalEncoder};
 use crate::fact::{FactId, FactMode};
@@ -97,7 +69,7 @@ pub enum EvidenceError {
     EmptyRuleVersion,
 }
 
-/// The producer that asserted a fact: an id and a version, both required.
+/// The producer that asserted a fact: an id and a version, both required (§8.4).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Producer {
     id: String,
@@ -140,8 +112,7 @@ impl CanonicalEncode for Producer {
 
 /// The rule that produced a derived fact, with its version (§8.4, §8.5 rule 3).
 ///
-/// A rule version is an identity input of a derived relation (§8.7), which is why it is
-/// a typed record here instead of a string in a context field.
+/// The version is an identity input of a derived relation (§8.7).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RuleRef {
     id: String,
@@ -182,11 +153,8 @@ impl CanonicalEncode for RuleRef {
     }
 }
 
-/// Where in the analysed content the evidence was found.
-///
-/// The path is workspace-relative and the range is zero-based, the two rules §8.4
-/// states; `content_hash` on [`Evidence`] is what makes the range reproducible when the
-/// file changes.
+/// Where in the analysed content the evidence was found: a workspace-relative path and
+/// a zero-based range, resolved against `content_hash` (§8.4).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EvidenceLocation {
     path: String,
@@ -263,9 +231,6 @@ impl CanonicalEncode for EvidenceLocation {
 }
 
 /// One evidence record of a fact (§8.4).
-///
-/// Construct it with [`Evidence::new`]: the rule and input rules are enforced there, so
-/// a record that exists is a record whose attribution is complete.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Evidence {
     kind: EvidenceKind,
@@ -280,9 +245,9 @@ pub struct Evidence {
 impl Evidence {
     /// Build one evidence record, enforcing §8.4's attribution rules.
     ///
-    /// A derived fact carries its rule and at least one input; an extracted fact
-    /// carries neither. `Inferred` and `Declared` are not constrained here: §8.5 and
-    /// IR-7 own what an inference must record, and IR-6 owns the declared path.
+    /// A derived fact carries its rule and at least one input; an extracted fact carries
+    /// no rule. `Inferred` and `Declared` are not constrained here: §8.5 and IR-7 own what
+    /// an inference must record, and IR-6 owns the declared path.
     pub fn new(
         kind: EvidenceKind,
         location: EvidenceLocation,
@@ -428,8 +393,7 @@ mod tests {
         }
     }
 
-    /// An anonymous producer is rejected in both directions, and a rejected producer
-    /// leaves no value behind.
+    /// An anonymous producer is rejected in both directions.
     #[test]
     fn test_producer_requires_id_and_version() {
         assert_eq!(
@@ -524,8 +488,7 @@ mod tests {
         );
     }
 
-    /// Evidence is additive: a second record is a second entry, and the set orders by
-    /// content so the encoding does not depend on which producer ran first.
+    /// Evidence is additive: a second record is a second entry, ordered by content.
     #[test]
     fn test_evidence_is_additive_and_order_independent() {
         let syntax = extracted();

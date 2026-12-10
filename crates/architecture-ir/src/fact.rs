@@ -20,7 +20,7 @@
 //!
 //! | Absent | Owner step | Consequence until it lands |
 //! | --- | --- | --- |
-//! | the thirteen relation kinds and the extended tier (§8.3) | IR-5 | the kinds are [`crate::relation::RelationKind`]; the relation record and the extended tier are still absent |
+//! | the thirteen relation kinds and the extended tier (§8.3) | IR-5 | the six core kinds are [`crate::relation::RelationKind`] and the deferred seven are data in [`crate::relation::DEFERRED_RELATION_KINDS`]; the relation record, the extended-kind registry and the extended tier's descriptors are still absent |
 //! | `ResolutionFact` (§8.3 invariant 2) | IR-6 | — |
 //! | derived relations (§8.5) | IR-7 | the envelope holds facts only, which is where derivations must stay |
 //! | the four-axis version tuple and `IrDocumentId` (§8.6, §8.7) | IR-3 | the document carries the schema version alone; the identity scheme version is the first input of each derivation in [`crate::identity`], and the extractor and rule axes do not exist |
@@ -47,8 +47,9 @@
 //! module that owns their vocabulary, because the fact model cannot mint them without
 //! it: [`crate::entity::entity_id`] takes an entity kind and a canonical coordinate,
 //! [`crate::symbol::symbol_id`] takes a container, a symbol kind, a name and an
-//! ordinal, and [`crate::relation::relation_id`] takes two fact digests and a relation
-//! kind. A [`Fact`] carries none of those, which is why they are not derivable from it.
+//! ordinal, and [`crate::relation::relation_id`] takes two fact digests and a kind
+//! reference, core or extended. A [`Fact`] carries none of those, which is why they are
+//! not derivable from it.
 //!
 //! | Not derived here | Blocked by | Why the fact model cannot mint it |
 //! | --- | --- | --- |
