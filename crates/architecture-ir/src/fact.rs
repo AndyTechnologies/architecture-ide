@@ -19,7 +19,7 @@
 //! | Absent | Owner step | Consequence until it lands |
 //! | --- | --- | --- |
 //! | evidence records (§8.4): producer id + version, rule id + version, mode, content hash, input ids | IR-4 | §8.1 property 3 ("attributed") is not enforceable, so a fact in this envelope carries no evidence yet. Adding the field is additive, so it does not bump the schema version (§8.6) |
-//! | the thirteen relation kinds and the extended tier (§8.3) | IR-5 | [`FactClass::Relation`] names the class without the relation record |
+//! | the thirteen relation kinds and the extended tier (§8.3) | IR-5 | the kinds are [`crate::relation::RelationKind`]; the relation record and the extended tier are still absent |
 //! | `ResolutionFact` (§8.3 invariant 2) | IR-6 | — |
 //! | derived relations (§8.5) | IR-7 | the envelope holds facts only, which is where derivations must stay |
 //! | the four-axis version tuple and `IrDocumentId` (§8.6, §8.7) | IR-3 | the document carries the schema version alone; the identity scheme version is the first input of each derivation in [`crate::identity`], and the extractor and rule axes do not exist |
@@ -41,15 +41,16 @@
 //! snapshots that re-derive it. §8.3 invariant 1 states the same rule for relations
 //! (FR-IR-016).
 //!
-//! Only `FactId` is derivable today, and deliberately so: §8.7's other six fact-level
-//! classes each need a model that does not exist in this tree yet.
+//! Only `FactId` is minted here. The other classes §8.7 lists are derived in the
+//! module that owns their vocabulary, because the fact model cannot mint them without
+//! it: [`crate::entity::entity_id`] takes an entity kind and a canonical coordinate,
+//! [`crate::symbol::symbol_id`] takes a container, a symbol kind, a name and an
+//! ordinal, and [`crate::relation::relation_id`] takes two fact digests and a relation
+//! kind. A [`Fact`] carries none of those, which is why they are not derivable from it.
 //!
-//! | Not derived | Blocked by | Why the fact model cannot mint it |
+//! | Not derived here | Blocked by | Why the fact model cannot mint it |
 //! | --- | --- | --- |
-//! | `EntityId` | §8.2's entity kind vocabulary, produced by discovery and manifest reading | [`Fact`] carries no entity kind token, and its identity inputs (§8.2) name one |
-//! | `SymbolId` | RFC-003 language frontends | its inputs are a container entity id, a symbol kind token, a declared name and an ordinal that only exists on repeated names; [`Fact`] carries none of them |
 //! | `ComponentId` | no step in §11 creates a component model | §8.2: a component owns no facts, so it cannot be minted from the fact model |
-//! | `RelationId` | IR-5, the relation record (§8.3) | its inputs are source and target fact ids plus the kind token, and [`FactClass::Relation`] names the class without the record |
 //! | `ResolutionFactId` | IR-6 | no `ResolutionFact` exists |
 //! | `DerivedRelationId` | IR-7 | no derived relation, rule id or rule version exists |
 //!
