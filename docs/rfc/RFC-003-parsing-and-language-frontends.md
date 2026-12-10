@@ -313,14 +313,16 @@ inventory is a machine-readable file (`node-types.json`, 169 named types,
 RFC-002 §8.3 closed a core of thirteen relation kinds and, in the same paragraph, ratified
 them **in exchange for a review** whose trigger is this document. Quoted exactly:
 
-> **when RFC-003 lands, this core set is reviewed against what producers actually emit**, and
+> **when RFC-003 is accepted, this core set is reviewed against what producers actually emit**, and
 > each kind takes exactly one of three outcomes — **keep** with a named producer and a plan
 > for it, **defer** out of the core until a producer exists, or **remove**. The review is
 > triggered by RFC-003's acceptance and not by a date, it is recorded as an amendment to this
 > section, and no kind may stay in the core with no producer and no plan after it.
 
 *(RFC-002 §8.3, "Review condition — accepted scope in exchange for a dated review,
-2026-12-09".)* That condition has two words in the same paragraph — "when RFC-003 lands" and
+2026-12-09". The source sentence was corrected on 2026-12-09 to name its trigger once —
+"when RFC-003 is accepted" — and the quote above follows that wording.)* That condition has
+two words in the same paragraph — "when RFC-003 lands" and
 "triggered by RFC-003's acceptance". This document records the outcome now and requests the
 amendment after its own acceptance, so either reading is satisfied in order (§12, DR-LF-01).
 
