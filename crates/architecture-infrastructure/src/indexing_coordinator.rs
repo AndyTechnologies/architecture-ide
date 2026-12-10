@@ -334,7 +334,7 @@ impl IndexingCoordinator {
         // Register before the map insertion is observable to anyone else: the bus's
         // creation snapshot is the session's sequence 1, so a watch opened as soon
         // as this call returns already has a complete state and a position.
-        self.bus.register(&session, started_at);
+        self.bus.register(&session, started_at)?;
         sessions.insert(session_id.clone(), session);
         self.tokens
             .write()
@@ -368,25 +368,32 @@ impl IndexingCoordinator {
             // published: a watcher must be able to observe the cancelled terminal
             // even when nobody is watching (§9).
             let published = session.clone();
-            self.bus.publish(&published, current_timestamp());
+            self.bus.publish(&published, current_timestamp())?;
         }
 
         Ok(())
     }
 
     /// Remove a session and its cancellation token.
+    ///
+    /// A poisoned bus is reported instead of answered with `false`: `false` means "the
+    /// session was not there", which is a different claim from "the record could not be
+    /// removed" (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5). The two maps are updated
+    /// before the bus is asked — the order this function already had — so a poison
+    /// leaves the event record orphaned and the removal reported, rather than a
+    /// removal that silently did not happen.
     #[allow(
         dead_code,
         reason = "session teardown keeps the token map in sync with the session map"
     )]
-    pub fn remove_session(&self, session_id: &SessionId) -> bool {
+    pub fn remove_session(&self, session_id: &SessionId) -> Result<bool, AppError> {
         let removed = self.sessions.write().unwrap().remove(session_id).is_some();
         self.tokens.write().unwrap().remove(session_id);
         // The event record goes with the session, and any watch on it ends. The
         // cancellation token is untouched: removing a record is bookkeeping, not
         // cancellation (§9).
-        self.bus.remove(session_id);
-        removed
+        self.bus.remove(session_id)?;
+        Ok(removed)
     }
 
     /// List all sessions.
@@ -664,7 +671,7 @@ impl IndexingCoordinator {
             session.progress.status = status;
             session.progress.message = message;
             let published = session.clone();
-            self.bus.publish(&published, current_timestamp());
+            self.bus.publish(&published, current_timestamp())?;
         }
         Ok(())
     }
@@ -682,7 +689,7 @@ impl IndexingCoordinator {
             }
             session.progress = progress;
             let published = session.clone();
-            self.bus.publish(&published, current_timestamp());
+            self.bus.publish(&published, current_timestamp())?;
         }
         Ok(())
     }
@@ -706,7 +713,7 @@ impl IndexingCoordinator {
         }
         sessions.insert(session_id.clone(), session);
         if let Some(published) = sessions.get(session_id).cloned() {
-            self.bus.publish(&published, current_timestamp());
+            self.bus.publish(&published, current_timestamp())?;
         }
         Ok(())
     }

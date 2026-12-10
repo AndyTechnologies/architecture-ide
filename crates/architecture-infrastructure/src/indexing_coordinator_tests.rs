@@ -484,10 +484,10 @@ mod tests {
             .start_session(workspace_id.clone(), config.clone())
             .unwrap();
 
-        assert!(coordinator.remove_session(&session_id));
+        assert!(coordinator.remove_session(&session_id).unwrap());
         assert!(coordinator.get_session(&session_id).is_none());
         assert!(coordinator.cancel_session(&session_id).is_err());
-        assert!(!coordinator.remove_session(&session_id));
+        assert!(!coordinator.remove_session(&session_id).unwrap());
 
         // The dropped session no longer blocks a new one for the same workspace.
         let replacement = coordinator.start_session(workspace_id, config).unwrap();
@@ -1044,6 +1044,9 @@ mod session_stream_tests {
             match watch.pull() {
                 WatchPoll::Event(event) => events.push(event),
                 WatchPoll::Finished(end) => return (events, end),
+                WatchPoll::Poisoned { lock } => {
+                    panic!("this bus is not poisoned, but {lock} was reported")
+                }
             }
         }
     }
@@ -1139,7 +1142,13 @@ mod session_stream_tests {
 
         let watch = coordinator.watch_session(&session_id, 0).unwrap();
         drop(watch);
-        assert_eq!(coordinator.session_bus().subscriber_count(&session_id), 0);
+        assert_eq!(
+            coordinator
+                .session_bus()
+                .subscriber_count(&session_id)
+                .unwrap(),
+            0
+        );
 
         // The run still finishes, publishes its snapshot and reports the same state it
         // always did.
@@ -1155,7 +1164,13 @@ mod session_stream_tests {
             session.snapshot_id.is_some(),
             "a run nobody watched still publishes its snapshot"
         );
-        assert_eq!(coordinator.session_bus().subscriber_count(&session_id), 0);
+        assert_eq!(
+            coordinator
+                .session_bus()
+                .subscriber_count(&session_id)
+                .unwrap(),
+            0
+        );
     }
 
     /// §9 (b) and ST-9: `CancelIndexing` reaches the cancelled terminal state with
@@ -1167,7 +1182,13 @@ mod session_stream_tests {
         let session_id = coordinator
             .start_session(workspace_id(&root), IndexingConfig::default())
             .unwrap();
-        assert_eq!(coordinator.session_bus().subscriber_count(&session_id), 0);
+        assert_eq!(
+            coordinator
+                .session_bus()
+                .subscriber_count(&session_id)
+                .unwrap(),
+            0
+        );
 
         coordinator.cancel_session(&session_id).unwrap();
 

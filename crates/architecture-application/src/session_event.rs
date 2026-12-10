@@ -219,6 +219,20 @@ pub enum WatchPoll {
     /// The stream is over; `Finished` is returned at most once per watch and never
     /// before the queued events are drained.
     Finished(WatchEnd),
+    /// The bus that holds this session could not be read: a thread panicked while it
+    /// held the state's lock, so the state may be half-written and a pull has nothing
+    /// it can safely report.
+    ///
+    /// This is a failure and not an end of stream: reporting it as
+    /// `Finished(WatchEnd::Terminal)` would tell a watcher the session ended, and
+    /// reporting an empty queue would tell it there is nothing to see. A poisoned
+    /// store is neither (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5), so the transport
+    /// answers `INTERNAL`.
+    Poisoned {
+        /// The name of the lock that was poisoned. It is local detail — for the log,
+        /// never for the client — and it is a constant, not client data.
+        lock: &'static str,
+    },
 }
 
 /// A watch on one session: a blocking pull, and nothing else.
@@ -237,16 +251,21 @@ pub trait SessionWatch: Send {
     /// payload was delivered, or because the watcher lagged (§7). The queue is
     /// always drained first, so an event is never dropped in favour of the end of
     /// the stream.
+    ///
+    /// A bus whose state lock is poisoned is reported as [`WatchPoll::Poisoned`] and
+    /// never as an end of stream: the session may be intact, and a failure to read it
+    /// must not look like an orderly close.
     fn pull(&mut self) -> WatchPoll;
 }
 
 /// Why a watch could not be opened.
 ///
-/// These are the two conditions `WatchIndexingSession` reports before it sends any
-/// message (`STREAMING-PROTOCOL.md` §6 and §11), so this type carries enough for
-/// the transport to choose the status without inspecting a message string:
-/// `NOT_FOUND` for an unknown session and `INVALID_ARGUMENT` for a `from_sequence`
-/// the session cannot satisfy.
+/// These are the conditions `WatchIndexingSession` reports before it sends any
+/// message (`STREAMING-PROTOCOL.md` §6 and §11), so this type carries enough for the
+/// transport to choose the status without inspecting a message string: `NOT_FOUND` for
+/// an unknown session, `INVALID_ARGUMENT` for a `from_sequence` the session cannot
+/// satisfy, and `INTERNAL` for a state behind a poisoned lock — which is neither of the
+/// other two, because the session may exist and still be unreadable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchError {
     /// No session with this id exists.
@@ -261,6 +280,18 @@ pub enum WatchError {
         requested: u64,
         /// The newest sequence the session has assigned.
         last_sequence: u64,
+    },
+    /// The state a watch would read is behind a poisoned lock, so the session exists
+    /// but cannot be served.
+    ///
+    /// It is its own condition and not [`Self::SessionNotFound`]: the session is not
+    /// absent, the store that holds it is unusable, and
+    /// `docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5 forbids reporting a poisoned store as
+    /// `NOT_FOUND`. The transport answers `INTERNAL`.
+    Poisoned {
+        /// The name of the lock that was poisoned. Local detail, never sent to a
+        /// client.
+        lock: &'static str,
     },
 }
 
@@ -277,6 +308,12 @@ impl fmt::Display for WatchError {
                 formatter,
                 "from_sequence {requested} is beyond the session's last sequence {last_sequence}"
             ),
+            Self::Poisoned { lock } => {
+                write!(
+                    formatter,
+                    "indexing session state unavailable: {lock} is poisoned"
+                )
+            }
         }
     }
 }

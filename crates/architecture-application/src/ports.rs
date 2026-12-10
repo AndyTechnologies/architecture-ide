@@ -135,6 +135,13 @@ pub trait SessionCoordinator: Send + Sync {
     /// in every case except the `last + 1` attach, and capturing that snapshot and
     /// registering the subscriber happen inside one critical section, so no event
     /// can be published into the gap between them (§5).
+    ///
+    /// A session whose state sits behind a poisoned lock is [`WatchError::Poisoned`]
+    /// and not [`WatchError::SessionNotFound`]: the session may exist and still be
+    /// unreadable, and a store nobody can read is not an absent resource
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5). The type carries the condition so a
+    /// transport answers with the status the document fixes instead of guessing from a
+    /// message string.
     fn watch_session(
         &self,
         session_id: &SessionId,

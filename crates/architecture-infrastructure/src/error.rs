@@ -37,6 +37,17 @@ pub enum AppError {
     RonSpanned(#[from] SpannedError),
     #[error("walk error: {0}")]
     Walk(String),
+    /// A mutex in this crate was poisoned: a thread panicked while it held the guard,
+    /// so the state behind it may be half-written.
+    ///
+    /// The lock is named — never the state it protects — because the name is what a
+    /// local log needs to identify the offending structure, and it is a constant, so
+    /// it cannot carry a path, a configuration value or a client's input with it
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §4). The IPC projection is
+    /// [`AppErrorIpc::Internal`] on purpose: a poisoned store is a server defect and
+    /// the IPC surface must not widen to describe it (`ERROR-BOUNDARIES.md` §3.1).
+    #[error("lock poisoned: {lock}")]
+    PoisonedLock { lock: &'static str },
 }
 
 /// Serializable version of AppError for IPC.
@@ -73,6 +84,14 @@ impl AppError {
                 message: e.to_string(),
             },
             AppError::Walk(e) => AppErrorIpc::Walk { message: e.clone() },
+            // The poison is reported as the one `internal` code the IPC surface
+            // already has, so a frontend that branches on codes needs no new branch.
+            // The lock's name travels in the message field for the local log and is
+            // dropped by [`AppErrorIpc::to_tuple`], which is what the command layer
+            // exposes.
+            AppError::PoisonedLock { lock } => AppErrorIpc::Internal {
+                message: format!("lock poisoned: {lock}"),
+            },
         }
     }
 }
@@ -101,5 +120,33 @@ impl AppErrorIpc {
             AppErrorIpc::RonSpanned { message } => ("ron_error".into(), message.clone()),
             AppErrorIpc::Walk { message } => ("walk_error".into(), message.clone()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue #30 (H4): a poisoned lock reaches the command layer as the one `internal`
+    /// code the IPC surface already has, so a frontend that branches on codes needs no
+    /// new branch — and the lock's name, local detail, is dropped by the tuple the
+    /// command layer exposes.
+    #[test]
+    fn a_poisoned_lock_projects_to_the_existing_internal_code() {
+        let projected = AppError::PoisonedLock {
+            lock: "session bus state",
+        }
+        .to_ipc();
+
+        assert_eq!(
+            projected,
+            AppErrorIpc::Internal {
+                message: "lock poisoned: session bus state".to_string(),
+            }
+        );
+        assert_eq!(
+            projected.to_tuple(),
+            ("internal".to_string(), "internal error".to_string())
+        );
     }
 }

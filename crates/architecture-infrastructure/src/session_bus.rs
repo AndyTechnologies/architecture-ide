@@ -38,6 +38,25 @@
 //! subscriber queue and waits again, so a spurious wake-up costs one lock
 //! acquisition and never a delivered event.
 //!
+//! ## Poisoning
+//!
+//! A mutex is poisoned when a thread panicked while it held the guard, and the state
+//! behind it may be half-written. The bus therefore never unwraps an acquisition and
+//! never recovers the inner value: all seven of them — `register`, `publish`, `watch`,
+//! `remove`, `subscriber_count`, `pull` and the `Condvar` reacquisition inside `pull`
+//! — report [`AppError::PoisonedLock`] or its port-boundary counterparts
+//! ([`WatchError::Poisoned`], [`WatchPoll::Poisoned`]) instead of panicking, which is
+//! typed at the boundary and `INTERNAL` on the wire
+//! (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5). The one decided exception is
+//! [`Drop` for `SessionWatchHandle`](SessionWatchHandle): it cannot return an error
+//! and it runs during unwinding, so it skips the removal and says so rather than
+//! panicking while a panic is already in flight.
+//!
+//! `scripts/check-locks.py` is that rule's gate: it finds an acquisition whose result
+//! is unwrapped even when the acquisition and the unwrap sit on different lines, and
+//! it finds a `Condvar` wait on a mutex that can be poisoned — the two shapes a
+//! `grep 'lock().unwrap()'` cannot see.
+//!
 //! ## Two bounds that meet
 //!
 //! The replay ring holds 256 events (§6) and a subscriber's queue holds 128 (§7).
@@ -57,7 +76,9 @@ use architecture_domain::{
     AnalysisWarning, IndexingSession, SessionId, Timestamp, WarningCollection, WarningId,
 };
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+use crate::error::AppError;
 
 /// The number of events a session retains for replay (§6): sequences
 /// `[max(1, last - 255), last]`.
@@ -65,6 +86,14 @@ pub const REPLAY_CAPACITY: usize = 256;
 
 /// The number of undelivered events one subscriber may hold (§7).
 pub const SUBSCRIBER_CAPACITY: usize = 128;
+
+/// The name every typed poison failure reports for the bus's one lock.
+///
+/// A static name, not a path and not a value: it identifies the lock in a log and it
+/// is the same string the IPC projection prints. It is what the transport keeps out
+/// of the wire, because a client is told the failure is internal and not which
+/// structure failed.
+const BUS_LOCK: &str = "session bus state";
 
 /// The event bus every indexing session publishes into.
 ///
@@ -85,6 +114,20 @@ struct BusInner {
     state: Mutex<BusState>,
     /// Signalled whenever an event is published or a subscriber is closed.
     published: Condvar,
+}
+
+impl BusInner {
+    /// Acquire the bus's one lock, reporting a poisoned mutex as a typed failure.
+    ///
+    /// Poisoning means a thread panicked while it held the guard, so the state may be
+    /// half-written; recovering it with `into_inner()` would be continuing on that
+    /// half-written state, which is the one thing this module refuses to do
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5). Every caller propagates instead.
+    fn lock(&self) -> Result<MutexGuard<'_, BusState>, AppError> {
+        self.state
+            .lock()
+            .map_err(|_| AppError::PoisonedLock { lock: BUS_LOCK })
+    }
 }
 
 #[derive(Default)]
@@ -229,8 +272,16 @@ impl SessionBus {
     ///
     /// Called by the coordinator when it creates a session; a session that was
     /// never registered has no events and cannot be watched.
-    pub fn register(&self, session: &IndexingSession, emitted_at: Timestamp) {
-        let mut state = self.inner.state.lock().unwrap();
+    ///
+    /// The only failure is [`AppError::PoisonedLock`]: another thread panicked while
+    /// it held the bus lock, so this registration is refused rather than applied to
+    /// state nobody can trust.
+    pub fn register(
+        &self,
+        session: &IndexingSession,
+        emitted_at: Timestamp,
+    ) -> Result<(), AppError> {
+        let mut state = self.inner.lock()?;
         let snapshot = SessionSnapshot::capture(session);
         let mut record = SessionRecord {
             sequence: 1,
@@ -249,6 +300,7 @@ impl SessionBus {
         state.sessions.insert(session.id.clone(), record);
         drop(state);
         self.inner.published.notify_all();
+        Ok(())
     }
 
     /// Publish the state `session` currently holds.
@@ -266,8 +318,15 @@ impl SessionBus {
     ///
     /// Publishing never waits for a subscriber: a full queue is handled by the
     /// lagged path, never by blocking the caller (§7).
-    pub fn publish(&self, session: &IndexingSession, emitted_at: Timestamp) {
-        let mut state = self.inner.state.lock().unwrap();
+    ///
+    /// The only failure is [`AppError::PoisonedLock`], and it is reported before any
+    /// event is assigned: a poisoned bus takes no sequence and delivers nothing.
+    pub fn publish(
+        &self,
+        session: &IndexingSession,
+        emitted_at: Timestamp,
+    ) -> Result<(), AppError> {
+        let mut state = self.inner.lock()?;
         let Some(record) = state.sessions.get_mut(&session.id) else {
             // A session that was never registered has no stream to publish into.
             // Registration is the coordinator's job (`register`), so this is a
@@ -278,10 +337,10 @@ impl SessionBus {
                 "publish for an unregistered session: {}",
                 session.id.0
             );
-            return;
+            return Ok(());
         };
         if record.terminal {
-            return;
+            return Ok(());
         }
 
         let next = SessionSnapshot::capture(session);
@@ -329,6 +388,7 @@ impl SessionBus {
 
         drop(state);
         self.inner.published.notify_all();
+        Ok(())
     }
 
     /// Open a watch on one session, replaying from `from_sequence`.
@@ -357,12 +417,20 @@ impl SessionBus {
     /// retained window could not be continued without a hole. Because a delta carries the complete progress value and a warning batch
     /// is relative, replaying the contiguous suffix over any base ends at the state
     /// the newest event describes.
+    ///
+    /// A poisoned bus is [`WatchError::Poisoned`] and not
+    /// [`WatchError::SessionNotFound`]: the session may well exist, and a lock nobody
+    /// can acquire is not evidence of an absent session
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
     pub fn watch(
         &self,
         session_id: &SessionId,
         from_sequence: u64,
     ) -> Result<Box<dyn SessionWatch>, WatchError> {
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|_| WatchError::Poisoned { lock: BUS_LOCK })?;
         let Some(record) = state.sessions.get_mut(session_id) else {
             return Err(WatchError::SessionNotFound {
                 session_id: session_id.clone(),
@@ -427,12 +495,15 @@ impl SessionBus {
     /// Called when the coordinator removes a session. It does not touch the
     /// cancellation token or the session status: removing the record is bookkeeping,
     /// not cancellation (§9).
-    pub fn remove(&self, session_id: &SessionId) -> bool {
-        let mut state = self.inner.state.lock().unwrap();
+    ///
+    /// The only failure is [`AppError::PoisonedLock`]: the removal did not happen, and
+    /// reporting `false` instead would claim the session was already gone.
+    pub fn remove(&self, session_id: &SessionId) -> Result<bool, AppError> {
+        let mut state = self.inner.lock()?;
         let removed = state.sessions.remove(session_id).is_some();
         drop(state);
         self.inner.published.notify_all();
-        removed
+        Ok(removed)
     }
 
     /// How many watches are attached to one session.
@@ -440,14 +511,16 @@ impl SessionBus {
     /// Diagnostics, and the observable behind "dropping a watch removes the
     /// subscriber": a transport can log it, and the tests read it instead of
     /// inspecting the record.
-    pub fn subscriber_count(&self, session_id: &SessionId) -> usize {
-        self.inner
-            .state
-            .lock()
-            .unwrap()
+    ///
+    /// A poisoned bus is an error and not `0`: zero is the answer "nobody is watching
+    /// this session", which is exactly the claim a poisoned store cannot support
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
+    pub fn subscriber_count(&self, session_id: &SessionId) -> Result<usize, AppError> {
+        let state = self.inner.lock()?;
+        Ok(state
             .sessions
             .get(session_id)
-            .map_or(0, |record| record.subscribers.len())
+            .map_or(0, |record| record.subscribers.len()))
     }
 }
 
@@ -485,12 +558,22 @@ struct SessionWatchHandle {
 
 impl SessionWatch for SessionWatchHandle {
     fn pull(&mut self) -> WatchPoll {
-        let mut state = self.inner.state.lock().unwrap();
+        // Both acquisitions of the bus's one lock report a poison: the acquisition
+        // below, and the `Condvar` wait that reacquires it on every wake-up. Neither
+        // can fall back to a panic, because the caller of `pull` is the transport's
+        // blocking task and a panic there is a poisoned lock nobody hears about.
+        let mut state = match self.inner.lock() {
+            Ok(state) => state,
+            Err(_) => return WatchPoll::Poisoned { lock: BUS_LOCK },
+        };
         loop {
             match next_poll(&mut state, &self.session_id, self.subscriber_id) {
                 NextPoll::Poll(poll) => return poll,
                 NextPoll::Gone => return WatchPoll::Finished(WatchEnd::Terminal),
-                NextPoll::Wait => state = self.inner.published.wait(state).unwrap(),
+                NextPoll::Wait => match self.inner.published.wait(state) {
+                    Ok(guard) => state = guard,
+                    Err(_) => return WatchPoll::Poisoned { lock: BUS_LOCK },
+                },
             }
         }
     }
@@ -546,7 +629,17 @@ impl Drop for SessionWatchHandle {
         // Dropping a watch removes the subscription and nothing else: no
         // cancellation token is fired, no status changes and the run continues
         // (§9).
-        let mut state = self.inner.state.lock().unwrap();
+        //
+        // A poisoned lock is the one decided non-panicking path in this module. `Drop`
+        // cannot report a failure and it runs while a panic may already be unwinding,
+        // so panicking here would abort the process instead of reporting anything. The
+        // removal is skipped and the record keeps a subscriber that can never be
+        // polled again, which is the lesser defect: the alternative is a second panic
+        // on top of the first. `scripts/check-locks.py` allows this shape because the
+        // acquisition's result is matched, not unwrapped.
+        let Ok(mut state) = self.inner.lock() else {
+            return;
+        };
         if let Some(record) = state.sessions.get_mut(&self.session_id) {
             record
                 .subscribers
@@ -579,7 +672,7 @@ mod tests {
     fn registered(id: &str) -> (SessionBus, IndexingSession) {
         let bus = SessionBus::new();
         let session = session(id);
-        bus.register(&session, ts(0));
+        bus.register(&session, ts(0)).unwrap();
         (bus, session)
     }
 
@@ -611,6 +704,9 @@ mod tests {
             match watch.pull() {
                 WatchPoll::Event(event) => events.push(event),
                 WatchPoll::Finished(end) => return (events, end),
+                WatchPoll::Poisoned { lock } => {
+                    panic!("this bus is not poisoned, but {lock} was reported")
+                }
             }
         }
     }
@@ -645,7 +741,7 @@ mod tests {
 
         for processed in 1..=3 {
             session.progress.processed_files = processed;
-            bus.publish(&session, ts(processed as u64));
+            bus.publish(&session, ts(processed as u64)).unwrap();
         }
         let deltas = pull_events(&mut *watch, 3);
         assert_eq!(sequences(&deltas), vec![2, 3, 4]);
@@ -659,7 +755,7 @@ mod tests {
 
         // A publish that changes nothing is not an event, so it takes no sequence:
         // gap-freeness is a property of the bus, not of the caller's discipline.
-        bus.publish(&session, ts(99));
+        bus.publish(&session, ts(99)).unwrap();
         let mut current = bus.watch(&session.id, 0).unwrap();
         assert_eq!(pull_one(&mut *current).sequence, 4);
     }
@@ -686,7 +782,7 @@ mod tests {
         // A status change is a delta that carries the status, never a snapshot.
         session.progress.status = IndexingStatus::Hashing;
         session.progress.message = Some("Reading and hashing files".into());
-        bus.publish(&session, ts(1));
+        bus.publish(&session, ts(1)).unwrap();
         let delta = pull_one(&mut *watch);
         match &delta.payload {
             SessionEventPayload::Delta(delta) => {
@@ -699,7 +795,7 @@ mod tests {
 
         // A new warning is a batch that mutates the list, not a restatement of it.
         session.add_warning(warning("w-1"));
-        bus.publish(&session, ts(2));
+        bus.publish(&session, ts(2)).unwrap();
         let batch = pull_one(&mut *watch);
         match &batch.payload {
             SessionEventPayload::Warnings(warnings) => {
@@ -713,7 +809,7 @@ mod tests {
         // The warning count it moved is a progress change, so a delta follows the
         // batch instead of the batch restating the whole list.
         session.progress.warning_count = session.warnings.len();
-        bus.publish(&session, ts(3));
+        bus.publish(&session, ts(3)).unwrap();
         let follow_up = pull_one(&mut *watch);
         match &follow_up.payload {
             SessionEventPayload::Delta(delta) => {
@@ -725,7 +821,7 @@ mod tests {
 
         // Publishing a snapshot id is a delta carrying it.
         session.snapshot_id = Some(SnapshotId::from_bytes([7u8; 32]));
-        bus.publish(&session, ts(4));
+        bus.publish(&session, ts(4)).unwrap();
         let delta = pull_one(&mut *watch);
         match &delta.payload {
             SessionEventPayload::Delta(delta) => assert_eq!(delta.snapshot_id, session.snapshot_id),
@@ -754,7 +850,7 @@ mod tests {
                 let n = producer_published.fetch_add(1, Ordering::Relaxed) + 1;
                 producer_session.progress.processed_files = n as usize;
                 producer_session.progress.total_files = n as usize;
-                producer_bus.publish(&producer_session, ts(n));
+                producer_bus.publish(&producer_session, ts(n)).unwrap();
             }
         });
 
@@ -804,7 +900,7 @@ mod tests {
         let (bus, mut session) = registered("sess-replay");
         for n in 1..=10usize {
             session.progress.processed_files = n;
-            bus.publish(&session, ts(n as u64));
+            bus.publish(&session, ts(n as u64)).unwrap();
         }
         // The creation snapshot plus ten deltas.
         let mut last = 11u64;
@@ -815,7 +911,7 @@ mod tests {
         assert!(is_snapshot(&opening));
         assert_eq!(opening.sequence, last);
         session.progress.processed_files = 11;
-        bus.publish(&session, ts(11));
+        bus.publish(&session, ts(11)).unwrap();
         last += 1;
         assert_eq!(
             pull_one(&mut *watch).sequence,
@@ -840,7 +936,7 @@ mod tests {
         // `last + 1` attaches with no snapshot at all and no replay.
         let mut attach = bus.watch(&session.id, last + 1).unwrap();
         session.progress.processed_files = last as usize;
-        bus.publish(&session, ts(last));
+        bus.publish(&session, ts(last)).unwrap();
         last += 1;
         let attached = pull_one(&mut *attach);
         assert_eq!(attached.sequence, last);
@@ -867,7 +963,7 @@ mod tests {
         const DELTAS: usize = 300;
         for n in 1..=DELTAS {
             session.progress.processed_files = n;
-            bus.publish(&session, ts(n as u64));
+            bus.publish(&session, ts(n as u64)).unwrap();
         }
         let last = 1 + DELTAS as u64;
         assert_eq!(REPLAY_CAPACITY, 256);
@@ -891,7 +987,7 @@ mod tests {
         assert!(is_snapshot(&snapshot));
         assert_eq!(snapshot.sequence, last);
         session.progress.processed_files = DELTAS + 1;
-        bus.publish(&session, ts(999));
+        bus.publish(&session, ts(999)).unwrap();
         assert_eq!(
             pull_one(&mut *past_buffer).sequence,
             last + 1,
@@ -912,11 +1008,11 @@ mod tests {
         for _ in 0..(SUBSCRIBER_CAPACITY - 1) {
             published += 1;
             session.progress.processed_files = published as usize;
-            bus.publish(&session, ts(published));
+            bus.publish(&session, ts(published)).unwrap();
         }
         published += 1;
         session.progress.processed_files = published as usize;
-        bus.publish(&session, ts(published));
+        bus.publish(&session, ts(published)).unwrap();
         let resync_sequence = published;
 
         // Still not draining: the watch ends, keeping what it already had so the one
@@ -924,7 +1020,7 @@ mod tests {
         for _ in 0..(2 * SUBSCRIBER_CAPACITY) {
             published += 1;
             session.progress.processed_files = published as usize;
-            bus.publish(&session, ts(published));
+            bus.publish(&session, ts(published)).unwrap();
         }
 
         let (events, end) = drain(&mut *watch);
@@ -959,7 +1055,7 @@ mod tests {
         // with a bounded, non-blocking push.
         for n in 1..=10_000u64 {
             session.progress.processed_files = n as usize;
-            bus.publish(&session, ts(n));
+            bus.publish(&session, ts(n)).unwrap();
         }
 
         let (events, end) = drain(&mut *watch);
@@ -978,7 +1074,7 @@ mod tests {
         let (bus, mut session) = registered("sess-two");
         let mut fast = bus.watch(&session.id, 1).unwrap();
         let mut slow = bus.watch(&session.id, 0).unwrap();
-        assert_eq!(bus.subscriber_count(&session.id), 2);
+        assert_eq!(bus.subscriber_count(&session.id).unwrap(), 2);
 
         // Enough steps that the watcher which never pulls overflows, receives its
         // resync snapshot and is closed, while the drained one never lags.
@@ -990,7 +1086,7 @@ mod tests {
         );
         for n in 1..=STEPS as u64 {
             session.progress.processed_files = n as usize;
-            bus.publish(&session, ts(n));
+            bus.publish(&session, ts(n)).unwrap();
             let event = pull_one(&mut *fast);
             expected += 1;
             assert_eq!(
@@ -1005,7 +1101,7 @@ mod tests {
         assert_eq!(slow_end, WatchEnd::Lagged);
         assert!(is_snapshot(&slow_events[0]));
         session.progress.processed_files = STEPS + 1;
-        bus.publish(&session, ts(STEPS as u64 + 1));
+        bus.publish(&session, ts(STEPS as u64 + 1)).unwrap();
         assert_eq!(
             pull_one(&mut *fast).sequence,
             expected + 1,
@@ -1023,7 +1119,7 @@ mod tests {
 
         session.progress.total_files = 3;
         session.complete(SnapshotId::from_bytes([7u8; 32]), ts(5));
-        bus.publish(&session, ts(5));
+        bus.publish(&session, ts(5)).unwrap();
 
         let (events, end) = drain(&mut *watch);
         assert_eq!(end, WatchEnd::Terminal);
@@ -1046,7 +1142,7 @@ mod tests {
 
         // A late mutation cannot reopen or extend the stream.
         session.progress.processed_files = 1;
-        bus.publish(&session, ts(9));
+        bus.publish(&session, ts(9)).unwrap();
         let mut late = bus.watch(&session.id, 0).unwrap();
         assert_eq!(pull_one(&mut *late).sequence, last.sequence);
     }
@@ -1059,7 +1155,7 @@ mod tests {
         session.progress.total_files = 2;
         session.progress.processed_files = 2;
         session.complete(SnapshotId::from_bytes([9u8; 32]), ts(3));
-        bus.publish(&session, ts(3));
+        bus.publish(&session, ts(3)).unwrap();
 
         let last = pull_one(&mut *bus.watch(&session.id, 0).unwrap());
 
@@ -1094,15 +1190,15 @@ mod tests {
     fn test_dropping_a_watch_removes_only_the_subscriber() {
         let (bus, mut session) = registered("sess-drop");
         let watch = bus.watch(&session.id, 0).unwrap();
-        assert_eq!(bus.subscriber_count(&session.id), 1);
+        assert_eq!(bus.subscriber_count(&session.id).unwrap(), 1);
 
         drop(watch);
-        assert_eq!(bus.subscriber_count(&session.id), 0);
+        assert_eq!(bus.subscriber_count(&session.id).unwrap(), 0);
 
         // The record, its sequence and its ring outlive the subscription, so the
         // session can be watched again and continues where it was.
         session.progress.processed_files = 1;
-        bus.publish(&session, ts(1));
+        bus.publish(&session, ts(1)).unwrap();
         let mut later = bus.watch(&session.id, 0).unwrap();
         assert_eq!(pull_one(&mut *later).sequence, 2);
     }
@@ -1114,8 +1210,8 @@ mod tests {
         let bus = SessionBus::new();
         let mut left = session("sess-left");
         let mut right = session("sess-right");
-        bus.register(&left, ts(0));
-        bus.register(&right, ts(0));
+        bus.register(&left, ts(0)).unwrap();
+        bus.register(&right, ts(0)).unwrap();
 
         let mut left_watch = bus.watch(&left.id, 0).unwrap();
         let opening = pull_one(&mut *left_watch);
@@ -1123,14 +1219,14 @@ mod tests {
 
         for n in 1..=3u64 {
             right.progress.processed_files = n as usize;
-            bus.publish(&right, ts(n));
+            bus.publish(&right, ts(n)).unwrap();
         }
 
         // The watcher on the left received nothing while the right session published:
         // its next event is the left session's own next sequence, carrying the left
         // session's progress.
         left.progress.processed_files = 1;
-        bus.publish(&left, ts(4));
+        bus.publish(&left, ts(4)).unwrap();
         let next = pull_one(&mut *left_watch);
         assert_eq!(
             next.sequence,
@@ -1150,5 +1246,69 @@ mod tests {
         let right_last = pull_one(&mut *bus.watch(&right.id, 0).unwrap()).sequence;
         assert_eq!(left_last, 2);
         assert_eq!(right_last, 4);
+    }
+
+    /// Issue #30 (H4): a poisoned bus lock is a typed failure, never a panic.
+    ///
+    /// The poison is built inside this thread: a guard is taken and the thread
+    /// panics while it is alive, so the guard's `Drop` marks the mutex poisoned.
+    /// That is the state a panicking producer leaves behind, and every entry point
+    /// must report it — panicking again on the poison is what took the process down
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
+    #[test]
+    fn test_a_poisoned_bus_lock_is_a_typed_failure() {
+        let bus = SessionBus::new();
+        let active = session("sess-poison");
+        bus.register(&active, ts(0)).unwrap();
+
+        // The watch is opened *before* the poison, so its own pull is one of the
+        // paths under test rather than the opening failure.
+        let mut watch = bus.watch(&active.id, 0).unwrap();
+        assert_eq!(bus.subscriber_count(&active.id).unwrap(), 1);
+
+        let inner = Arc::clone(&bus.inner);
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = inner
+                .state
+                .lock()
+                .expect("a fresh bus lock is not poisoned");
+            panic!("a producer panicked while it held the bus lock");
+        }));
+        assert!(
+            poisoned.is_err(),
+            "the guard must be alive when the thread panics, or nothing is poisoned"
+        );
+
+        // The four infrastructure entry points report it as one typed value and do
+        // not touch the state they cannot trust.
+        assert!(matches!(
+            bus.register(&active, ts(1)),
+            Err(AppError::PoisonedLock { lock: BUS_LOCK })
+        ));
+        assert!(matches!(
+            bus.publish(&active, ts(2)),
+            Err(AppError::PoisonedLock { lock: BUS_LOCK })
+        ));
+        assert!(matches!(
+            bus.remove(&active.id),
+            Err(AppError::PoisonedLock { lock: BUS_LOCK })
+        ));
+        assert!(matches!(
+            bus.subscriber_count(&active.id),
+            Err(AppError::PoisonedLock { lock: BUS_LOCK })
+        ));
+
+        // The port's two contracts carry the same condition, because the transport
+        // matches on them: an unreadable session is not an absent one.
+        match bus.watch(&active.id, 0) {
+            Err(WatchError::Poisoned { lock }) => assert_eq!(lock, BUS_LOCK),
+            Ok(_) => panic!("a poisoned bus cannot serve a watch"),
+            Err(other) => panic!("wrong condition for a poisoned lock: {other}"),
+        }
+        assert_eq!(watch.pull(), WatchPoll::Poisoned { lock: BUS_LOCK });
+
+        // Dropping a watch after the poison skips the removal and does not panic:
+        // the one decided non-panicking path, because `Drop` runs during unwinding.
+        drop(watch);
     }
 }

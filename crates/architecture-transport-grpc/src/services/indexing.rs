@@ -16,14 +16,26 @@
 //! `architecture-application::session_event` is the only event vocabulary in the
 //! workspace, so this file maps values and nothing else.
 //!
-//! # Two ends and two rejections
+//! # Ends, rejections and a poison
+//!
+//! A watch can be rejected before the first message for three reasons — an unknown
+//! session, a position the session cannot satisfy, and a state behind a poisoned lock —
+//! and the first two are the client's while the third is the server's. It can also end
+//! in two ways, one of which is a failure.
 //!
 //! | Port outcome | Wire result |
 //! | --- | --- |
 //! | `WatchError::SessionNotFound` | `NOT_FOUND`, before the first message |
 //! | `WatchError::SequenceOutOfRange` | `INVALID_ARGUMENT`, before the first message |
+//! | `WatchError::Poisoned` | `INTERNAL`, before the first message |
+//! | `WatchPoll::Poisoned` | `INTERNAL`, then the stream stops |
 //! | `WatchPoll::Finished(WatchEnd::Terminal)` | the stream ends cleanly (`OK`) |
 //! | `WatchPoll::Finished(WatchEnd::Lagged)` | `RESOURCE_EXHAUSTED` |
+//!
+//! A poisoned lock is the one row that is neither an end of stream nor a client
+//! error. It is not reported as an end and not as an empty stream, because a store
+//! nobody can read is not a session that ended (`docs/rfc/f0.2/ERROR-BOUNDARIES.md`
+//! §5).
 //!
 //! Neither end touches the session's cancellation token: dropping the stream removes
 //! the subscription, and only `CancelIndexing` fires the token
@@ -185,8 +197,8 @@ impl IndexingServiceApi for IndexingService {
 
     /// Observe a session.
     ///
-    /// The two rejections are answered here, before a stream exists: opening the watch
-    /// is the call that reports them, so the client receives a failed RPC and never a
+    /// The rejections are answered here, before a stream exists: opening the watch is
+    /// the call that reports them, so the client receives a failed RPC and never a
     /// message followed by a failure.
     async fn watch_indexing_session(
         &self,
@@ -233,6 +245,14 @@ fn forward(mut watch: Box<dyn SessionWatch>, sender: mpsc::Sender<Result<Indexin
             // The one end that is a failure: the subscriber did not drain its queue.
             WatchPoll::Finished(WatchEnd::Lagged) => {
                 let _ = sender.blocking_send(Err(error_mapping::watch_lagged()));
+                return;
+            }
+            // A poisoned bus is a server defect, not the end of the session. The
+            // client is told the failure is internal and the stream stops; the
+            // alternative — closing as if the session had finished — is the one thing
+            // `ERROR-BOUNDARIES.md` §5 forbids reporting a poisoned store as.
+            WatchPoll::Poisoned { .. } => {
+                let _ = sender.blocking_send(Err(error_mapping::poisoned_lock()));
                 return;
             }
         }
