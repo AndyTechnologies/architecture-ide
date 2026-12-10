@@ -103,7 +103,7 @@ The consequence is verifiable in one sentence. The application layer's graph ser
 (`crates/architecture-application/src/application.rs:216-223`) and from `get_graph_projection`
 (`:204-212`), both marked `#[allow(dead_code)]` at `:203` and `:215`, inside a module that is itself
 `#[allow(dead_code)]` (`:198`) — and nothing calls either function: not the transport, not the
-thirteen registered Tauri commands (`apps/desktop/src-tauri/src/lib.rs:69-82`), not the tests.
+thirteen registered Tauri commands (`apps/desktop/src-tauri/src/lib.rs:69`), not the tests.
 
 Three more facts sharpen it, and each corrects a premise worth stating precisely:
 
@@ -256,7 +256,7 @@ structural rather than missing data.
   (`indexing_coordinator.rs:228-229`). The same decision is *also* rendered as warnings with
   stable codes for five of the nine classifications — `FileTooLarge`, `BinaryFileSkipped`,
   `FileUnreadable`, `ExcludedByIgnoreRule`, `SymlinkNotFollowed`
-  (`indexing_coordinator.rs:113-176`; the codes are in `indexing.proto:102-126`). So one fact has
+  (`indexing_coordinator.rs:111, 148`; the codes are in `indexing.proto:102-126`). So one fact has
   two representations today, one typed and one `Debug`-formatted.
 - **What the contract would carry.** `FileDecision { path, classification, admitted, reason }`, with
   `reason` typed. The candidate vocabulary is `FileClassification` (nine values) plus a small
@@ -343,7 +343,7 @@ that refusal is `E-1`'s entry in the taxonomy of §6.
 **Today: a revision exists in the domain and no request can name it.** `SnapshotId` is a 32-byte
 BLAKE3 digest over the canonical identity inputs — workspace, sorted per-file entries, config hash,
 analyzer version, sorted adapter versions, schema version (`crates/architecture-ir/src/identity.rs:223-274`),
-and `SourceSnapshot::identity_entries` documents the per-entry projection (`snapshot.rs:139-160`).
+and `SourceSnapshot::identity_entries` documents the per-entry projection (`snapshot.rs:159`).
 It already reaches the wire — `IndexingSession.snapshot_id` (`indexing.proto:200-202`),
 `SessionSnapshot.snapshot_id` (`:321-323`), `SessionDelta`, `SessionTerminal` — but **only in
 responses**. Nothing lets a request say which state it means.
@@ -456,7 +456,7 @@ series:
    `crates/architecture-application/src/ports.rs` (the four traits are `SessionCoordinator:78`,
    `WorkspaceDiscovery:177`, `ProjectConfigStore:207`, `GlobalConfigStore:229`), and the only
    application boundary for adapter failure is `PortError`, which is *a message and nothing else*
-   (`ports.rs:40-62`). The two ids are flattened into a `String` before the application layer could
+   (`ports.rs:47`). The two ids are flattened into a `String` before the application layer could
    ever see them.
 2. `ApplicationError::Port { message }` (`crates/architecture-application/src/error.rs:32-34`)
    wraps that text.
@@ -552,7 +552,7 @@ today.** The evidence:
   `workspace.ts`; no `graph.ts`), and **no module outside that directory imports them** except the
   round-trip test `src/lib/grpc/generated.test.ts`.
 - **The desktop app still uses Tauri IPC for business operations.** Thirteen commands are
-  registered at `apps/desktop/src-tauri/src/lib.rs:69-82`, and the frontend's single `invoke` call
+  registered at `apps/desktop/src-tauri/src/lib.rs:69`, and the frontend's single `invoke` call
   site is `calculate_statistics` (`src/lib/tauri/commands.ts:29`) — which RFC-001 `D3` says will be
   deleted rather than published. The server exists and the host starts it (`apps/desktop/src-tauri/src/bootstrap.rs:1-40`),
   but no application code connects to it.
@@ -611,7 +611,7 @@ per-source entries, the config hash, the analyzer version, the sorted adapter ve
 schema version (`crates/architecture-ir/src/identity.rs:247-274`). Each per-source entry is **four
 canonical fields** — `path`, `content_hash`, `classification` discriminant, `admitted`
 (`identity.rs:195-221`, whose own doc comment calls them "its four identity fields"; projected from
-the domain by `snapshot.rs:139-160`). The path is hashed as bytes (`identity.rs:259`), and entries
+the domain by `snapshot.rs:159`). The path is hashed as bytes (`identity.rs:259`), and entries
 are sorted by path before hashing (`:256-257`).
 
 **Therefore, today, the same text under two different paths is two different snapshots** — and,
@@ -715,7 +715,7 @@ the code is what a reviewer will read.
   `SnapshotVerification { snapshot_id, is_consistent, issues }` with per-file issues
   (content changed, size changed, file added, file removed, admission changed) —
   `snapshot.rs:178-232` and `:257-303` — and the indexing coordinator already calls it mid-run to
-  abort on a workspace that changed under it (`indexing_coordinator.rs:612-627`). So a validity
+  abort on a workspace that changed under it (`indexing_coordinator.rs:619`). So a validity
   check is *not* "re-hash files and have nothing to offer back": it has a typed answer with a
   per-file issue list, and RFC-002 §8.9 keeps it.
 - **What is missing is the snapshot to compare against.** Nothing retains one:
@@ -930,7 +930,7 @@ says what the file is; the reason says why it was skipped.
 
 1. **They are orthogonal, and today they are collapsed into free text.** `FileClassification` has
    nine values (`workspace/mod.rs:11-21`) and the pipeline emits five reason codes
-   (`indexing_coordinator.rs:113-176`, codes at `indexing.proto:102-126`), yet the entry carries
+   (`indexing_coordinator.rs:111, 148`, codes at `indexing.proto:102-126`), yet the entry carries
    `skip_reason: Option<String>` filled with the classifier's own text or with
    `format!("not analyzed: {:?}", classification)` (`indexing_coordinator.rs:228-229`, §4.4). One
    fact therefore has two representations — one typed, one `Debug`-formatted — and a consumer can
@@ -1128,7 +1128,7 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 
 | Claim | Evidence |
 | --- | --- |
-| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:198, 203, 215-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs:69-82`; no other caller |
+| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:198, 203, 215-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs:69`; no other caller |
 | `get_warnings` returns an empty collection instead of failing | `application.rs:226-232` |
 | The domain models resolution but nothing builds a graph | `edge.rs:87-100, 159-211`; `graph.rs:123-144`; `indexing_coordinator.rs:245-264`; `architecture-ir/src/` holds `identity.rs` and `lib.rs` only |
 | No graph service is published | `proto/README.md:19-20, 54-58`; `crates/architecture-transport-grpc/src/generated.rs:3-5`; `proto/architecture/v1/` contains four files |
@@ -1136,10 +1136,10 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 | No request can name a revision | `snapshot_id` appears only at `indexing.proto:202, 323, 341, 367` (all response members) |
 | `ErrorDetail` is defined and never constructed | `common.proto:57-70`; zero `ErrorDetail` construction sites under `crates/` and `apps/` |
 | Failures arrive as status + `error-code`, with constant messages | `error_mapping.rs:7-16, 89-102`; RFC-001 §7.4 |
-| `OrphanEndpoint` names edge and missing node, and cannot reach a client | `graph_repository.rs:158-163, 191-196`; `ports.rs:40-62`; `error.rs:32-34`; `error_mapping.rs:100` |
+| `OrphanEndpoint` names edge and missing node, and cannot reach a client | `graph_repository.rs:158-163, 191-196`; `ports.rs:47`; `error.rs:32-34`; `error_mapping.rs:100` |
 | Six error families, 23 variants, 8 emitted codes | §6.3 table; `error_mapping.rs:38-47` |
 | Per-file decisions are computed and not retained | `snapshot.rs:14-36`; `indexing_coordinator.rs:208-242, 536-545, 612-627, 641` |
-| Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-274`; `snapshot.rs:139-160` |
+| Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-274`; `snapshot.rs:159` |
 | The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`; `crates/architecture-infrastructure/src/persistence.rs:1-3, 29-60`; `crates/architecture-domain/src/architecture/snapshot.rs:178-232` |
 | Zero production gRPC clients | `crates/architecture-transport-grpc/tests/support/mod.rs:776-778`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; `src/lib/tauri/commands.ts:29` |
 
