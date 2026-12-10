@@ -40,8 +40,29 @@
 # a reverse `cargo tree`), so that job needs no Tauri system libraries at all and
 # installs none.
 #
-# What this workflow does NOT prove is written next to the job that might mislead:
-# see the `layers` job, whose commands come verbatim from `docs/LAYERS.md` §4.
+# External tools, and which job installs what. Each of these is assumed by a build
+# script or a gate, and a tool that is assumed rather than installed is a red run.
+# This list exists because the first CI run died on the first one:
+#
+#   tool                 needed by         installed where
+#   protoc               rust, host        both jobs, `protobuf-compiler`. Required by
+#                                          crates/architecture-transport-grpc/build.rs
+#                                          (ADR-032, RFC-001 R11) and NOT vendored. It is
+#                                          a library build script, so the "fast" job needs
+#                                          it as much as the host does.
+#   cc, as, ld (gcc)     rust, host        both jobs, `build-essential`. blake3 compiles C
+#                                          and x86-64 assembly through cc-rs; the objects
+#                                          are real files under target/debug/build/blake3-*/out.
+#   pkg-config           host              host only (gtk/webkit2gtk -sys crates)
+#   webkit2gtk, gtk      host              host only
+#   cargo, rustc         rust, host, layers  dtolnay/rust-toolchain@1.98.0
+#   bun 1.4.1            frontend          oven-sh/setup-bun@v2
+#   python3              docs              the runner image's python3, stdlib only
+#
+# What the runner image happens to provide is not counted on: gcc is preinstalled on
+# ubuntu-24.04, and it is still installed explicitly, because "it was there" is how a
+# build breaks on the day the image changes. The cost of apt-get on an already-present
+# package is a few seconds; the cost of the assumption is a red run nobody can read.
 #
 # The first real execution is the pull request that adds this file. What to look for
 # there: the five job names all present, `rust` and `frontend` green in a couple of
@@ -82,13 +103,13 @@ jobs:
   rust:
     name: rust (libs, lint, format)
     runs-on: ubuntu-24.04
-    # A hang guard, not a performance budget. Measured locally on a 20-core machine:
-    # from scratch the test command below took 8m40s; a fully warm re-run of the
-    # three steps cost 1.4s + 19.8s + 22.0s, and the first run after a dependency
-    # bump cost 2.2s + 1m8s + 4m49s. A 4-core runner is several times slower than
-    # this one. No step here compiles the Tauri tree any more, so this job's cost no
-    # longer tracks the host's.
-    timeout-minutes: 60
+    # A hang guard, not a performance budget, and a ceiling for a case nobody has
+    # measured: a 4-core runner with a cold cache. Local reference points from a
+    # 20-core machine: from scratch the test command below took 8m40s; a fully warm
+    # re-run of the three steps cost 1.4s + 19.8s + 22.0s, and the first run after a
+    # dependency bump cost 2.2s + 1m8s + 4m49s. No step here compiles the Tauri tree,
+    # so this job's cost should not track the host's — but it is not a prediction.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -104,6 +125,23 @@ jobs:
       # webkit2gtk.) If a gate here ever starts building the host again, this job
       # will fail in a pkg-config build script, and that is the signal to move the
       # gate to the `host` job rather than to install the libraries here.
+      #
+      # What this job does need, and did not have on the first run: `protoc`, because
+      # architecture-transport-grpc is a library whose build script generates its
+      # Rust from proto/, and a C compiler and assembler for blake3. No version pin
+      # on protoc: apt decides. The next step prints what was actually installed, so
+      # a version too old for the generated code fails the build with that version
+      # in the log, and only then is there evidence to pin.
+      - name: Install protoc and a C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential protobuf-compiler
+
+      - name: Record the tool versions this job actually used
+        run: |
+          protoc --version
+          cc --version | head -1
+
       - name: Cache cargo registry index and crate downloads
         uses: actions/cache@v4
         with:
@@ -158,24 +196,36 @@ jobs:
   host:
     name: host (architecture-ide)
     runs-on: ubuntu-24.04
-    # A hang guard, not a performance budget: the cold path here is the ~299-crate
-    # Tauri tree, measured at ~30 min for the whole gate. With that tree already
-    # built, the two steps below took 3m5s (clippy) and 4m53s (test) locally, and
-    # 53s and 55s on a fully warm re-run.
-    timeout-minutes: 90
+    # A hang guard, not a performance budget, and a ceiling for a case nobody has
+    # measured: a 4-core runner with no cache at all. Local reference points from a
+    # 20-core machine with the tree already built: 3m5s (clippy) and 4m53s (test),
+    # and 53s and 55s on a fully warm re-run; the cold gate is ~30 min there. A
+    # 4-core runner is several times slower than that, which is why the number is
+    # raised well past it. It is a ceiling for an unmeasured case, not a prediction.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
       - name: Rust toolchain 1.98.0
         uses: dtolnay/rust-toolchain@1.98.0
 
-      - name: Install the Tauri Linux system dependencies
+      # `protobuf-compiler` is here for the same reason as in `rust`, not because of
+      # Tauri: architecture-transport-grpc generates its Rust in a build script and
+      # needs protoc (ADR-032, RFC-001 R11). One apt-get for both lists — a second
+      # `apt-get update` in the same job is a minute bought with nothing.
+      - name: Install the Tauri Linux system packages, protoc and a C toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config curl wget file libssl-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
-            libayatana-appindicator3-dev libxdo-dev
+            libayatana-appindicator3-dev libxdo-dev protobuf-compiler
+
+      - name: Record the tool versions this job actually used
+        run: |
+          protoc --version
+          cc --version | head -1
+          pkg-config --modversion webkit2gtk-4.1 gtk+-3.0
 
       - name: Cache cargo registry index and crate downloads
         uses: actions/cache@v4
@@ -265,10 +315,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # No setup-python step: the three scripts below import only the standard
-      # library (checked: no third-party import in scripts/check-docs.py,
-      # scripts/check_docs_test.py, scripts/check_docs_coverage_test.py), and
-      # ubuntu-24.04 ships python3 as 3.12.
+      # No setup-python step: every script below imports only the standard library
+      # (checked: no third-party import in scripts/check-docs.py,
+      # scripts/check_docs_test.py, scripts/check_docs_coverage_test.py,
+      # scripts/check_workflow_test.py), and ubuntu-24.04 ships python3 as 3.12.
+      #
+      # First, the workflow's own invariants: it is the cheapest step here (a few
+      # milliseconds, it reads one YAML file) and it is the one that catches somebody
+      # adding `continue-on-error` to make a red run go away.
+      - name: python3 scripts/check_workflow_test.py
+        run: python3 scripts/check_workflow_test.py
+
       - name: python3 scripts/check-docs.py
         run: python3 scripts/check-docs.py
 
