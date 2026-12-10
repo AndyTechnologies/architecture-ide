@@ -369,6 +369,7 @@ struct ScriptedState {
     sessions: Vec<IndexingSession>,
     scripts: HashMap<SessionId, Vec<SessionEvent>>,
     lagged: HashSet<SessionId>,
+    poisoned: HashSet<SessionId>,
     started: Vec<WorkspaceId>,
     runs: Vec<SessionId>,
     cancelled: Vec<SessionId>,
@@ -405,6 +406,20 @@ impl ScriptedCoordinator {
     /// ends with [`WatchEnd::Lagged`], the way the bus closes a stalled subscriber.
     pub fn lag(&self, session_id: &SessionId) {
         self.inner.lock().unwrap().lagged.insert(session_id.clone());
+    }
+
+    /// Mark a session as poisoned: its watch has no state it can read, so it reports
+    /// [`WatchPoll::Poisoned`] instead of replaying anything, the way the bus does when
+    /// a thread panicked while it held the bus lock (issue #30, H4).
+    ///
+    /// The lock name is the fixture's own; nothing in the adapter may put it on the
+    /// wire, and the test asserts the message is the constant the mapping chooses.
+    pub fn poison(&self, session_id: &SessionId) {
+        self.inner
+            .lock()
+            .unwrap()
+            .poisoned
+            .insert(session_id.clone());
     }
 
     /// Every `start_session` call that succeeded, in call order.
@@ -586,6 +601,15 @@ impl SessionCoordinator for ScriptedCoordinator {
                     queue.push_back(WatchPoll::Event(event.clone()));
                 }
             }
+        }
+
+        // A poisoned session has no state the adapter can serve, so the poison replaces
+        // the queue it just built: nothing is delivered, and the pull reports why
+        // (issue #30, H4).
+        if state.poisoned.contains(session_id) {
+            queue = VecDeque::from([WatchPoll::Poisoned {
+                lock: "scripted bus state",
+            }]);
         }
 
         Ok(Box::new(ScriptedWatch {

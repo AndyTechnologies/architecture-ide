@@ -1309,6 +1309,12 @@ mod tests {
 
         // Dropping a watch after the poison skips the removal and does not panic:
         // the one decided non-panicking path, because `Drop` runs during unwinding.
+        // The bus is still poisoned afterwards, which is what makes the skip a fact
+        // instead of a comment: the drop neither panicked nor recovered the guard.
         drop(watch);
+        assert!(matches!(
+            bus.subscriber_count(&active.id),
+            Err(AppError::PoisonedLock { lock: BUS_LOCK })
+        ));
     }
 }
