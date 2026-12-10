@@ -50,13 +50,11 @@ resolves = { kind = "cargo-edge", from = "architecture-transport-grpc", to = "ar
 expects = "absent"
 digest = "sha256:5ad38304b535c2987dbd24657c1a11b884984ff600d9f389deb0d4e634fee792"
 
-# The `RelationKind` enum does not exist in this tree yet: IR-5 (RFC-002 section 11)
-# owns it, and until it lands the computable fact behind "the relation core is six"
-# is the core set RFC-002 section 8.3 declares. The command below counts the rows of
-# that section's tier table whose `Tier` cell is `core`; it is a structured table
-# count, not a text match. When IR-5 lands, re-pin this claim to
-# `enum-members { file = "crates/architecture-ir/src/...", name = "RelationKind" }`
-# -- knowingly, as a new fact, not by deleting the claim.
+# "The relation core is six" resolves to the core `RelationKind` enum of the IR crate:
+# its variants are the closed core set, counted per variant and not per document row.
+# The extended tier is a different type, not more variants of this one -- extended kinds
+# are `ExtendedKind` values carried in `RelationKindRef`, and the seven deferred kinds
+# are data in `DEFERRED_RELATION_KINDS` -- so an extended kind cannot enter this count.
 [[claim]]
 id = "relation-core-is-six"
 stated = [
@@ -64,7 +62,7 @@ stated = [
   "docs/rfc/RFC-002-canonical-ir.md:320",
   "docs/rfc/RFC-003-parsing-and-language-frontends.md:330",
 ]
-asserts = "The relation core is closed at exactly six kinds; the seven deferred kinds are extended-tier entries, not core variants (the RelationKind enum IR-5 owes is not built yet, so the declared core set is the fact)."
-resolves = { kind = "count", command = ["awk", "/^[|] [0-9]+ [|]/ && /[|] core [|]/ {n++} END {print n+0}", "docs/rfc/RFC-002-canonical-ir.md"] }
-expects = "6"
-digest = "sha256:e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683"
+asserts = "The relation core is closed at exactly six kinds; the seven deferred kinds are extended-tier entries, not variants of the core RelationKind enum."
+resolves = { kind = "enum-members", file = "crates/architecture-ir/src/relation.rs", name = "RelationKind" }
+expects = "6 variant(s): Calls, Contains, Creates, Declares, Implements, Imports"
+digest = "sha256:0ceb383d407088af82f32743b52b49573e8cad0e7193c1432822ef47508d4f6e"
