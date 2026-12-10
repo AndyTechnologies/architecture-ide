@@ -72,13 +72,21 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
   moved, `cargo test -p architecture-ir` 50 passed, clippy and fmt clean, zero workspace
   edges.
 - **T2** — Evidence record (§8.4, crate step IR-4): producer id + version, rule id +
-  version, mode, content hash and input ids, and how it rides on `Fact` and on the
-  fact-set encoding. **Decision needed first**: the module docs call the field additive
-  (no schema bump) while the golden document hash in `tests/fact_set.rs` pins the bytes
-  today, so either the encoding gains an optional section or the schema version and the
-  golden fixture move with it. Spec: S5, S7.
+  version, mode, content hash and input ids, riding on `Fact` and on the fact-set
+  encoding. **Decided by the owner on 2026-12-09: the encoding gains the evidence
+  section as mandatory, `IR_SCHEMA_VERSION` goes to 2 and the golden fixture is
+  regenerated.** Nothing is persisted yet, so a single document shape is worth more
+  than byte compatibility with a format nothing has written. Done: `3c4238b` —
+  `evidence.rs` (kinds, producer, rule, location, record with §8.4 validation),
+  `Fact.evidence` as a set so evidence is additive, `Fact::new` and `FactSet::insert`
+  rejecting an empty set before mutating, schema 2, golden regenerated
+  (`7b60ce88…`, 1695 bytes) by an ignored helper test. 45 + 6 + 8 tests pass, clippy and
+  fmt clean, zero workspace edges. Spec: S5, S7.
 - **T3** — `architecture-parsing` crate: `SourceParser` contract, `ParseResult` over IR
-  facts, TypeScript frontend, fixtures and contract tests. Spec: S1–S5, S7.
+  facts, TypeScript frontend, fixtures and contract tests. The relation record carries
+  `target: Resolved(FactId) | Pending { written }`, decided by the owner on 2026-12-09,
+  so the parser can emit references it must not resolve; the extension is carried to
+  RFC-002 §8.3 in the same task. Spec: S1–S5, S7.
 - **T4** — Rust frontend on the same contract without changing it; a contract change is
   the finding that the design is not language-independent. Spec: S4.
 - **T5** — Indexer passes 1 and 2 over the contract: physical structure, per-file
@@ -86,10 +94,12 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
 
 ## Slice boundary
 
-The first slice is 1018 authored lines over two commits (`1e04d3d` the feature document,
-`f628258` T1), past the ~400-line review budget. T1 does not split cleanly by module
-without leaving a half vocabulary, so the delivery shape when publishing is a chained
-PR: this branch as the first slice, T2 onward as the next one.
+The first slice is 2228 authored lines over four commits (`1e04d3d` the feature
+document, `f628258` T1 vocabularies and identities, `50ae35d` the task record,
+`3c4238b` T2 evidence), past the ~400-line review budget. It does not split by feature
+without leaving a half vocabulary or a half document format behind, so the delivery
+shape when publishing is a chained PR: this branch as the IR substrate slice, T3
+onward as the next one.
 
 ## Log
 
@@ -197,3 +207,12 @@ PR: this branch as the first slice, T2 onward as the next one.
   canonical encoder and the §8.12 attributes (IR-1, IR-2, #51, #56). T1 was re-scoped
   accordingly: it adds only the vocabularies and identities the fact envelope cannot
   mint, which are exactly the rows its own module documentation listed as blocked.
+- **L5** — 2026-12-09, owner decisions on the two questions L3 left open: the relation
+  record carries `target: Resolved(FactId) | Pending { written }` so the parser can emit
+  references it must not resolve, and the §8.4 evidence section is **mandatory** with
+  `IR_SCHEMA_VERSION` raised to 2 and the golden fixture regenerated. Both are carried
+  into T2 (done) and T3.
+- **L6** — 2026-12-09, correction inside T2's own output: `RuleRef::new` reported an
+  empty rule id or version as `EmptyProducerId`/`EmptyProducerVersion`, whose messages
+  talk about the producer. Fixed with `EmptyRuleId`/`EmptyRuleVersion` rather than left
+  as a misleading error from an inherited type.
