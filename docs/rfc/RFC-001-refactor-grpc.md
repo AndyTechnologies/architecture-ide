@@ -12,6 +12,7 @@ and states that anything beyond the implemented scope needs its own authorizatio
 | Document | RFC-001, revision 3 (accepted for the implemented scope) |
 | Status | **Accepted 2026-12-07** for F1–F7, which are implemented and merged; F8–F12 are explicitly **not** authorized by this document (§13) |
 | Refactor baseline (revision 2 audit) | `main` = `origin/main` = `33bb4eb`, **Phase 1 merged** |
+| Reference commit | 2c3e1f2def2df53be9e89e68619d5da4fa7f2957, re-measured 2026-12-10; the row above read `33bb4eb`, and the `crates/` and `proto/` citations in this document name paths that do not exist in that tree |
 | Refactor branch (revision 2) | `refactor/layered-grpc`, created from `33bb4eb`, in sync with `origin/main` |
 | Merged to `main`? | **Yes, twice.** Phase 1 landed as `0490972`, `ce2dee7`, `b733367`, `7a0203f`, `33bb4eb` (the same five changes replayed from the old branch tip). The implementation landed as `0a9bd1b` (six-crate workspace), `07abb75` (application ports), `6c2803d` (Petgraph backend) and `13cfd6b` (PR #10, F1–F4), then `3e34cda` (protos), `8445aa4` (TypeScript codegen), `f778cbb` (server and security), `9e0701f` (session bus), `ca3b0c5` (indexing and streaming), `97e963a` (config service) and `bf892f0` (host bootstrap) for F5–F7; `6763ee6` then removed the application's unused `models` edge |
 | Worktree state at audit (revision 2) | Tracked files clean; the only untracked paths are the F0.2 deliverables (`docs/rfc/`, `odd/tasks/refactor-grpc-and-layering.md`) |
@@ -297,6 +298,24 @@ four-way split does not exist. Nothing is broken by that — one trait with four
 implementations and one caller is a working arrangement — but a reader must not take
 the paragraph above as a description of the code. Closing it (moving the trait and
 splitting it) is F10-or-later work and is not authorized here.
+
+**Amended 2026-12-10: the paragraph above measured 2026-12-07 and stopped describing
+the tree on 2026-12-08, when DR-002 was executed in issue #37 (commit `164678f`, log
+entry L37).** The closure was recorded where the placement was decided, not here: the
+banner of `docs/bible/DOMAIN_MODEL.md:12-18` states it — "§11 also describes
+`ManifestAdapter` as a domain trait; DR-002 moved it out of the domain on 2026-12-08"
+— and the ADR-030 row of `docs/bible/DECISIONS.md:36` and
+`docs/rfc/RFC-002-canonical-ir.md:746` carry the same date. What `2c3e1f2` shows: the
+port is `architecture_application::ports::ManifestAdapter`
+(`crates/architecture-application/src/ports.rs:228`), the registry is
+`crates/architecture-infrastructure/src/manifest.rs:436`, the four adapters implement
+the trait at `:28`, `:171`, `:288` and `:372`, and `grep -rn
+'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/` returns nothing.
+The paragraph's own citations are dead pointers and stay as the record of that
+measurement: `crates/architecture-domain/src/project/mod.rs` is 237 lines and has
+neither name at line 242 or 267, and `manifest.rs:6, 11` is a `use
+architecture_application::ports::ManifestAdapter` line and a doc comment, not an
+implementation.
 
 ## 6. Target architecture
 
@@ -603,6 +622,20 @@ from `architecture-infrastructure/src/manifest.rs`. That is the one place where 
 supersession and §6.2's rows disagree with the tree, and it is recorded here rather than
 smoothed over: a manifest port in `architecture-application` does not exist, and no
 slice was authorized to create one.
+
+**Amended 2026-12-10: this paragraph asserts the opposite of P1's 2026-12-06
+supersession, and the supersession is the half that holds.** It measured 2026-12-07
+and stopped describing the tree on 2026-12-08, when DR-002 was executed in issue #37
+(commit `164678f`, log entry L37), which the banner of
+`docs/bible/DOMAIN_MODEL.md:12-18` and the ADR-030 row of
+`docs/bible/DECISIONS.md:36` record. At `2c3e1f2` a manifest port in
+`architecture-application` **does** exist
+(`crates/architecture-application/src/ports.rs:228`), the registry is
+`crates/architecture-infrastructure/src/manifest.rs:436`, and the two citations above
+name lines that are gone: `crates/architecture-domain/src/project/mod.rs` is 237
+lines. Domain does still keep the values the adapters return — `Project` (`:75`),
+`Package` (`:151`) and `PackageDependency` (`:214`) in that same file — which is what
+DR-002 preserved and what P1 already states.
 
 ## 7. Protobuf contract
 
