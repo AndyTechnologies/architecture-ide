@@ -49,7 +49,7 @@ def claim_text(
     resolves,
     expects,
     digest=None,
-    stated=("doc.md:12",),
+    stated=("doc.md",),
     asserts="a fact worth pinning",
 ):
     if digest is None:
@@ -255,7 +255,7 @@ class GateTest(unittest.TestCase):
                 "no-edge",
                 {"kind": "cargo-edge", "from": "demo", "to": "other"},
                 "absent",
-                stated=("README.md:278", "docs/LAYERS.md:163"),
+                stated=("README.md", "docs/LAYERS.md"),
                 asserts="demo does not depend on other",
             )
         )
@@ -264,7 +264,7 @@ class GateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         out = result.stdout
         self.assertIn("finding claim no-edge: stale", out)
-        self.assertIn("stated: README.md:278, docs/LAYERS.md:163", out)
+        self.assertIn("stated: README.md, docs/LAYERS.md", out)
         self.assertIn("asserts: demo does not depend on other", out)
         self.assertIn(f"recorded digest: {digest_of('absent')}", out)
         self.assertIn(f"current digest:  {digest_of('present: dependencies')}", out)
@@ -380,6 +380,77 @@ class GateTest(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("command exited 3", result.stderr)
+
+    # -- `stated` names a document, never a line (decided 2026-12-10) ---------
+
+    def test_a_path_only_stated_passes(self):
+        self.crate("demo")
+        self.crate("other")
+        self.write("docs/LAYERS.md", "demo does not depend on other\n")
+        self.write("README.md", "demo does not depend on other\n")
+        self.write_manifest(
+            claim_text(
+                "no-edge",
+                {"kind": "cargo-edge", "from": "demo", "to": "other"},
+                "absent",
+                stated=("README.md", "docs/LAYERS.md"),
+            )
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 claim(s) checked, 1 digest(s) verified, 0 stale", result.stdout)
+
+    def test_a_stated_entry_that_names_a_line_exits_two(self):
+        self.crate("demo")
+        self.crate("other")
+        self.write_manifest(
+            claim_text(
+                "no-edge",
+                {"kind": "cargo-edge", "from": "demo", "to": "other"},
+                "absent",
+                stated=("README.md:280",),
+            )
+        )
+        before = self.snapshot()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("`stated` entry 'README.md:280' names a line", result.stderr)
+        self.assertIn("`stated` names a document and never a line", result.stderr)
+        self.assertIn("rots every time the document above it grows", result.stderr)
+        self.assertNotIn("claim(s) checked", result.stdout)
+        self.assertNoWrites(before)
+
+    def test_a_stated_entry_that_names_a_range_exits_two(self):
+        self.crate("demo")
+        self.crate("other")
+        self.write_manifest(
+            claim_text(
+                "no-edge",
+                {"kind": "cargo-edge", "from": "demo", "to": "other"},
+                "absent",
+                stated=("docs/LAYERS.md:163-165",),
+            )
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("`stated` entry 'docs/LAYERS.md:163-165' names a line", result.stderr)
+        self.assertIn("`stated` names a document and never a line", result.stderr)
+
+    def test_a_stated_entry_that_names_a_list_of_lines_exits_two(self):
+        self.crate("demo")
+        self.crate("other")
+        self.write_manifest(
+            claim_text(
+                "no-edge",
+                {"kind": "cargo-edge", "from": "demo", "to": "other"},
+                "absent",
+                stated=("README.md:280, 282",),
+            )
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("`stated` entry 'README.md:280, 282' names a line", result.stderr)
+        self.assertIn("`stated` names a document and never a line", result.stderr)
 
     def test_a_digest_without_the_sha256_prefix_exits_two(self):
         self.write_manifest(
