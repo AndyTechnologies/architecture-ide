@@ -318,7 +318,17 @@ numbers rather than estimates.
 These are the F1 budgets, measured before the crates were filled; F1 created them, and
 §6.2 is the edge table the code satisfies today. The `architecture-transport-grpc` row
 originally read "Depends on application + models only"; it was corrected on 2026-12-07
-against the delivered crate (§6.2, amendment of log entry L32).
+against the delivered crate (§6.2, amendment of log entry L32). **Amended
+2026-12-10 — the `models` half of the same row is closed here, in this annotation and
+not in a second one:** the sentence above records the correction that *added* `domain`
+and says nothing about `models`, so the row above still reads as a dependency set that
+includes it. That half was removed on 2026-12-09 in issue #40 (PR #49), because no file
+under `crates/architecture-transport-grpc/src/` named it; the manifest declares
+`architecture-application` and `architecture-domain` only, and the transport row of
+§6.2, amended the same day, states the edge set the code satisfies today (the line
+numbers are in the amendment under §6.2). The row keeps its wording as the record of
+the F1 budget: one row has one provenance trail, and a second date does not get a
+second paragraph beside it.
 
 ### 6.2 Compilation edge table (authoritative)
 
@@ -329,7 +339,7 @@ against the delivered crate (§6.2, amendment of log entry L32).
 | `architecture-models` | domain; `serde_json` for the domain-metadata conversion boundary (DR-005, log entry L9); `chrono` for the RFC3339 rendering of `Timestamp` at the DTO boundary, which moved with the DTOs in slice 1.3 | infrastructure, application; `architecture-ir` only as a dev-dependency (a DTO test derives a warning identity) |
 | `architecture-application` | domain alone — the `models` edge was removed in `6763ee6` because nothing in the crate named it | infrastructure, transport, `tauri`, `petgraph`, `tonic`, `prost`, `rayon` |
 | `architecture-infrastructure` | domain, application, **`architecture-ir`** (the coordinator's identity calls); models is deliberately absent | transport, `tauri` |
-| `architecture-transport-grpc` | application, models, **domain** (amended 2026-12-07, log entry L32; see below) | infrastructure, `tauri` |
+| `architecture-transport-grpc` | application, models, **domain** (amended 2026-12-07, log entry L32; see below) — the `models` half was removed on 2026-12-09 in issue #40 (PR #49) because nothing in the crate named it, so the manifest declares `application` and `domain` only | infrastructure, `tauri` |
 | `apps/desktop` | five of the six: models, domain, infrastructure, application, transport-grpc | — (this is the only place `tauri` may appear) |
 
 `architecture-ir` (RFC-002 §7.2) is not a row of this table: RFC-002 adds it as a
@@ -410,6 +420,32 @@ only occurrence of `architecture_models` in that crate is a doc comment
 (`conversion/indexing.rs:238`), and its conversions are proto ↔ domain. It is recorded
 as a declared-but-unused edge, the same class of item the application's removed
 `models` edge belonged to.
+
+**Amended 2026-12-10: the manifest evidence in the paragraph above is the
+2026-12-07 measurement, and the transport half of it no longer holds.** The edge
+that paragraph recorded as declared-but-unused was removed on 2026-12-09 in issue
+#40 (PR #49), because no file under `crates/architecture-transport-grpc/src/` ever
+named it and the conversion goes protobuf → domain directly. So
+`crates/architecture-transport-grpc/Cargo.toml` declares
+`architecture-application` at `:7` and `architecture-domain` at `:20`, and carries
+no `architecture-models` entry at all. **The citation above is a dead pointer of the
+kind an existence check cannot catch:** line 17 of that manifest still exists, so
+C3 passes, but it now falls inside the comment block at `:15-19` that records the
+removal, not on a dependency line; the edge the sentence was reading is the
+`architecture-domain` declaration at `:20`. The closing sentence is false in both
+halves today — the edge is not declared, and every remaining occurrence of the name
+in the crate is prose that says the crate does not depend on it: the manifest
+comment, `crates/architecture-transport-grpc/src/lib.rs:11,13`,
+`crates/architecture-transport-grpc/src/conversion/mod.rs:16`, and
+`crates/architecture-transport-grpc/src/conversion/indexing.rs:239` (the doc comment
+the paragraph above cites as `:238`; it moved down one line with its wording). What
+the paragraph states about the other four manifests still holds, re-read for this
+note: application declares domain alone, infrastructure declares application, domain
+and ir at `crates/architecture-infrastructure/Cargo.toml:17-19`, and the desktop host
+declares five path dependencies. The live statement of the transport's edge set is
+the `architecture-transport-grpc` row of §6.2 above, which carries its own
+2026-12-09 clause; this paragraph is kept as the record of what the 2026-12-07
+measurement read.
 
 ### 6.3 Graph contract
 
@@ -1100,7 +1136,7 @@ row and in item 1 above is kept as the record of the DR-004 amendment.
 | R13 | Documentation outside this RFC still describes pre-refactor shapes: the README's crate table, `docs/bible/DOMAIN_MODEL.md`, `DETERMINISM_AND_SNAPSHOTS.md` and the present-tense `SessionManager` prose in `docs/ARCHITECTURE.md` and `DATA_PERSISTENCE_AND_IPC.md`. A reader can be misled by a document the code contradicts. | H21 records it, this revision fixes RFC-001 only, and F10 owns the rest. Nothing in F8–F12 should start from those documents until they are reconciled. |
 | R14 | The port set is narrower than P1 predicted: `FileWalker`, `Hasher`, `TaskExecutor` and `SessionStore` were not declared, the Rayon pool is still a process-global static, and DR-002's manifest port never left Domain. A later slice can assume injection — or a moved contract — that does not exist. | §5 (P1 correction) and §6.5 record the four ports that exist, the manifest trait that stayed, and why the others were not added; S12 still forbids a port with no consumer, so any addition needs a caller first. H5 stays open. |
 | R15 | The transport now depends on `architecture-domain`, which is a permitted edge with a recorded amendment. A permitted edge is the kind that grows. | The absolute prohibitions stay enforceable: no `architecture-infrastructure`, no `tauri`, no repository/file/clock access from the transport (§6.2). Any further widening needs its own recorded amendment and a reason the existing types cannot carry. |
-| R16 | The transport declares `architecture-models` and no code in it names a model type; a declared edge with no consumer invites the assumption that DTOs cross the wire. | Measured in §6.2. Either give it a consumer when a DTO surface is actually used, or remove it with a recorded reason — the same treatment `architecture-application`'s unused `models` edge received in `6763ee6`. |
+| R16 | The transport declares `architecture-models` and no code in it names a model type; a declared edge with no consumer invites the assumption that DTOs cross the wire. | Measured in §6.2. Either give it a consumer when a DTO surface is actually used, or remove it with a recorded reason — the same treatment `architecture-application`'s unused `models` edge received in `6763ee6`. **Closed 2026-12-09 (issue #40, Q1; PR #49) — resolved by removing the edge, not by correcting this row:** no file under `crates/architecture-transport-grpc/src/` ever named a model type, the conversion goes protobuf → domain directly, and `crates/architecture-transport-grpc/Cargo.toml` declares `architecture-application` and `architecture-domain` only. The risk as stated no longer exists; the verdict above is left exactly as it was recorded, because a risk row is closed in place and never rewritten. |
 
 ## 13. Governance and authorization record
 
