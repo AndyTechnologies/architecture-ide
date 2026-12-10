@@ -7,7 +7,11 @@ edition.workspace = true
 # The port-inversion edge (P1): infrastructure implements the technical ports that
 # `architecture-application` declares, so it depends on application — the
 # adapter-to-port direction, which creates no cycle because application depends only
-# on domain and models. It was absent until F6b-1 because the desktop host carried
+# on domain. **Corrected 2026-12-10:** this clause read "on domain and models" until
+# now; it was true until F4 removed the unused `application → models` edge (commit
+# `6763ee6`, 2026-12-07, issue #41 corrected the same claim in the crate header). The
+# manifest is the authority: `crates/architecture-application/Cargo.toml` declares
+# `architecture-domain` alone. It was absent until F6b-1 because the desktop host carried
 # the only adapter; the coordinator now implements `SessionCoordinator` itself and
 # publishes its `session_event` vocabulary (log entry L33).
 architecture-application = { path = "../architecture-application" }
