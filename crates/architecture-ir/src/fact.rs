@@ -352,6 +352,14 @@ pub enum FactError {
         /// The mode the rejected fact arrived with.
         incoming: FactMode,
     },
+    /// An evidence record disagrees with the mode of the fact that carries it.
+    #[error("a fact recorded as {fact:?} cannot carry {evidence:?} evidence")]
+    EvidenceModeMismatch {
+        /// The mode the fact declares (§8.1 property 6).
+        fact: FactMode,
+        /// The mode of the evidence record that disagrees.
+        evidence: FactMode,
+    },
 }
 
 /// A fact of the IR (§8.1).
@@ -407,7 +415,7 @@ impl Fact {
         attributes: AttributeMap,
         evidence: BTreeSet<Evidence>,
     ) -> Result<Self, FactError> {
-        require_evidence(&evidence)?;
+        require_evidence(mode, &evidence)?;
         Ok(Self {
             class,
             scope_key: scope_key.into(),
@@ -444,9 +452,20 @@ impl Fact {
 }
 
 /// §8.1 property 3, in one place for both construction paths.
-fn require_evidence(evidence: &BTreeSet<Evidence>) -> Result<(), FactError> {
+/// §8.1 property 3 and property 6 hold together: a fact carries at least one evidence
+/// record, and every record carries the mode the fact is classified with. Two producers
+/// agreeing on the assertion do not make it extracted *and* declared.
+fn require_evidence(mode: FactMode, evidence: &BTreeSet<Evidence>) -> Result<(), FactError> {
     if evidence.is_empty() {
         return Err(FactError::MissingEvidence);
+    }
+    for record in evidence {
+        if record.mode() != mode {
+            return Err(FactError::EvidenceModeMismatch {
+                fact: mode,
+                evidence: record.mode(),
+            });
+        }
     }
     Ok(())
 }
@@ -520,7 +539,7 @@ impl FactSet {
     /// police. A differing `mode` is rejected whole, because §8.1 property 6 gives a
     /// fact exactly one mode and one assertion cannot be both extracted and declared.
     pub fn insert(&mut self, id: FactId, fact: Fact) -> Result<Option<Fact>, FactError> {
-        require_evidence(&fact.evidence)?;
+        require_evidence(fact.mode, &fact.evidence)?;
 
         let Some(stored) = self.facts.get_mut(&id) else {
             self.facts.insert(id, fact);

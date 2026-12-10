@@ -86,17 +86,35 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
   rejecting an empty set before mutating, schema 2, golden regenerated
   (`7b60ce88…`, 1695 bytes) by an ignored helper test. 45 + 6 + 8 tests pass, clippy and
   fmt clean, zero workspace edges. Spec: S5, S7.
-- **T3** — Parser port in `architecture-application`, Tree-sitter implementation in
-  `architecture-infrastructure`, `SourceParser` contract over IR facts, and the Rust
-  frontend with fixtures and contract tests. No new crate (S7). Note that the relation
-  record's `target: Resolved(FactId) | Pending { written }` question was overtaken by
-  RFC-003: `References` is deferred, so the parser emits six core kinds and no pending
-  references at all. Spec: S1, S2, S3, S5, S7.
-- **T4** — TypeScript frontend on the same contract as the neutrality proof; a contract
+- **T3** — The parser slice, shaped by RFC-003 as it is written, not as planned before
+  reading it:
+  - the **port** is `LanguageFrontend` in `architecture-application::ports`, beside the
+    five that exist: `id()`, `version()`, `descriptors()`, and
+    `extract(SourceInput, &ScopeKeys) -> Extracted { facts, parse }`; the fragment
+    carries class, scope key, subject key, mode and attributes and **no id and no
+    scope**, which is exactly `architecture_ir::fact::Fact`, so no fragment type is
+    invented;
+  - the **implementation** is a Rust frontend in `architecture-infrastructure` on
+    Tree-sitter, and no parser, node or query-capture type may cross the port;
+  - **four kinds ship**, not six: `Contains` (`mod_item` nesting), `Declares`
+    (`function_item`, `struct_item`, `trait_item`, `const_item`, `field_declaration`),
+    `Implements` (`impl_item` with its `trait` field) and `Imports`
+    (`use_declaration.argument`). `Calls` and `Creates` are core but gated on RFC-004,
+    and the seven deferred kinds stay out;
+  - an unresolved end is an attribute (`rust:unresolved_reference`), never a relation;
+  - `ParseRecord`/`ParseStatus` live at the **port**, not in the IR: RFC-003 `DR-LF-02`
+    only *requests* the parse section on `FactSet`, and RFC-002 has not amended itself
+    to carry it yet. When it does, the section lands additively on a document already
+    at schema `2` — the two changes are independent and neither pre-empts the other;
+  - tests: a golden fixture asserting the emitted kind set per construct, a malformed
+    fixture that still yields the facts of its well-formed items, the frontend id and
+    version pinned by a test, and a suite that passes twice unchanged.
+  Spec: S1, S2, S3, S5, S7.
+- **T4** — TypeScript frontend behind the same port, as the neutrality proof; a contract
   change needed to admit it is the finding that the design is not language-neutral.
   Spec: S4.
-- **T5** — Indexer passes 1 and 2 over the contract: physical structure, per-file
-  extraction. Resolution stays out of scope. Spec: S6.
+- **T5** — Indexer passes 1 and 2 over the port: physical structure, per-file extraction.
+  Resolution stays out of scope. Spec: S6.
 
 ## Slice boundary
 
@@ -234,3 +252,15 @@ onward as the next one.
 - **L8** — 2026-12-09, the schema bump of T2 is registered as a dated amendment to
   RFC-002 §8.6 instead of living only in the code and in a PR body, because the document
   is the authority in this repository.
+- **L9** — 2026-12-09, RFC-003 read in full before writing the parser, and it changes
+  four things the earlier plan assumed: the port is `LanguageFrontend` in
+  `architecture-application::ports` (not a crate of ours), the frontend registers an
+  `id` and a `version` in `SnapshotIdentity.adapters` and a test pins both with no naming
+  convention fixed anywhere, only four of the six core kinds are emittable before
+  RFC-004 names the callee and the constructed type, and `DR-LF-02` merely requests the
+  parse section on `FactSet` — "none of them is applied in this change" — so the parse
+  record stays at the port until RFC-002 amends itself. T3 was rewritten to match.
+- **L10** — 2026-12-09, the hole the merge fix left open is closed: a fact's mode and the
+  mode of its own evidence records can no longer disagree (`FactError::EvidenceModeMismatch`),
+  because §8.1 property 6 gives one classifier per fact. Recorded here because the review
+  that found the evidence-merge defect named this as the next one of the same family.

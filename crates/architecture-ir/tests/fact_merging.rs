@@ -188,3 +188,48 @@ fn a_differing_mode_is_rejected_and_leaves_the_set_byte_identical() {
         before_facts
     );
 }
+
+/// §8.1 property 6 is one classifier per fact: an extracted fact cannot carry a
+/// declared record, whichever path builds it.
+#[test]
+fn a_fact_and_its_evidence_cannot_disagree_about_the_mode() {
+    let declared = evidence_record("manifest-reader", FactMode::Declared, 0x31);
+
+    let built = Fact::new(
+        FactClass::Entity,
+        SCOPE_KEY,
+        SUBJECT_KEY,
+        FactMode::Extracted,
+        AttributeMap::new(),
+        BTreeSet::from([declared.clone()]),
+    );
+
+    assert_eq!(
+        built.map(|_| ()),
+        Err(FactError::EvidenceModeMismatch {
+            fact: FactMode::Extracted,
+            evidence: FactMode::Declared,
+        })
+    );
+
+    let mut set = FactSet::new(scope());
+    let mismatched = Fact {
+        class: FactClass::Entity,
+        scope_key: SCOPE_KEY.to_string(),
+        subject_key: SUBJECT_KEY.to_string(),
+        mode: FactMode::Extracted,
+        attributes: AttributeMap::new(),
+        evidence: BTreeSet::from([declared]),
+    };
+    let before = set.canonical_bytes();
+
+    assert_eq!(
+        set.insert(fact_id(0x31), mismatched),
+        Err(FactError::EvidenceModeMismatch {
+            fact: FactMode::Extracted,
+            evidence: FactMode::Declared,
+        })
+    );
+    assert_eq!(set.canonical_bytes(), before);
+    assert!(set.get(&fact_id(0x31)).is_none());
+}
