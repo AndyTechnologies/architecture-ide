@@ -3,9 +3,10 @@
 Issue #30 (H16). Branch `chore/h16-fixtures`, base `2c3e1f2`. Eleven directories under
 `tests/fixtures/`, tracked by commit `3917004` ("add 11 Phase 1 test fixtures").
 
-**This run classifies and deletes nothing.** Deletion is the one change in H16 that a
-reviewer cannot reconstruct from a diff — `git revert` only helps if someone noticed what
-was inside the directory — so the inventory comes first and the owner reads it.
+The inventory came first because deletion is the one change in H16 that a reviewer cannot
+reconstruct from a diff — `git revert` only helps if someone noticed what was inside the
+directory. The owner read it and approved three of the eleven verdicts; §7 records that
+deletion. Eight fixtures stay, and they are what remains of H16.
 
 Verdicts used, and nothing else:
 
@@ -150,14 +151,17 @@ the deletion decides between the marker and a banner, and both are outside
    coverage. The tracked tree contains none of them: `Cargo.toml`, `.gitignore`, `src/lib.rs`
    and the README. It therefore cannot distinguish an ignore rule that works from a walker
    that found nothing to exclude.
-2. **`PARSER-EVIDENCE.md:68` cites a file that was never in git.** The line says the prune
-   rule removes `tests/fixtures/ignored-files/target/ignored.rs`; `git log --all --oneline --
+2. **`PARSER-EVIDENCE.md:68` cited a file that was never in git. Corrected with the H16
+   deletion, because it was false about `dbd3d93` itself and not because a fixture moved.**
+   The sentence said the prune rule removes
+   `tests/fixtures/ignored-files/target/ignored.rs`; `git log --all --oneline --
    'tests/fixtures/*/target/*'` is empty and the path is absent on every branch, because the
    fixture's own `.gitignore` contains `/target`. It was an untracked local file in the
-   measurement session. The measurement's 111 still reproduces on a clean checkout (109 from
-   `find`, plus the two files reachable through `linked_src`), so the number survives and the
-   sentence does not.
-3. **`symlinks/src/symlink_to_lib.rs` is a dangling link** (§5).
+   measurement session, and the measurement does not need it: `git ls-tree -r --name-only
+   dbd3d93 | grep -c '\.rs$'` returns the 109 `find` reports, so 92 + 17 + 2 = 111 stands
+   without any ignored file. The sentence was rewritten in place rather than noted, because a
+   dated note under a false statement leaves the false statement standing.
+3. **`symlinks/src/symlink_to_lib.rs` was a dangling link** (§5), removed with its fixture.
 4. **`mixed-language-project/client/tsconfig.node.json` includes `vite.config.ts`**, which
    does not exist in the fixture.
 5. **No fixture README is assertable.** All eleven state "Expected graph nodes" and "Expected
@@ -167,33 +171,45 @@ the deletion decides between the marker and a banner, and both are outside
    `crates/architecture-infrastructure/tests/fixtures/rust/` are the only such shape in the
    tree, and they belong to a different directory).
 
-## 7. What the deletion run would remove, and what it must not do first
+## 7. Delivered deletion, and what remains of H16
 
-Deletion set — the three DELETE verdicts and nothing else:
+The owner approved three of the `DELETE` verdicts in §2 — `javascript-project` was not one of
+them and stays a KEEP — together with the documentation repair that lands with them.
+Branch `chore/h16-fixtures`, base `2c3e1f2`, one commit; the commit id is the parent's to
+assign, since this change does not commit.
 
 | Item | Count |
 | --- | --- |
-| Directories | 3 (`basic-project`, `no-manifest-project`, `symlinks`) |
-| Tracked entries | 11 (9 regular files, 2 symlinks) |
-| Text lines | 111 (37 + 38 + 36) |
+| Directories deleted | 3 (`tests/fixtures/basic-project`, `tests/fixtures/no-manifest-project`, `tests/fixtures/symlinks`) |
+| Tracked entries deleted | 11 (9 regular files, 2 symlinks) |
+| Text lines deleted | 111 (37 + 38 + 36) |
 
-The other eight stay: five because a document names the shape, three because an open
-acceptance criterion names the fixture and the test is the missing piece.
+The exact removal, so a reviewer can replay what produced this table:
 
-Order, if the owner approves that set:
+```bash
+rm -r tests/fixtures/basic-project tests/fixtures/no-manifest-project tests/fixtures/symlinks
+git diff --stat -- tests/fixtures   # 11 deletions
+```
 
-1. Fix the documentation the deletion touches. `docs/rfc/rfc-003/PARSER-EVIDENCE.md:66` and `:68`,
-   `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md:203` and
-   `docs/bible/PHASE-00-IMPLEMENTATION-REPORT.md:204` all describe the eleven as present.
-   None of those files is in this task's edit surfaces, so this step needs its own
-   authorisation.
-2. Then delete, in one commit, with this table's §5 in the message.
-3. Then the three `NEEDS A TEST NOW` tests, and the fixture repair that `ignored-files`
-   needs before any of them can be honest.
+Why, per directory, is §5; the shapes they described are pinned by inline tests named there.
 
-Nothing in this run decides between "Phase 2a's per-language fixture is `rust-workspace`"
-and "it is the per-construct golden set PR #78 already built under
+Documentation that landed with the deletion, chosen per file rather than uniformly:
+
+| File | Edit | Form |
+| --- | --- | --- |
+| `docs/rfc/rfc-003/PARSER-EVIDENCE.md` | a dated note at the end of §3 naming the three removed corpus members, stating that the 111 no longer reproduces and that §5-§9 were not re-measured; plus the corrected `target/ignored.rs` sentence | dated note, and a correction in place for the never-tracked citation (§6, finding 2) |
+| `docs/bible/PHASE-00-IMPLEMENTATION-REPORT.md` | a dated note under `### Phase 1 Fixtures (11 created)` naming the three removed fixtures and leaving the table as the record of what Phase 1 created | dated note; the report carries no historical banner, so it needed one |
+| `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md` | none | left alone: its historical banner (line 13) says the body is kept unedited, and the body describes a tree that existed |
+
+Remaining work of H16, which this change does not start:
+
+| Verdict | Fixtures | What is missing |
+| --- | --- | --- |
+| KEEP, consumer due | `malformed-source`, `rust-workspace`, `typescript-monorepo`, `mixed-language-project`, `javascript-project` | the consumer test §3 specifies for each; none exists yet |
+| NEEDS A TEST NOW | `ignored-files`, `nested-projects`, `multiple-manifests` | the test §4 specifies, plus completing `ignored-files` to match its own README (§6, finding 1) |
+
+Nothing here decides between "Phase 2a's per-language fixture is `rust-workspace`" and "it is
+the per-construct golden set PR #78 already built under
 `crates/architecture-infrastructure/tests/fixtures/rust/`". PR #78 (open, not merged) reads
 none of the eleven. If the owner settles that in favour of #78's shape, `rust-workspace`
-moves from KEEP to DELETE and the deletion total becomes 4 directories, 19 tracked entries
-and 214 text lines.
+moves from KEEP to DELETE, and the deletion grows by 8 tracked entries and 103 text lines.
