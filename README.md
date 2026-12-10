@@ -179,7 +179,11 @@ y construido de lo propuesto y no construido.
   (`crates/architecture-application/src/application.rs:199`). Por eso `GraphService` todavía no está
   en el contrato (`proto/README.md`, "Why `graph.proto` is absent").
 - La arista `architecture-transport-grpc → architecture-models` está declarada y todavía sin
-  consumidor, registrada como tal en el log (L32, punto (d)).
+  consumidor, registrada como tal en el log (L32, punto (d)). Nota del 2026-12-10: este punto ya no
+  está en progreso. La arista salió del manifiesto el 2026-12-09 en la issue #40, Q1 (PR #49), en vez
+  de darle un consumidor inventado: la conversión va de protobuf al dominio sin pasar por los DTOs, y
+  `crates/architecture-transport-grpc/Cargo.toml` lo registra en un comentario sobre esa línea. El
+  punto se conserva tal cual porque este repositorio no reescribe el pasado.
 - Nada más está a medio construir de forma verificable.
 
 **Planificado** — propuesto o diseñado en un documento, sin código:
@@ -273,7 +277,7 @@ El workspace de Cargo está en la raíz (`Cargo.toml`, `resolver = "3"`) y conti
 | `architecture-models` | DTOs y representaciones de serialización que cruzan fronteras. | `architecture-domain`; `architecture-ir` solo como `dev-dependency` (un test de DTO deriva una identidad de warning). |
 | `architecture-application` | Casos de uso y puertos técnicos; orquesta valores del dominio sin adaptadores concretos. | `architecture-domain`. Declara sus puertos (`SessionCoordinator`, `WorkspaceDiscovery`, `ProjectConfigStore` y `GlobalConfigStore`) y los adaptadores concretos viven en el composition root del host (`apps/desktop/src-tauri/src/composition.rs`). Nota del 2026-12-10: esta celda decía «`architecture-domain`, `architecture-models`»; la arista a `architecture-models` salió del manifiesto en F4 (2026-12-07) y la issue #41 (PR #46) corrigió la misma afirmación en la cabecera del crate. |
 | `architecture-infrastructure` | Adaptadores concretos: filesystem, ignore, hashing, config, manifiestos, walker y coordinación de indexado. | `architecture-domain`, `architecture-ir`, `architecture-application`; `architecture-models` está deliberadamente ausente porque ningún módulo nombra un DTO. |
-| `architecture-transport-grpc` | Servidor gRPC reutilizable, los tres servicios, middleware de seguridad y mapeo de errores a status. | `architecture-application`, `architecture-models` y `architecture-domain` (por la enmienda F6a: la superficie pública de `application` está tipada con el dominio). Nunca `architecture-infrastructure` ni `tauri`. |
+| `architecture-transport-grpc` | Servidor gRPC reutilizable, los tres servicios, middleware de seguridad y mapeo de errores a status. | `architecture-application` y `architecture-domain` (por la enmienda F6a: la superficie pública de `application` está tipada con el dominio). Nunca `architecture-infrastructure` ni `tauri`. Nota del 2026-12-10: esta celda decía «`architecture-application`, `architecture-models` y `architecture-domain`»; la arista a `architecture-models` salió del manifiesto el 2026-12-09 en la issue #40, Q1 (PR #49), sin consumidor de código en el crate, y `crates/architecture-transport-grpc/Cargo.toml` lo registra en un comentario sobre esa línea. La enmienda F6a no se toca: sigue en pie y es la que justifica `architecture-domain`. La nota cuatro líneas abajo ya registraba el retiro; esta celda era la que la contradecía. |
 
 Dirección de dependencias: `domain` no depende de ningún crate del workspace, y `ir` tampoco; `models` depende de `domain` y, solo para compilar sus tests, de `ir`; `infrastructure` de `domain`, `ir` y `application`; `application` de `domain` y `models`; `transport-grpc` de `application`, `models` y `domain` —esta última por la enmienda F6a, registrada en `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3 y en el log L32—, y nunca de `infrastructure` ni de `tauri`. Ninguna capa central depende de Tauri: el host (`apps/desktop/src-tauri`) es el único lugar donde `tauri` puede aparecer y el único que puede depender de cualquiera de los seis crates.
 

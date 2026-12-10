@@ -157,6 +157,15 @@ De ahí salen tres consecuencias que se aplican tal cual:
    `architecture-infrastructure` ve `architecture-models` a través de `application` y aun así no lo
    declara (`crates/architecture-infrastructure/Cargo.toml:16-19`). Una dependencia de desarrollo
    también es una arista de compilación para los tests y `cargo tree -e normal` no la muestra.
+   **Corregido el 2026-12-10:** el ejemplo de esta consecuencia nombra una arista que el árbol ya no
+   tiene. La ruta era `infrastructure → application → models` y murió en F4 (2026-12-07), cuando la
+   arista `application → models` salió del manifiesto (commit `6763ee6`; la afirmación vecina se
+   corrigió en la issue #41, PR #46). Los manifiestos son la autoridad:
+   `crates/architecture-infrastructure/Cargo.toml` declara `architecture-application`,
+   `architecture-domain` y `architecture-ir`, y `architecture-models` no está en su cierre
+   transitivo; el comentario de esa dependencia lo registra con su propia nota fechada. La regla que
+   la consecuencia enuncia no cambia y su ejemplo vivo es el anfitrión: alcanza `architecture-ir`
+   solo de forma transitiva y por eso no lo declara (`apps/desktop/src-tauri/Cargo.toml`).
 3. **Una capa no se salta hacia arriba ni "solo para un tipo".** El caso que ya existe en el
    repositorio es la arista `transport-grpc → domain`, permitida porque va hacia abajo y porque la
    superficie pública de `application` está tipada con dominio (RFC-001 §6.2, enmienda L32). La
