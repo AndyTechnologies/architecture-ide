@@ -1,0 +1,350 @@
+# The repository's first CI workflow (issue #30). Five independent jobs, each with
+# its own timeout, so the slow one cannot hold the others hostage.
+#
+# Why the partition is this one, measured on this repository with rustc 1.98.0:
+#
+#   cargo test --workspace --exclude architecture-ide      80.6 s   74 crates
+#   cargo test -p architecture-ide                        232.8 s  299 crates
+#   cargo clippy --workspace --all-targets -- -D warnings   15.9 s   (host included)
+#   whole gate, cold (Tauri tree from scratch)             ~30 min
+#   target/debug after a full build                          29 GB
+#   host test binary                                         45 MB
+#
+# The clippy figure is for the whole workspace, host included: it is small only
+# because the Tauri tree was already built. From a cold tree that one step costs
+# minutes, which is why the workflow does not run it that way (see below).
+#
+# The ~30 minutes is not the host's 33 tests. It is compiling the ~299-crate Tauri
+# tree. The host therefore gets its own job (`host`) instead of being one more step
+# of `rust`: on a cache miss it is the job that takes the long time, and the other
+# four must finish and report while it is still compiling.
+#
+# `host` deliberately does NOT declare `needs: rust`. Serialising it would only add
+# `rust`'s wall time to the total: `cargo clippy` and `cargo test` do not reuse each
+# other's artifacts, and the two jobs use different cache keys, so `needs:` would
+# buy no reuse and would make the expensive job gate the cheap ones — the opposite
+# of what this partition is for.
+#
+# The lint gate is split for the same reason and by the same rule. A plain `cargo
+# clippy --workspace --all-targets` defeats the partition: `--workspace` includes
+# `architecture-ide`, so clippy compiles the whole Tauri dependency tree (tao,
+# webkit2gtk, gdk…), measured at 7m24s from scratch, inside the job that is supposed
+# to be the fast one. So `rust` excludes the host from clippy and `host` runs the
+# same gate on it — `cargo clippy -p architecture-ide --all-targets -- -D warnings`.
+#
+# The rule this follows, and the one to keep if these jobs are ever re-cut:
+# excluding a crate from a gate is only acceptable if another job runs that same
+# gate on it. Both crates stay linted, and the Tauri tree is compiled only in the
+# job that has to compile it anyway. A side effect worth knowing: with the host
+# excluded, nothing in `rust` reaches `tauri`, `gtk` or `webkit2gtk` (checked with
+# a reverse `cargo tree`), so that job needs no Tauri system libraries at all and
+# installs none.
+#
+# What this workflow does NOT prove is written next to the job that might mislead:
+# see the `layers` job, whose commands come verbatim from `docs/LAYERS.md` §4.
+#
+# The first real execution is the pull request that adds this file. What to look for
+# there: the five job names all present, `rust` and `frontend` green in a couple of
+# minutes on a warm cache, `host` still running while they report, the restored
+# cache size of the `host` job against the repository's 10 GB cache budget, and the
+# `layers` job's ten steps each printing a `cargo tree`.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A second push to the same branch cancels the first run: a superseded commit's
+# result is not worth a runner, and the expensive jobs are the ones being cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read-only. Nothing here publishes, tags or comments on anything.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental compilation is what inflates `target/` on repeated builds and it
+  # helps a CI runner almost never: every job starts from a restored cache and
+  # builds the tree once, so it never gets the second build that incremental
+  # benefits. Turning it off keeps `target/debug/incremental` empty, which is what
+  # makes the cached subset below a reasonable amount to ship. Measured locally
+  # with dev builds and incremental left on, `target/debug/incremental` was 1.5 GB
+  # of a 7.0 GB `target/debug`.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # ---------------------------------------------------------------- libs + lint
+  rust:
+    name: rust (libs, lint, format)
+    runs-on: ubuntu-24.04
+    # A hang guard, not a performance budget. Measured locally on a 20-core machine:
+    # from scratch the test command below took 8m40s; a fully warm re-run of the
+    # three steps cost 1.4s + 19.8s + 22.0s, and the first run after a dependency
+    # bump cost 2.2s + 1m8s + 4m49s. A 4-core runner is several times slower than
+    # this one. No step here compiles the Tauri tree any more, so this job's cost no
+    # longer tracks the host's.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain 1.98.0 with clippy and rustfmt
+        uses: dtolnay/rust-toolchain@1.98.0
+        with:
+          components: clippy, rustfmt
+
+      # No Tauri system libraries are installed in this job on purpose: with the
+      # host excluded from both the test run and the lint run, nothing here reaches
+      # tauri, gtk or webkit2gtk. (Verified with `cargo tree --workspace --exclude
+      # architecture-ide -i tauri` → "did not match any packages", same for gtk and
+      # webkit2gtk.) If a gate here ever starts building the host again, this job
+      # will fail in a pkg-config build script, and that is the signal to move the
+      # gate to the `host` job rather than to install the libraries here.
+      - name: Cache cargo registry index and crate downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      # Compiled output only, and deliberately not all of it. What is cached is
+      # target/debug/{deps,build,.fingerprint}; what is NOT cached is
+      # target/debug/incremental (empty anyway because CARGO_INCREMENTAL=0, and on
+      # a developer tree the largest single directory under target/), and the
+      # `examples`, `*.d` and `dist` outputs, which nothing here reads.
+      # Key strategy: exact key on the resolved lockfile plus the toolchain, with a
+      # restore-key that falls back to the previous lockfile so a dependency bump
+      # reuses the crates that did not change and lets cargo re-fingerprint the
+      # rest. Expected effect, as a claim and not a number: a warm-hit run of this
+      # job costs the repository's measured 80.6s + 15.9s plus link, a miss costs
+      # the cold compile.
+      - name: Cache compiled libs and lint output
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          key: cargo-target-libs-${{ runner.os }}-1.98.0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-target-libs-${{ runner.os }}-1.98.0-
+
+      # Cheapest first: a formatting failure should cost two seconds, not the
+      # eighteen minutes that clippy and the test suite need from a cold tree.
+      - name: cargo fmt --all -- --check
+        run: cargo fmt --all -- --check
+
+      # The host is excluded here and linted in the `host` job, which runs
+      # `cargo clippy -p architecture-ide --all-targets -- -D warnings`. Excluding a
+      # crate from a gate is only acceptable if another job runs that gate on it:
+      # that holds here, and the exclusion is what keeps the Tauri tree out of this
+      # job (7m24s of compilation, measured, for a gate that reads six crates).
+      - name: cargo clippy --workspace --exclude architecture-ide --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude architecture-ide --all-targets -- -D warnings
+
+      # The libs only. The host's own tests are the `host` job's business.
+      - name: cargo test --workspace --exclude architecture-ide
+        run: cargo test --workspace --exclude architecture-ide
+
+  # ----------------------------------------------------------- the expensive one
+  host:
+    name: host (architecture-ide)
+    runs-on: ubuntu-24.04
+    # A hang guard, not a performance budget: the cold path here is the ~299-crate
+    # Tauri tree, measured at ~30 min for the whole gate. With that tree already
+    # built, the two steps below took 3m5s (clippy) and 4m53s (test) locally, and
+    # 53s and 55s on a fully warm re-run.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain 1.98.0
+        uses: dtolnay/rust-toolchain@1.98.0
+
+      - name: Install the Tauri Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl wget file libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libxdo-dev
+
+      - name: Cache cargo registry index and crate downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      # Own key, own subset, same exclusions as the `rust` job. This is the cache
+      # entry most likely to strain the repository's 10 GB budget: it holds the
+      # Tauri dependency tree, which is what makes this job's cold path ~30 min.
+      # If it starts evicting itself, the honest next step is to drop
+      # target/debug/deps for this job and let it always be a cold compile, rather
+      # than to shrink it silently.
+      - name: Cache compiled host dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          key: cargo-target-host-${{ runner.os }}-1.98.0-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-target-host-${{ runner.os }}-1.98.0-
+
+      # The other half of the lint split: `rust` excludes this crate from clippy, so
+      # this job runs that gate on it. Without this step the host would be unlinted.
+      - name: cargo clippy -p architecture-ide --all-targets -- -D warnings
+        run: cargo clippy -p architecture-ide --all-targets -- -D warnings
+
+      # No `bun install` and no frontend build: measured here, `cargo test -p
+      # architecture-ide` passes on a checkout where `dist/` does not exist, so this
+      # job depends on the frontend job for nothing.
+      - name: cargo test -p architecture-ide
+        run: cargo test -p architecture-ide
+
+  # -------------------------------------------------------------------- frontend
+  frontend:
+    name: frontend (bun)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Bun 1.4.1: the version `bun.lock` and the local runs of the commands below
+      # were produced with. rust-toolchain.toml pins the compiler; this pins the
+      # package manager to the same kind of exact version.
+      - name: Bun 1.4.1
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.1
+
+      - name: Cache the bun install cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-1.4.1-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-1.4.1-
+
+      # --frozen-lockfile: the lockfile is the input, and a lockfile that would have
+      # to change is a failure, not a silent dependency update during CI.
+      - name: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile
+
+      - name: bun run test
+        run: bun run test
+
+      - name: bun run typecheck
+        run: bun run typecheck
+
+      - name: bun run lint
+        run: bun run lint
+
+  # ----------------------------------------------------------------------- docs
+  # The enforcement of `docs/WAY-OF-WORKING.md` §8. That section used to say the
+  # hand run and its pasted output were the gate while no CI ran it; with this job
+  # CI is the gate and the hand run is the backstop.
+  docs:
+    name: docs (document-consistency gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # No setup-python step: the three scripts below import only the standard
+      # library (checked: no third-party import in scripts/check-docs.py,
+      # scripts/check_docs_test.py, scripts/check_docs_coverage_test.py), and
+      # ubuntu-24.04 ships python3 as 3.12.
+      - name: python3 scripts/check-docs.py
+        run: python3 scripts/check-docs.py
+
+      - name: python3 scripts/check_docs_test.py
+        run: python3 scripts/check_docs_test.py
+
+      - name: python3 scripts/check_docs_coverage_test.py
+        run: python3 scripts/check_docs_coverage_test.py
+
+  # --------------------------------------------------------------------- layers
+  # The ten gates of `docs/LAYERS.md` §4, verbatim: same command, same order, same
+  # shell. They are copied from the document, not re-derived, because the document
+  # owns the crate-to-layer map and a second copy of it here would drift.
+  #
+  # Read the steps for what they are: G1..G9 print a `cargo tree` and exit non-zero
+  # only if the graph fails to resolve (a renamed or deleted crate, a broken
+  # manifest). `cargo tree` does not fail on an extra edge, so those nine steps do
+  # not by themselves catch a new `architecture-domain → architecture-ir` dependency;
+  # §4's "Esperado" text is the expectation, and comparing against it is a change to
+  # the document's gate design, not something this workflow invents on the side.
+  # G10 is the one step whose command can fail on a content defect, and it only
+  # catches a crate with zero rows, not one with two.
+  #
+  # Also note the shell: GitHub runs `run:` blocks under `bash -e`, which is
+  # stricter than typing the one-liner by hand — the two loop gates stop at the
+  # first non-zero command instead of carrying on to the last one.
+  layers:
+    name: layers (docs/LAYERS.md §4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # `cargo tree` resolves manifests and the registry; it compiles nothing, so
+      # no system libraries and no target cache are needed — only the index.
+      - name: Rust toolchain 1.98.0
+        uses: dtolnay/rust-toolchain@1.98.0
+
+      - name: Cache cargo registry index and crate downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-${{ runner.os }}-
+
+      - name: G1 · layer 0 names no workspace crate — architecture-domain
+        run: cargo tree -p architecture-domain --depth 1 -e normal
+
+      - name: G2 · layer 0 names no workspace crate — architecture-ir
+        run: cargo tree -p architecture-ir --depth 1 -e normal
+
+      - name: G3 · layer 1 names the domain and nothing more — architecture-application
+        run: cargo tree -p architecture-application --depth 1 -e normal
+
+      - name: G4 · layer 1 names no layer 2 crate — architecture-infrastructure
+        run: cargo tree -p architecture-infrastructure --depth 1 -e normal
+
+      - name: G5 · layer 2 names no layer 1 crate — architecture-models
+        run: cargo tree -p architecture-models --depth 1 -e normal
+
+      - name: G6 · layer 2 does not name architecture-infrastructure — architecture-transport-grpc
+        run: cargo tree -p architecture-transport-grpc --depth 1 -e normal
+
+      - name: G7 · layer 3 links five workspace crates — architecture-ide
+        run: cargo tree -p architecture-ide --depth 1 -e normal
+
+      - name: G8 · no lower layer links layer 3 — reverse tree of the host
+        run: cargo tree -i architecture-ide -e normal
+
+      - name: G9 · layer 2 is consumed only by layer 2 and layer 3
+        run: for p in architecture-models architecture-transport-grpc; do cargo tree -i "$p" -e normal; done
+
+      - name: G10 · each crate appears in exactly one row of the §2 table
+        run: |
+          for c in architecture-domain architecture-ir architecture-application architecture-infrastructure architecture-models architecture-transport-grpc architecture-ide; do printf '%s ' "$c"; grep -cE "^\| [0-3] \| \`$c\` " docs/LAYERS.md; done

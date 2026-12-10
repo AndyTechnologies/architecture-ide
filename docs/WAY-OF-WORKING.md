@@ -159,11 +159,19 @@ Un PR que dice "corrí el gate" no informa nada: el revisor no puede distinguir 
 una que nunca ocurrió, y la única forma de que la obligación sea una obligación es que su resultado
 sea legible por quien revisa.
 
-La salida entera importa sobre todo por la tercera comprobación, la de citas `path:line`: corre por
-defecto **en modo informe**, imprime lo que encuentra y no toca el código de salida. Un PR que pega
-sólo un `exit 0` está escondiendo justamente eso. Por eso **los hallazgos se pegan también**, con qué
-se hace con cada uno: corregir la cita, corregir el documento que la hace, o dejar anotado por qué
-queda. Para exigir esos hallazgos en lugar de informarlos, se agrega `--enforce-c3` a la corrida.
+Desde que CI corre este gate (`.github/workflows/ci.yml`, job `docs`), esa salida no es la prueba: la
+prueba es la corrida del PR, y un PR cuyo cuerpo dice `exit 0` mientras CI está en rojo está
+demostrando lo contrario de lo que afirma. La corrida a mano y la salida pegada son el respaldo
+—dicen qué decía la rama cuando el PR se abrió, no qué va a decir CI cuando termine—, y se siguen
+pidiendo porque el revisor las lee en el cuerpo del PR, sin esperar a que termine un job.
+
+La salida entera importa sobre todo por la tercera comprobación, la de citas `path:line`: se exige por
+defecto desde #62, así que un hallazgo no marcado sale con código de salida `1`. Un PR que pega sólo
+un `exit 0` está escondiendo justamente eso. Por eso **los hallazgos se pegan también**, con qué se
+hace con cada uno: corregir la cita, corregir el documento que la hace, o marcarla con
+`<!-- check-docs: intentional-dead-citation -->` y decir por qué esa ruta no está en este árbol. El
+modo informe —C3 imprime lo que encuentra y no toca el código de salida— se pide con `--report-c3`,
+que es la salida explícita para un árbol en medio de una migración y no lo que corre el PR.
 
 **Lo que el gate no cubre** se dice acá para que nadie lo dé por cubierto: no verifica afirmaciones en
 prosa sobre el estado del repositorio —un archivo "que no está en `main`", una rama, un merge—, ni
@@ -175,8 +183,8 @@ propósito—, ni las que están dentro de un bloque de código, que son transcr
 viejas. Todo eso queda en la revisión.
 
 La razón es la misma de siempre: un gate que promete más de lo que comprueba enseña a confiar en lo
-que nadie miró. La corrida a mano y la salida pegada son el gate mientras no haya CI que lo corra;
-declarar el alcance real es lo que lo mantiene creíble.
+que nadie miró. Desde #30 el gate corre en CI y la corrida a mano es el respaldo; declarar el alcance
+real es lo que lo mantiene creíble.
 
 ---
 
