@@ -20,7 +20,13 @@ architecture-ir = { path = "../architecture-ir" }
 # `architecture-models` is deliberately absent: no module in this crate names a DTO
 # type. The edge was declared by the F1 brief, measured as unused in L19 and removed
 # in L20. Re-add it only with a real consumer; it reaches this crate transitively
-# through application and that is not a reason to name it.
+# through application and that is not a reason to name it. **Corrected 2026-12-10:** the
+# clause just quoted read "it reaches this crate transitively through application", and
+# that path no longer exists — it was `infrastructure → application → models`, and F4
+# removed the `application → models` edge (commit `6763ee6`, 2026-12-07, issue #41
+# corrected the same claim in the header above). Nothing here reaches `architecture-models`
+# now, transitively or otherwise, so the only reason not to name it is the first clause:
+# no module in this crate names a DTO type. Re-add it only with a real consumer.
 # The adapters' own third-party surface. `thiserror` and `ron` are here because the
 # layer error type carries the `ron` variants; `chrono` reads the wall clock at the
 # workspace-discovery boundary, which is the only place a clock is read; `serde_yaml`
