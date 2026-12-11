@@ -282,4 +282,18 @@ onward as the next one.
   of one module importing the same package collapse onto one relation key, so `rust:glob`
   is not yet trustworthy; and RFC-002 §8.1 says `FactSet` carries `parses` while the IR
   does not have the field, because `DR-LF-02` is still a request.
+- **L12** — 2026-12-09, T4 landed and the neutrality claim survived contact: the
+  `LanguageFrontend` port, `architecture-ir` and `language/rust.rs` were **not touched** to
+  admit TypeScript (`git diff --name-only` on those paths: zero files). The frontend is
+  `language::typescript` on `tree-sitter-typescript 0.23.2`, id `ts-frontend`, version
+  `0.1.0`, emitting the same four kinds through RFC-002 §8.10's equivalence table, with
+  the `ts:` namespace closed at `ts:type_only`, `ts:inline_module` and
+  `ts:unresolved_reference`. The proof is a test with 13 rows, each pairing an existing
+  unmodified Rust fixture with a TypeScript one and asserting both the RFC expectation and
+  `ts_set == rust_set`. Measured: 25 + 157 + 6 + 9 + 4 tests, two runs with identical
+  totals; clippy, `fmt --all --check` and `check-docs.py` clean; no parser reachable from
+  `architecture-application` or `architecture-ir`. The snapshot adapter axis gains a sixth
+  pair, so every `SnapshotId` changes again while fact ids do not. Gaps carried forward,
+  unchanged: no symbol kind on a fact, relation ends in the subject key until IR-5, and no
+  `parses` section until RFC-002 amends for `DR-LF-02`.
 
