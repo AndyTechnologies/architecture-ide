@@ -473,40 +473,37 @@ struct StartedServer {
 
 /// Start the local server, publish its endpoint to the window, and register the window.
 ///
-/// Called once from Tauri's setup hook. A transport that cannot start is logged and the
-/// window still opens: during F7–F8 the deprecated IPC channel is what the frontend
-/// uses, so the absence of the server must not take the window with it. Nothing is
-/// published in that case, so the page sees an absent object rather than a dead
-/// credential.
+/// Called once from Tauri's setup hook, and fallible on purpose. During F7–F8 the
+/// deprecated IPC channel is what the frontend used, so a transport that could not
+/// start was only logged and the window opened anyway. After F9 there is no IPC channel
+/// and no frontend caller left, so tolerance would now mean a window in which every
+/// action is impossible: a host that could not open its server does not start as if it
+/// had. The transport's error leaves this function, `setup` returns it, and `run`'s
+/// `Builder::build(...).expect(...)` aborts startup instead of opening a window that has
+/// nothing to talk to. The message stays the transport's own sanitised one — the bind
+/// failure, never a credential and never a filesystem path.
 pub fn install(app: &mut tauri::App, composition: &AppComposition) -> Result<(), Box<dyn Error>> {
     // One allowlist for both sides: the transport validates it, the policy canonicalises
     // it, and the generated script and the navigation handler both read the result.
     let settings = crate::composition::transport_settings();
     let policy = BootstrapPolicy::from_settings(&settings)?;
 
-    let started = match HostServer::start(composition) {
-        Ok(started) => Some(started),
-        Err(error) => {
-            // Sanitised by the transport: the bind address or a token refusal, never a
-            // credential and never a filesystem path.
-            eprintln!("architecture-ide: the local server did not start: {error}");
-            None
-        }
-    };
+    // Sanitised by the transport: the bind address or a token refusal, never a
+    // credential and never a filesystem path — and fatal, because a window that cannot
+    // reach the engine can do nothing at all.
+    let started = HostServer::start(composition)?;
 
-    let payload = match started {
-        Some(started) => {
-            // The endpoint is a loopback address, not a credential: logging it makes the
-            // bound port observable without ever putting the token in a log.
-            eprintln!(
-                "architecture-ide: the local server is listening on {}",
-                started.endpoint.uri()
-            );
-            app.manage(started.server);
-            started.payload
-        }
-        None => None,
-    };
+    // The endpoint is a loopback address, not a credential: logging it makes the bound
+    // port observable without ever putting the token in a log.
+    eprintln!(
+        "architecture-ide: the local server is listening on {}",
+        started.endpoint.uri()
+    );
+    app.manage(started.server);
+
+    // `None` here is a different fact from a failed bind: the server is live but its
+    // credential was already invalidated, so there is an endpoint and nothing to publish.
+    let payload = started.payload;
 
     let window_config = app
         .config()
@@ -540,8 +537,9 @@ pub fn install(app: &mut tauri::App, composition: &AppComposition) -> Result<(),
 /// when `serve` returns.
 pub fn shutdown(app: &tauri::AppHandle) {
     let Some(server) = app.try_state::<HostServer>() else {
-        // Setup never registered a server: either it never started or the app is
-        // shutting down before setup completed.
+        // The app is shutting down before setup completed. A server that never started
+        // is not a case here: it failed closed in `install`, so startup aborted before
+        // any exit event.
         return;
     };
 
