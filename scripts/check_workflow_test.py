@@ -21,10 +21,15 @@ What is asserted
                         because `architecture-transport-grpc`'s build script needs it.
                         Same job set must pin a toolchain.
   The gates themselves  every command the workflow exists to run is still present, by
-                        exact string. This is also the guard against a parser that
-                        silently reads nothing: if the reader breaks, all of them are
-                        reported missing instead of every rule passing over an empty
-                        parse.
+                        exact string, and — in the other direction — every
+                        `python3 scripts/check_*.py` step the workflow actually runs is
+                        recorded in that tuple. One direction alone proves nothing
+                        about an omission: without the second, a step added to the
+                        workflow leaves the tuple a wish list and that gate outside
+                        the completeness assertion. The first direction is also the
+                        guard against a parser that silently reads nothing: if the
+                        reader breaks, all of them are reported missing instead of
+                        every rule passing over an empty parse.
 
 The reader below is standard library only, because the `docs` job has no PyYAML and
 adding a dependency to CI in order to test CI is how a gate goes red on a machine
@@ -69,6 +74,8 @@ EXPECTED_GATES = (
     "bun run typecheck",
     "bun run lint",
     "python3 scripts/check_workflow_test.py",
+    "python3 scripts/check_ipc.py",
+    "python3 scripts/check_ipc_test.py",
     "python3 scripts/check-docs.py",
     "python3 scripts/check_docs_test.py",
     "python3 scripts/check_docs_coverage_test.py",
@@ -92,6 +99,13 @@ EXPECTED_GATES = (
 
 OR_TRUE = re.compile(r"\|\|\s*true\b")
 CONTINUE_ON_ERROR = re.compile(r"continue-on-error\s*:")
+
+# A `python3 scripts/check_*.py` that a step actually runs: at the start of a shell
+# line, or after `&&`, `||`, `;`, a pipe or a loop keyword. Prose that merely names a
+# script (an `echo` or an error message) does not begin a command and is not a gate.
+GATE_SCRIPT = re.compile(
+    r"(?:^|[;&|(]|\bthen\b|\bdo\b)\s*(python3\s+scripts/check_[A-Za-z0-9_.-]+\.py)"
+)
 
 
 # --------------------------------------------------------------------------- reader
@@ -384,6 +398,39 @@ def rule_expected_gates_present(workflow):
     ]
 
 
+def rule_every_run_gate_is_registered(workflow):
+    """The other direction: nothing runs unrecorded.
+
+    `rule_expected_gates_present` proves that everything the tuple names is still run,
+    which says nothing about a gate the workflow runs and the tuple forgot. That omission
+    leaves the tuple a wish list and the new gate outside the completeness assertion, and
+    nothing else in this file would report it. So every `python3 scripts/check_*.py` a
+    step actually runs must be in the tuple, and a finding is fixed by adding it there in
+    the same change — never by weakening the step.
+    """
+    problems = []
+    for job in workflow.jobs.values():
+        for step in job.steps:
+            commands = []
+            for line in step.run(workflow.lines).splitlines():
+                if line.strip().startswith("#"):
+                    continue
+                for match in GATE_SCRIPT.finditer(line):
+                    if match.group(1) not in commands:
+                        commands.append(match.group(1))
+            for command in commands:
+                if command in EXPECTED_GATES:
+                    continue
+                problems.append(
+                    f"{workflow.name}:`{job.name}` step `{step.name}` runs "
+                    f"`{command}`, which EXPECTED_GATES does not record: a gate the "
+                    f"workflow runs and the tuple forgets is outside the completeness "
+                    f"assertion, so the tuple is a wish list instead of a record of "
+                    f"what runs"
+                )
+    return problems
+
+
 RULES = (
     ("no continue-on-error", rule_no_continue_on_error),
     ("no `|| true`", rule_no_or_true),
@@ -393,6 +440,7 @@ RULES = (
     ("protoc and its imports wherever cargo builds", rule_protoc_where_cargo_builds),
     ("a toolchain wherever cargo runs", rule_toolchain_where_cargo_runs),
     ("every expected gate still present", rule_expected_gates_present),
+    ("every gate the workflow runs is in EXPECTED_GATES", rule_every_run_gate_is_registered),
 )
 
 
@@ -531,6 +579,23 @@ class WorkflowTest(unittest.TestCase):
             "",
         )
         self.assert_caught(path, "every expected gate still present", "cargo fmt")
+
+    def test_a_gate_the_workflow_runs_but_the_tuple_forgets_is_caught(self):
+        """The reverse direction: the tuple records what runs, not what was wished for."""
+        path = self.mutated(
+            "      - name: python3 scripts/check_ipc.py\n"
+            "        run: python3 scripts/check_ipc.py\n",
+            "      - name: python3 scripts/check_ipc.py\n"
+            "        run: python3 scripts/check_ipc.py\n\n"
+            "      - name: python3 scripts/check_unregistered.py\n"
+            "        run: python3 scripts/check_unregistered.py\n",
+        )
+        self.assert_caught(
+            path,
+            "every gate the workflow runs is in EXPECTED_GATES",
+            "scripts/check_unregistered.py",
+            "EXPECTED_GATES",
+        )
 
 
 if __name__ == "__main__":
