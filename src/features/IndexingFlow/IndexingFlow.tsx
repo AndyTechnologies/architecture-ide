@@ -12,6 +12,11 @@
  * client distinguishes are rendered apart on purpose: a gone endpoint is a process whose
  * server stopped answering (recovery is a restart), a rejection is an answer with a
  * status of its own the user can act on.
+ *
+ * The field hands its text on untouched — trimming and expansion belong to the flow, so
+ * there is one place that decides what a path means — and shows the absolute path the
+ * flow resolved before that path is sent, so nobody sends something different from what
+ * they typed without seeing it.
  */
 
 import { useState } from "react";
@@ -34,6 +39,7 @@ const PHASE_LABELS: Record<IndexingFlowPhase, string> = {
   "starting-indexing": "Arrancando el indexado…",
   streaming: "Indexando: el progreso llega por streaming",
   finished: "Indexado terminado",
+  refused: "La ruta no se ha enviado",
   failed: "Indexado detenido",
 };
 
@@ -67,7 +73,8 @@ export function IndexingFlow({ flow }: IndexingFlowProps): React.ReactElement {
         className="indexing-form"
         onSubmit={(event) => {
           event.preventDefault();
-          flow.start(rootPath.trim());
+          // Exactly what was typed: the flow trims and expands it once, and shows the result.
+          flow.start(rootPath);
         }}
       >
         <label htmlFor="workspace-root">Ruta del workspace</label>
@@ -76,7 +83,7 @@ export function IndexingFlow({ flow }: IndexingFlowProps): React.ReactElement {
           name="workspace-root"
           type="text"
           value={rootPath}
-          placeholder="/ruta/al/workspace"
+          placeholder="/ruta/al/workspace o ~/Proyectos/mi-proyecto"
           disabled={busy}
           onChange={(event) => {
             setRootPath(event.target.value);
@@ -86,6 +93,12 @@ export function IndexingFlow({ flow }: IndexingFlowProps): React.ReactElement {
           {busy ? "Indexando…" : "Abrir e indexar"}
         </button>
       </form>
+
+      {state.resolvedPath !== null && (
+        <p className="indexing-resolved">
+          Se enviará <code>{state.resolvedPath}</code>
+        </p>
+      )}
 
       <p className="indexing-phase" data-phase={state.phase}>
         {PHASE_LABELS[state.phase]}
@@ -165,6 +178,15 @@ function FlowFailure({ error }: { readonly error: IndexingFlowError }): React.Re
         <p>
           <code>{error.code}</code> · {error.message}
         </p>
+      </section>
+    );
+  }
+
+  if (error.kind === "path-refused") {
+    return (
+      <section className="indexing-error" role="alert">
+        <h3>La ruta no se puede usar</h3>
+        <p>{error.message}</p>
       </section>
     );
   }

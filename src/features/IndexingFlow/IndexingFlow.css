@@ -71,8 +71,19 @@
   font-weight: 600;
 }
 
-.indexing-phase[data-phase="failed"] {
+.indexing-phase[data-phase="failed"],
+.indexing-phase[data-phase="refused"] {
   color: #b3261e;
+}
+
+.indexing-resolved {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  color: #444;
+}
+
+.indexing-resolved code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .indexing-workspace {
@@ -129,6 +140,10 @@
 @media (prefers-color-scheme: dark) {
   .indexing-header p {
     color: #aaa;
+  }
+
+  .indexing-resolved {
+    color: #bbb;
   }
 
   .indexing-form input {

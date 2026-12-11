@@ -16,6 +16,16 @@
  * bootstrap is absent the factory is never called at all — absence means "no server in
  * this process", so there is nothing to build and nothing to dial (S2).
  *
+ * # The path is resolved before it travels
+ *
+ * Nothing here sends what was typed: `~` and a relative path are expanded against the
+ * platform's home directory by `../lib/workspacePath`, an absolute path travels
+ * unchanged, and an input that cannot be resolved is refused with a message instead of
+ * being sent. The home directory arrives through `readHomeDirectory`, a dependency like
+ * the other two, so the adapter (`../lib/homeDirectory`) is the only thing that knows
+ * about Tauri and no test needs a webview. The resolved path is published in the state
+ * before the `openWorkspace` call, so the window shows what is about to be sent.
+ *
  * # Progress is the stream's
  *
  * Every event the client delivered is kept in arrival order, and the current progress is
@@ -56,6 +66,11 @@ import type {
 } from "../lib/grpc/generated/architecture/v1/indexing";
 import type { Workspace } from "../lib/grpc/generated/architecture/v1/workspace";
 import type { EngineStreamSubscription } from "../lib/grpc/stream";
+import { readHomeDirectory } from "../lib/homeDirectory";
+import {
+  expandWorkspacePath,
+  type WorkspacePathRefusal,
+} from "../lib/workspacePath";
 
 /** Where the bootstrap and the client come from; production passes the shipped pair. */
 export interface IndexingFlowDeps {
@@ -63,19 +78,34 @@ export interface IndexingFlowDeps {
   readonly readBootstrap: () => BootstrapReadResult;
   /** T2's client factory. It is not called at all for an absent bootstrap. */
   readonly createEngineClient: (bootstrap: BootstrapReadResult) => EngineClientResult;
+  /**
+   * The platform's home directory, for `~` and relative paths only.
+   *
+   * Optional so that a caller which never types a relative path — every existing test of
+   * the shell included — keeps the shipped adapter and never touches Tauri; the flow
+   * reads it lazily, and only for an input that actually needs it.
+   */
+  readonly readHomeDirectory?: () => Promise<string>;
 }
 
 /**
- * What the flow can fail with: the client's two arms unchanged, plus the response the
- * contract does not allow.
+ * What the flow can fail with: the client's two arms unchanged, plus the two responses
+ * that are not the server's at all.
  *
- * The third arm is the flow's own, not the server's: a response missing the workspace or
- * the session it must carry is not a status anybody sent, so it is not reported as
- * `server-rejected`.
+ * `malformed-response` is a response missing the workspace or the session it must carry,
+ * which is not a status anybody sent. `path-refused` is the field's own refusal: the
+ * input could not be turned into a path, so nothing was asked of the engine. Its
+ * `home-unavailable` reason is the platform's answer failing, which is neither the
+ * server's verdict nor a malformed input.
  */
 export type IndexingFlowError =
   | EngineClientError
-  | { readonly kind: "malformed-response"; readonly message: string };
+  | { readonly kind: "malformed-response"; readonly message: string }
+  | {
+      readonly kind: "path-refused";
+      readonly reason: WorkspacePathRefusal | "home-unavailable";
+      readonly message: string;
+    };
 
 /** The stages of the flow, so the UI renders one fact instead of inferring it. */
 export type IndexingFlowPhase =
@@ -84,11 +114,14 @@ export type IndexingFlowPhase =
   | "starting-indexing"
   | "streaming"
   | "finished"
+  | "refused"
   | "failed";
 
 /** Everything one indexing run has produced so far. Replaced, never mutated. */
 export interface IndexingFlowState {
   readonly phase: IndexingFlowPhase;
+  /** The absolute path that was sent to the engine; `null` until one was resolved. */
+  readonly resolvedPath: string | null;
   readonly workspace: Workspace | null;
   readonly sessionId: string | null;
   /** The progress the last event described; a snapshot replaces it, a delta updates it. */
@@ -104,20 +137,28 @@ export interface IndexingFlow {
   /** `available` when there is a client, `absent` when the host published no server. */
   readonly engine: EngineClientResult;
   readonly state: IndexingFlowState;
-  /** Opens the workspace at `rootPath`, starts indexing it and subscribes. */
-  start(rootPath: string): void;
+  /**
+   * Resolves `rawPath` — `~`, a relative path or an absolute one — and opens the
+   * workspace at the resolved path, starts indexing it and subscribes.
+   *
+   * An input that cannot be resolved never reaches the client: the state says `refused`
+   * and carries the reason as a message.
+   */
+  start(rawPath: string): void;
 }
 
-/** The shipped dependencies: T1's reader and T2's client, nothing else. */
+/** The shipped dependencies: T1's reader, T2's client and the platform's home. */
 export const DEFAULT_INDEXING_FLOW_DEPS: IndexingFlowDeps = {
   readBootstrap,
   createEngineClient,
+  readHomeDirectory,
 };
 
 const ABSENT_ENGINE: EngineClientResult = { status: "absent" };
 
 const EMPTY_STATE: IndexingFlowState = {
   phase: "idle",
+  resolvedPath: null,
   workspace: null,
   sessionId: null,
   progress: null,
@@ -156,17 +197,18 @@ export function useIndexingFlow(
   }, []);
 
   const start = useCallback(
-    (rootPath: string) => {
+    (rawPath: string) => {
       if (engine.status !== "available") {
         return;
       }
 
       const client = engine.client;
+      const home = deps.readHomeDirectory ?? readHomeDirectory;
       generation.current += 1;
       const run = generation.current;
       subscription.current?.cancel();
       subscription.current = null;
-      setState({ ...EMPTY_STATE, phase: "opening-workspace" });
+      setState(EMPTY_STATE);
 
       const finish = (error: IndexingFlowError): void => {
         if (run !== generation.current) {
@@ -176,6 +218,28 @@ export function useIndexingFlow(
       };
 
       void (async () => {
+        const resolution = await resolveWorkspacePath(rawPath, home);
+        if (run !== generation.current) {
+          return;
+        }
+        if (resolution.status === "refused") {
+          // Nothing was resolved, so nothing is sent: the field says why instead.
+          setState({
+            ...EMPTY_STATE,
+            phase: "refused",
+            error: {
+              kind: "path-refused",
+              reason: resolution.reason,
+              message: resolution.message,
+            },
+          });
+          return;
+        }
+
+        const rootPath = resolution.path;
+        // Published before the call: the window shows the path that travels.
+        setState({ ...EMPTY_STATE, phase: "opening-workspace", resolvedPath: rootPath });
+
         const opened = await client.openWorkspace(rootPath);
         if (run !== generation.current) {
           return;
@@ -233,10 +297,60 @@ export function useIndexingFlow(
         });
       })();
     },
-    [engine],
+    [engine, deps.readHomeDirectory],
   );
 
   return { engine, state, start };
+}
+
+/**
+ * One answer of the field: the absolute path, or the reason it was not sent.
+ *
+ * `home-unavailable` is the flow's own — the platform's answer failed — and it is kept
+ * apart from the pure function's two refusals because it is not a fact about the input.
+ */
+type WorkspacePathAttempt =
+  | { readonly status: "resolved"; readonly path: string }
+  | {
+      readonly status: "refused";
+      readonly reason: WorkspacePathRefusal | "home-unavailable";
+      readonly message: string;
+    };
+
+const HOME_UNAVAILABLE_MESSAGE =
+  "No se pudo leer el directorio home del sistema, así que la ruta no se ha enviado: " +
+  "vuelve a intentarlo o escribe una ruta absoluta.";
+
+/**
+ * Resolves what was typed, reading the home directory only when the input needs it.
+ *
+ * The first pass decides everything that does not depend on the platform — empty input,
+ * `~someoneelse`, an absolute path — so an absolute path is never coupled to a Tauri
+ * call, and the second pass is the one that has a home directory to expand against.
+ */
+async function resolveWorkspacePath(
+  rawPath: string,
+  readHome: () => Promise<string>,
+): Promise<WorkspacePathAttempt> {
+  const first = expandWorkspacePath(rawPath, null);
+  if (first.status !== "needs-home") {
+    return first;
+  }
+
+  let homeDirectory: string;
+  try {
+    homeDirectory = await readHome();
+  } catch {
+    return { status: "refused", reason: "home-unavailable", message: HOME_UNAVAILABLE_MESSAGE };
+  }
+
+  const resolved = expandWorkspacePath(rawPath, homeDirectory);
+  // With a home directory in hand the second pass can only resolve or refuse; the extra
+  // arm is refused rather than asserted away, so a home reader that answers nothing
+  // sends nothing.
+  return resolved.status === "needs-home"
+    ? { status: "refused", reason: "home-unavailable", message: HOME_UNAVAILABLE_MESSAGE }
+    : resolved;
 }
 
 /**

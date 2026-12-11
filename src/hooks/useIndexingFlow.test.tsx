@@ -30,6 +30,9 @@ import { useIndexingFlow } from "./useIndexingFlow";
 /** A path with spaces and a non-ASCII character, so "unchanged" means unchanged. */
 const WORKSPACE_PATH = "/home/andy/Proyectos/arquitectura con espacios/ñandú";
 
+/** The platform's home directory as the fake reports it; never read from Tauri here. */
+const HOME = "/home/andy";
+
 /** The endpoint and credential the host would publish; never defaults. */
 const ENDPOINT = "http://127.0.0.1:37019";
 const TOKEN = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -50,6 +53,8 @@ interface FakeEngine {
 interface FakeEngineOptions {
   readonly openFails?: EngineClientError;
   readonly startFails?: EngineClientError;
+  /** Leaves the workspace call in flight, so a test can read the state before it lands. */
+  readonly holdOpen?: boolean;
 }
 
 function workspaceOf(rootPath: string): Workspace {
@@ -86,6 +91,9 @@ function fakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   const client: EngineClient = {
     openWorkspace: (rootPath) => {
       calls.push(`openWorkspace:${rootPath}`);
+      if (options.holdOpen === true) {
+        return new Promise(() => {});
+      }
       return Promise.resolve(
         options.openFails === undefined
           ? { ok: true, value: { workspace: workspaceOf(rootPath) } }
@@ -124,13 +132,15 @@ function fakeEngine(options: FakeEngineOptions = {}): FakeEngine {
   };
 }
 
-function depsOf(client: EngineClient): IndexingFlowDeps {
+function depsOf(client: EngineClient, homeDirectory = HOME): IndexingFlowDeps {
   return {
     readBootstrap: () => ({
       status: "available",
       bootstrap: Object.freeze({ schemaVersion: 1, endpoint: ENDPOINT, token: TOKEN }),
     }),
     createEngineClient: () => ({ status: "available", client }),
+    // The home directory is a value here; `homeDir()` is the adapter's job, not a test's.
+    readHomeDirectory: () => Promise.resolve(homeDirectory),
   };
 }
 
@@ -334,5 +344,132 @@ describe("useIndexingFlow", () => {
 
     expect(createEngineClient).not.toHaveBeenCalled();
     expect(result.current.state.phase).toBe("idle");
+  });
+
+  it("expands a bare ~ to the home directory before the path leaves the window", async () => {
+    const engine = fakeEngine();
+    const { result } = renderHook(() => useIndexingFlow(depsOf(engine.client)));
+
+    await act(async () => {
+      result.current.start("~");
+    });
+
+    expect(engine.calls[0]).toBe(`openWorkspace:${HOME}`);
+    expect(result.current.state.resolvedPath).toBe(HOME);
+  });
+
+  it("expands ~/x and a relative path under the same home directory", async () => {
+    const tildeEngine = fakeEngine();
+    const tilde = renderHook(() => useIndexingFlow(depsOf(tildeEngine.client)));
+    await act(async () => {
+      tilde.result.current.start("~/Proyectos/architecture-ide");
+    });
+
+    const relativeEngine = fakeEngine();
+    const relative = renderHook(() => useIndexingFlow(depsOf(relativeEngine.client)));
+    await act(async () => {
+      relative.result.current.start("a/b");
+    });
+
+    expect(tildeEngine.calls[0]).toBe(`openWorkspace:${HOME}/Proyectos/architecture-ide`);
+    expect(relativeEngine.calls[0]).toBe(`openWorkspace:${HOME}/a/b`);
+  });
+
+  it("trims the surrounding whitespace and sends an absolute path unchanged", async () => {
+    const relativeEngine = fakeEngine();
+    const relative = renderHook(() => useIndexingFlow(depsOf(relativeEngine.client)));
+    await act(async () => {
+      relative.result.current.start("  ~/Proyectos/architecture-ide  ");
+    });
+
+    const absoluteEngine = fakeEngine();
+    const absolute = renderHook(() => useIndexingFlow(depsOf(absoluteEngine.client)));
+    await act(async () => {
+      absolute.result.current.start("  /srv/workspaces/architecture-ide  ");
+    });
+
+    expect(relativeEngine.calls[0]).toBe(`openWorkspace:${HOME}/Proyectos/architecture-ide`);
+    expect(absoluteEngine.calls[0]).toBe("openWorkspace:/srv/workspaces/architecture-ide");
+    expect(absolute.result.current.state.resolvedPath).toBe("/srv/workspaces/architecture-ide");
+  });
+
+  it("publishes the resolved path before the workspace call has completed", async () => {
+    const engine = fakeEngine({ holdOpen: true });
+    const { result } = renderHook(() => useIndexingFlow(depsOf(engine.client)));
+
+    await act(async () => {
+      result.current.start("~/Proyectos/architecture-ide");
+    });
+
+    // The call is still in flight, and what the window shows is already the real path.
+    expect(result.current.state.phase).toBe("opening-workspace");
+    expect(result.current.state.resolvedPath).toBe(`${HOME}/Proyectos/architecture-ide`);
+    expect(engine.calls).toEqual([`openWorkspace:${HOME}/Proyectos/architecture-ide`]);
+  });
+
+  it("reads no home directory when the path is already absolute", async () => {
+    const engine = fakeEngine();
+    const readHomeDirectory = vi.fn(() => Promise.resolve(HOME));
+    const { result } = renderHook(() =>
+      useIndexingFlow({ ...depsOf(engine.client), readHomeDirectory }),
+    );
+
+    await act(async () => {
+      result.current.start(WORKSPACE_PATH);
+    });
+
+    expect(readHomeDirectory).not.toHaveBeenCalled();
+    expect(engine.calls[0]).toBe(`openWorkspace:${WORKSPACE_PATH}`);
+  });
+
+  it("refuses ~someoneelse at the field, without calling the client", async () => {
+    const engine = fakeEngine();
+    const { result } = renderHook(() => useIndexingFlow(depsOf(engine.client)));
+
+    await act(async () => {
+      result.current.start("~someoneelse");
+    });
+
+    expect(engine.calls).toEqual([]);
+    expect(result.current.state.phase).toBe("refused");
+    expect(result.current.state.resolvedPath).toBeNull();
+    expect(result.current.state.error).toMatchObject({
+      kind: "path-refused",
+      reason: "unsupported-home",
+    });
+  });
+
+  it("refuses an empty or whitespace-only input, without calling the client", async () => {
+    const engine = fakeEngine();
+    const { result } = renderHook(() => useIndexingFlow(depsOf(engine.client)));
+
+    await act(async () => {
+      result.current.start("   \t ");
+    });
+
+    expect(engine.calls).toEqual([]);
+    expect(result.current.state.phase).toBe("refused");
+    expect(result.current.state.error).toMatchObject({ kind: "path-refused", reason: "empty" });
+  });
+
+  it("refuses the path when the home directory cannot be read, instead of sending a guess", async () => {
+    const engine = fakeEngine();
+    const { result } = renderHook(() =>
+      useIndexingFlow({
+        ...depsOf(engine.client),
+        readHomeDirectory: () => Promise.reject(new Error("not running in a Tauri host")),
+      }),
+    );
+
+    await act(async () => {
+      result.current.start("~/Proyectos/architecture-ide");
+    });
+
+    expect(engine.calls).toEqual([]);
+    expect(result.current.state.phase).toBe("refused");
+    expect(result.current.state.error).toMatchObject({
+      kind: "path-refused",
+      reason: "home-unavailable",
+    });
   });
 });
