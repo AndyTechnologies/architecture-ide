@@ -37,9 +37,9 @@ Record three things in the PR body under "Cómo se verifica" (`docs/WAY-OF-WORKI
 command, its exit code, and the entire output — not a summary of it. A PR that says "corrí el gate"
 tells the reviewer nothing: a clean run and a run that never happened look identical. Findings are
 pasted too, each with its disposition, which is one of: fix the citation, fix the document that makes
-it, or end the citing line with `<!-- check-docs: intentional-dead-citation -->` and say why that path
-is deliberately not in this tree. The marker is printed on every run, so it stays visible instead of
-silent.
+it, write the hash the finding prints for a citation that carries none, or end the citing line with
+`<!-- check-docs: intentional-dead-citation -->` and say why that path is deliberately not in this
+tree. The marker is printed on every run, so it stays visible instead of silent.
 
 Exit codes are the contract (`docs/WAY-OF-WORKING.md` §8; `scripts/check-docs.py`):
 
@@ -48,10 +48,20 @@ Exit codes are the contract (`docs/WAY-OF-WORKING.md` §8; `scripts/check-docs.p
 - `2` — the gate could not evaluate the tree because a document changed shape. Fix the parser; do not
   relax the check, and do not report `2` as a pass.
 
-The only other flags that exist are `--quiet`, `--root DIR` (the tests use it) and `--report-c3`.
-`--report-c3` prints the citations it found and leaves the exit code alone; it is the explicit opt-out
-for a tree in the middle of a migration, not what a PR runs. `--enforce-c3` was removed on purpose.
-Do not invent a flag to get a green run.
+The other flags, and what each one does to that exit code:
+
+- `--quiet` — print no summary; findings and marked citations are still printed, and the exit code
+  is unchanged.
+- `--root DIR` — evaluate another tree instead of this repository; it is the way the tests reach the
+  gate, not a way to make this tree pass.
+- `--report-c3` — print the C3 findings and leave the exit code alone, while C1 and C2 stay enforced;
+  the explicit opt-out for a tree in the middle of a migration, not what a PR runs.
+- `--emit-citation-hashes` — print, one per line on stdout, every citation that can be pinned and
+  carries no hash, with the hash of the content it finds now appended: the patch the backfill
+  applies. It relaxes nothing. Findings go to stderr and the exit code still reports them, so a tree
+  with unpinned citations exits `1` while printing the patch that fixes it.
+
+`--enforce-c3` was removed on purpose. Do not invent a flag to get a green run.
 
 ## What the gate checks
 
@@ -64,8 +74,22 @@ The parenthesised date is not part of the status, and prose after an em dash is 
 **C2 — register integrity.** No duplicated identifier in the register's id column, and inside the
 one-to-one range every ADR file has a row and every row has a file.
 
-**C3 — `path:line` citations in current documents resolve.** The cited file must exist and the cited
-line must exist. Its scope is narrower than it looks:
+**C3 — `path:line@sha256:<16 hex>` citations in current documents are checked against the tree.**
+The cited file must exist, the cited line must exist, and the line must say what the citation
+declares: the citation carries the sha256 of the content it expects, the gate hashes the live lines
+and compares. The hash lives inside the citation and not in a sidecar, so the reader of the sentence
+sees what the citation expects. It is the sha256 of those bytes, stdlib `hashlib`, truncated to 16 hex
+characters — the same algorithm as `scripts/claims.toml`, which keeps the whole digest — and it
+covers the cited lines — each with trailing whitespace stripped and nothing else, so a reformat
+counts as a change — joined in citation order; `path:12-14,36` is one block, and a single-line
+citation is the one-line case of the same rule. A line that is gone and a line that changed are
+separate findings (issue #82, S2), and the second prints the hash expected, the hash found and the
+lines as they read now, because whether the sentence or the citation is wrong is a reader's decision
+and not the gate's. A citation the gate cannot pin is a class of its own rather than a silent pass:
+above eight lines it is a region and not a content anchor, it is counted with the files it lives in,
+and a hash written on it is a finding because the gate would not compare it.
+
+Its scope is narrower than it looks:
 
 - a document is historical when a blockquote banner in its first 40 lines has a bold lead-in starting
   with "Historical" or "Partially historical"; those cite dead paths on purpose, are skipped, and are
@@ -74,7 +98,13 @@ line must exist. Its scope is narrower than it looks:
   top-level entry of the tree is counted as ambiguous and not checked;
 - citations inside fenced code blocks are transcripts of past measurements, not pointers;
 - a marked citation is refused when the cited file still exists — a wrong line in a live file is a
-  rotted pointer to fix, not a quotation to keep.
+  rotted pointer to fix, not a quotation to keep;
+- a citation that resolves, names at most eight lines and carries no hash is a finding (issue #82,
+  S7). The finding prints the exact token to write, which is the token `--emit-citation-hashes`
+  prints, and `scripts/backfill-citation-hashes.py` is what writes them. The classes above are not
+  that finding: a region, a fenced transcript, an ambiguous path, a dead citation and a historical
+  document keep the count they already had, reported under their own heading, so the number the
+  summary gives for citations carrying no hash is the number of this finding.
 
 ## What the gate does not catch
 
@@ -94,9 +124,12 @@ The rest of the gap is declared in `scripts/check-docs.py` under "What it does n
 `docs/WAY-OF-WORKING.md` §8 repeats it: whether a document declares itself a proposal while another
 cites it as binding; assertions about repository state (a file "not on main", a branch, a merge);
 dates taken from an author date instead of the merge; volatile PR references; issue bodies that
-describe an older tree; and a citation that names an existing line that says something else, because
-C3 checks that the line exists, not that it means what the citing sentence claims. Extending the gate
-needs owner approval (issue #44, `scripts/check-docs.py`).
+describe an older tree. What C3 does catch, since issue #82 and S7, is the hole it was extended for
+(issue #82, L2): a line that exists and no longer says what the citation was written for, because the
+hash the citation declares no longer matches it. What no hash can decide is whether it was ever about
+the line the sentence is speaking of — a citation pinned to the wrong line, or re-pinned mechanically
+instead of read, matches and passes — so the sentence around a green citation is still the author's
+to read. Extending the gate needs owner approval (issue #44, `scripts/check-docs.py`).
 
 ## The questions the author answers by hand
 
@@ -117,11 +150,13 @@ Ask each one as a question about this diff. An answer of "looks fine" is not an 
    sentences stay, and the correction is added with its date and its evidence. History removed leaves
    the next reader unable to tell "never true" from "no longer true"; history closed answers both
    questions. Ask what this PR removes, and whether it removed the statement or only its truth.
-4. **Is a citation to a file that exists but a line that does not?** C3 checks the unmarked, unfenced,
-   root-relative citations of current documents — so name which of your citations fall outside that
-   set: a marked one, one inside a fenced block, one in a document with a historical banner, one whose
-   first segment is not a top-level entry. Those are unchecked by construction. Open each and read the
-   line: does it exist, and does it say what the citing sentence says it says?
+4. **Is a citation to a file that exists but a line that does not?** C3 checks the unmarked,
+   unfenced, root-relative citations of current documents that name at most eight lines — so name
+   which of your citations fall outside that set: a marked one, one inside a fenced block, one in a
+   document with a historical banner, one whose first segment is not a top-level entry, one that names
+   more lines than the gate pins. Those are unchecked by construction. Open each and read the line:
+   does it exist, and does it say what the citing sentence says it says? A hash does not answer the
+   second question for you; it only proves the line still reads the way the citation was pinned.
 5. **Is a count stated in one place and a different count in another?** `grep` the number in words and
    in digits across `README.md`, `AGENTS.md`, `docs/` and `odd/tasks/`, then write down the set each
    count is over. A bare number is ambiguous the moment two sets exist — crates under `crates/`

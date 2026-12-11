@@ -144,8 +144,13 @@ No es un chequeo de ortografía ni de estilo. Compara el registro de decisiones
 (`docs/bible/DECISIONS.md`) con los ADR de `docs/bible/decisions/` en el rango donde fila y archivo
 comparten identificador uno a uno, exige que no haya identificadores repetidos y que cada fila tenga
 su archivo y cada archivo su fila, y resuelve contra el árbol las citas `path:line` de los documentos
-vigentes. Sale `0` si no hay violación exigible, `1` si hay al menos una y `2` si el árbol cambió de
-forma y el gate no pudo evaluarlo; el `2` se arregla en el parser, no relajando la comprobación.
+vigentes. Cada cita declara ahí mismo el sha256 de lo que espera encontrar
+(`path:line@sha256:<16 hex>`), y el gate lo compara con las líneas tal como están: si el contenido
+cambió, el hallazgo trae el hash esperado, el que hay ahora y la línea como se lee, porque decidir si
+sobra la frase o la cita es de quien revisa. Una cita que el gate puede fijar —la que resuelve y
+nombra ocho líneas como mucho— y que no trae hash es un hallazgo, no un pendiente. Sale `0` si no hay
+violación exigible, `1` si hay al menos una y `2` si el árbol cambió de forma y el gate no pudo
+evaluarlo; el `2` se arregla en el parser, no relajando la comprobación.
 
 **Segunda: el PR muestra la salida.** Va en el cuerpo, bajo la sección de verificación de la plantilla
 (`.github/pull_request_template.md`), y el checklist de esa plantilla trae una casilla condicional que
@@ -180,7 +185,9 @@ de issues que describen un árbol que ya cambió, ni un documento que se declara
 otro lo cita como vinculante. Tampoco resuelve una cita cuyo primer segmento no es una entrada de
 primer nivel del árbol, ni las de un documento con banner histórico —sus rutas están muertas a
 propósito—, ni las que están dentro de un bloque de código, que son transcripciones de mediciones
-viejas. Todo eso queda en la revisión.
+viejas. Ni puede decidir si el hash de una cita corresponde a la línea de la que habla la frase: una
+cita fijada a la línea equivocada, o vuelta a fijar en serie sin leerla, coincide y pasa. Todo eso
+queda en la revisión.
 
 La razón es la misma de siempre: un gate que promete más de lo que comprueba enseña a confiar en lo
 que nadie miró. Desde #30 el gate corre en CI y la corrida a mano es el respaldo; declarar el alcance

@@ -343,10 +343,12 @@ class CoverageTest(unittest.TestCase):
         self.write(
             "docs/REF.md",
             "# The port\n\n"
-            "The port lives in `crates/architecture-application/src/ports.rs:2` "
+            "The port lives in "
+            "`crates/architecture-application/src/ports.rs:2@sha256:3fc4ccfe745870e2` "
             "(today in PR #39 on branch fix/manifest-port).\n",
         )
-        # The citation resolves, so C3 is silent; the volatile reference is invisible.
+        # The citation resolves and carries the hash of the content it points at, which
+        # is the only thing C3 asks of it now; the volatile reference stays invisible.
         self.assertNotCaughtInBothModes(
             9, "a volatile reference naming a PR or branch instead of the thing"
         )
