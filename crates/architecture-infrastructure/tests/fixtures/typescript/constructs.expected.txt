@@ -1,30 +1,30 @@
 # constructs.ts | app::constructs | packages: serde,serde_json
-parse: complete | ts-frontend 0.1.0
+parse: complete | ts-frontend 0.2.0
 attribute app::constructs ts:unresolved_reference=[{construct=import_statement;spelling=./local}]
-attribute app::constructs::build ts:unresolved_reference=[{construct=new_expression;spelling=Point},{construct=call_expression;spelling=helper}]
+attribute symbol:function:app::constructs::build ts:unresolved_reference=[{construct=new_expression;spelling=Point},{construct=call_expression;spelling=helper}]
 contains rel:contains:app::constructs|app::constructs::external
 contains rel:contains:app::constructs|app::constructs::inner
-declares rel:declares:app::constructs::Area|app::constructs::Area::area
-declares rel:declares:app::constructs::Point|app::constructs::Point::x
-declares rel:declares:app::constructs::inner|app::constructs::inner::INNER_LIMIT
-declares rel:declares:app::constructs|app::constructs::Area
-declares rel:declares:app::constructs|app::constructs::LIMIT
-declares rel:declares:app::constructs|app::constructs::Point
-declares rel:declares:app::constructs|app::constructs::Shape
-declares rel:declares:app::constructs|app::constructs::build
-declares rel:declares:app::constructs|app::constructs::parse
+declares rel:declares:app::constructs::inner|symbol:const:app::constructs::inner::INNER_LIMIT
+declares rel:declares:app::constructs|symbol:class:app::constructs::Area
+declares rel:declares:app::constructs|symbol:class:app::constructs::Point
+declares rel:declares:app::constructs|symbol:const:app::constructs::LIMIT
+declares rel:declares:app::constructs|symbol:function:app::constructs::build
+declares rel:declares:app::constructs|symbol:function:app::constructs::parse
+declares rel:declares:app::constructs|symbol:interface:app::constructs::Shape
+declares rel:declares:symbol:class:app::constructs::Area|symbol:function:symbol:class:app::constructs::Area::area
+declares rel:declares:symbol:class:app::constructs::Point|symbol:field:symbol:class:app::constructs::Point::x
 entity app::constructs
 entity app::constructs::external ts:inline_module=false
 entity app::constructs::inner ts:inline_module=true
-implements rel:implements:app::constructs::Area|app::constructs::Shape
+implements rel:implements:symbol:class:app::constructs::Area|app::constructs::Shape
 imports rel:imports:app::constructs|package:serde ts:type_only=false
 imports rel:imports:app::constructs|package:serde_json ts:type_only=false
-symbol app::constructs::Area
-symbol app::constructs::Area::area
-symbol app::constructs::LIMIT
-symbol app::constructs::Point
-symbol app::constructs::Point::x
-symbol app::constructs::Shape
-symbol app::constructs::build
-symbol app::constructs::inner::INNER_LIMIT
-symbol app::constructs::parse
+symbol symbol:class:app::constructs::Area kind=class
+symbol symbol:class:app::constructs::Point kind=class
+symbol symbol:const:app::constructs::LIMIT kind=const
+symbol symbol:const:app::constructs::inner::INNER_LIMIT kind=const
+symbol symbol:field:symbol:class:app::constructs::Point::x kind=field
+symbol symbol:function:app::constructs::build kind=function
+symbol symbol:function:app::constructs::parse kind=function
+symbol symbol:function:symbol:class:app::constructs::Area::area kind=function
+symbol symbol:interface:app::constructs::Shape kind=interface

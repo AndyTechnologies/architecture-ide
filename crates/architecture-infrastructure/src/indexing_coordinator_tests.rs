@@ -261,8 +261,8 @@ mod tests {
                 ("npm".to_string(), "0.1.0".to_string()),
                 ("pnpm".to_string(), "0.1.0".to_string()),
                 ("typescript".to_string(), "0.1.0".to_string()),
-                ("rust-frontend".to_string(), "0.1.0".to_string()),
-                ("ts-frontend".to_string(), "0.1.0".to_string()),
+                ("rust-frontend".to_string(), "0.2.0".to_string()),
+                ("ts-frontend".to_string(), "0.2.0".to_string()),
             ]
         );
     }

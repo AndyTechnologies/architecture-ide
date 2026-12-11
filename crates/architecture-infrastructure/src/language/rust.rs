@@ -14,10 +14,16 @@
 //!
 //! ```text
 //! <module key>     a module path, e.g. "app::parse"
-//! <symbol key>     "<container key>::<declared name>"
+//! <symbol key>     "symbol:<kind token>:<container key>::<declared name>" — the kind is
+//!                  part of what the declaration is, so it is part of its identity
 //! <package key>    "package:<declared dependency name>"
 //! <relation key>   "rel:<kind token>:<source key>|<target key>"
 //! ```
+//!
+//! A relation end that names a declaration this frontend just emitted is that symbol's
+//! key; an end it cannot resolve — an `impl`'s type and trait — stays a
+//! `<module key>::<name>` path (RFC-003 §8.5). A `Declares` end therefore distinguishes
+//! two declarations of one name.
 //!
 //! The relation key names both ends because a [`Fact`] carries no relation record yet:
 //! RFC-002 §8.3's record (`source: FactId, target: FactId, kind`) is IR-5 and does not
@@ -34,6 +40,7 @@ use architecture_ir::evidence::{Evidence, EvidenceKind, EvidenceLocation, Produc
 use architecture_ir::fact::{Fact, FactClass, FactMode};
 use architecture_ir::identity::Digest;
 use architecture_ir::relation::RelationKind;
+use architecture_ir::symbol::SymbolKind;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Node, Parser, Tree};
 
@@ -42,9 +49,10 @@ use tree_sitter::{Node, Parser, Tree};
 pub const ID: &str = "rust-frontend";
 
 /// Producer version (RFC-003 §8.6). It changes when what this frontend *emits* can
-/// change — the grammar version, the wrapper vocabulary, the extractor logic or the
-/// attribute key set — and never for a build timestamp, a commit hash or a dirty tree.
-pub const VERSION: &str = "0.1.0";
+/// change — the grammar version, the wrapper vocabulary, the extractor logic, the
+/// symbol kind set or the attribute key set — and never for a build timestamp, a commit
+/// hash or a dirty tree.
+pub const VERSION: &str = "0.2.0";
 
 /// The language name this frontend answers to.
 pub const LANGUAGE: &str = "rust";
@@ -69,6 +77,7 @@ const KEY_UNRESOLVED_REFERENCE: &str = "rust:unresolved_reference";
 /// Tags that keep the two canonical key spaces apart.
 const RELATION_TAG: &str = "rel:";
 const PACKAGE_TAG: &str = "package:";
+const SYMBOL_TAG: &str = "symbol:";
 
 /// The Rust frontend.
 #[derive(Debug, Clone)]
@@ -233,6 +242,24 @@ impl Kind {
             .map(|(_, token)| *token)
             .expect("every kind has a token")
     }
+
+    /// The symbol kind a declaration of this construct asserts (RFC-002 §8.2). A
+    /// method is a `Function` whose container is the type, so the grammar's
+    /// `function_item` answers the same at module level and inside an `impl`.
+    fn symbol_kind(self) -> Option<SymbolKind> {
+        match self {
+            Self::FunctionItem => Some(SymbolKind::Function),
+            Self::StructItem => Some(SymbolKind::Struct),
+            Self::TraitItem => Some(SymbolKind::Trait),
+            Self::ConstItem => Some(SymbolKind::Const),
+            Self::FieldDeclaration => Some(SymbolKind::Field),
+            Self::ModItem
+            | Self::ImplItem
+            | Self::UseDeclaration
+            | Self::CallExpression
+            | Self::StructExpression => None,
+        }
+    }
 }
 
 /// One referrer's collected unresolved references: the evidence of the referring
@@ -272,7 +299,10 @@ impl Extraction<'_> {
         match kind {
             Kind::ModItem => self.walk_mod_item(item, module_key),
             Kind::FunctionItem | Kind::StructItem | Kind::TraitItem | Kind::ConstItem => {
-                self.walk_declaration(item, module_key);
+                let symbol_kind = kind
+                    .symbol_kind()
+                    .expect("a declaration construct carries a symbol kind");
+                self.walk_declaration(item, module_key, symbol_kind);
                 if kind == Kind::StructItem {
                     self.walk_fields(item, module_key);
                 }
@@ -308,12 +338,12 @@ impl Extraction<'_> {
 
     /// A declaration inside a module: its symbol fact and the `Declares` from the
     /// module, plus every unresolved reference its own text contains.
-    fn walk_declaration(&mut self, item: Node<'_>, container_key: &str) {
+    fn walk_declaration(&mut self, item: Node<'_>, container_key: &str, kind: SymbolKind) {
         let Some(name) = self.field_text(item, "name") else {
             return;
         };
-        let symbol = join(container_key, name);
-        self.emit_symbol(&symbol, item);
+        let symbol = symbol_key(kind, container_key, name);
+        self.emit_symbol(&symbol, kind, item);
         self.emit_relation(
             RelationKind::Declares,
             container_key,
@@ -329,7 +359,7 @@ impl Extraction<'_> {
         let Some(struct_name) = self.field_text(item, "name") else {
             return;
         };
-        let owner = join(module_key, struct_name);
+        let owner = symbol_key(SymbolKind::Struct, module_key, struct_name);
         let Some(body) = item.child_by_field_name("body") else {
             return;
         };
@@ -343,8 +373,8 @@ impl Extraction<'_> {
             let Some(name) = self.field_text(field, "name") else {
                 continue;
             };
-            let symbol = join(&owner, name);
-            self.emit_symbol(&symbol, field);
+            let symbol = symbol_key(SymbolKind::Field, &owner, name);
+            self.emit_symbol(&symbol, SymbolKind::Field, field);
             self.emit_relation(
                 RelationKind::Declares,
                 &owner,
@@ -382,7 +412,7 @@ impl Extraction<'_> {
             if Kind::of(&method) != Some(Kind::FunctionItem) {
                 continue;
             }
-            self.walk_declaration(method, &owner);
+            self.walk_declaration(method, &owner, SymbolKind::Function);
         }
     }
 
@@ -479,13 +509,18 @@ impl Extraction<'_> {
         self.push_fact(FactClass::Entity, key.to_string(), attributes, evidence);
     }
 
-    fn emit_symbol(&mut self, key: &str, node: Node<'_>) {
+    fn emit_symbol(&mut self, key: &str, kind: SymbolKind, node: Node<'_>) {
         let evidence = self.evidence(node);
-        self.push_fact(
-            FactClass::Symbol,
-            key.to_string(),
-            AttributeMap::new(),
-            evidence,
+        self.facts.push(
+            Fact::new_symbol(
+                kind,
+                self.keys.scope_key.clone(),
+                key.to_string(),
+                FactMode::Extracted,
+                AttributeMap::new(),
+                evidence,
+            )
+            .expect("a frontend symbol fact carries its kind and evidence"),
         );
     }
 
@@ -562,6 +597,11 @@ impl Extraction<'_> {
 /// Join a container key and a declared name into one canonical key.
 fn join(container: &str, name: &str) -> String {
     format!("{container}::{name}")
+}
+
+/// The canonical key of a symbol fact: its kind, its container and its declared name.
+fn symbol_key(kind: SymbolKind, container: &str, name: &str) -> String {
+    format!("{SYMBOL_TAG}{}:{container}::{name}", kind.canonical_token())
 }
 
 /// The declared dependency package a `use` path starts with, if any. A crate is
@@ -670,7 +710,7 @@ mod tests {
     fn frontend_id_and_version_are_pinned() {
         let frontend = RustFrontend::new();
         assert_eq!(frontend.id(), "rust-frontend");
-        assert_eq!(frontend.version(), "0.1.0");
+        assert_eq!(frontend.version(), "0.2.0");
     }
 
     /// The descriptor publishes a language name and a capability claim, and never a

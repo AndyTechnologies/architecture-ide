@@ -10,7 +10,8 @@ use architecture_application::ports::{
 };
 use architecture_infrastructure::language::rust::RustFrontend;
 use architecture_ir::attribute::AttributeValue;
-use architecture_ir::fact::{Fact, FactClass};
+use architecture_ir::fact::{Fact, FactClass, FactScope, FactSet};
+use architecture_ir::identity::Digest;
 use std::path::{Path, PathBuf};
 
 /// The fixture directory of this crate's own `tests/`.
@@ -99,6 +100,15 @@ fn tag(fact: &Fact) -> String {
     }
 }
 
+/// The kind a symbol fact declares, rendered beside its subject key so a golden pins
+/// what the frontend says was declared (§8.2).
+fn render_kind(fact: &Fact) -> String {
+    match fact.symbol_kind {
+        Some(kind) => format!(" kind={}", kind.canonical_token()),
+        None => String::new(),
+    }
+}
+
 fn render_status(status: &ParseStatus) -> String {
     let ranges = |ranges: &[architecture_application::ports::ByteRange]| {
         ranges
@@ -138,7 +148,7 @@ fn render(relative: &str, module_path: &str, packages: &[&str]) -> String {
     let mut rendered: Vec<(String, String)> = facts
         .iter()
         .map(|fact| {
-            let mut line = format!("{} {}", tag(fact), fact.subject_key);
+            let mut line = format!("{} {}{}", tag(fact), fact.subject_key, render_kind(fact));
             for (key, value) in fact.attributes.iter() {
                 line.push(' ');
                 line.push_str(&format!("{key}={}", render_value(value)));
@@ -241,6 +251,112 @@ fn every_construct_emits_its_kind_set() {
     }
 }
 
+/// The symbol kind is the construct's (§8.2), one fixture per construct: the smallest
+/// input that produces it and the kinds it must declare. `impl` methods keep their
+/// container — the type — so their kind is `function`, not a distinct kind of their
+/// own (RFC-003 §8.3).
+#[test]
+fn every_construct_emits_the_symbol_kind_of_its_construct() {
+    let cases: &[(&str, &[&str])] = &[
+        ("kinds/mod_item.rs", &[]),
+        ("kinds/function_item.rs", &["function"]),
+        ("kinds/struct_item.rs", &["struct"]),
+        ("kinds/trait_item.rs", &["trait"]),
+        ("kinds/const_item.rs", &["const"]),
+        ("kinds/field_declaration.rs", &["field", "struct"]),
+        ("kinds/impl_item_trait.rs", &["struct", "trait"]),
+        ("kinds/impl_item_inherent.rs", &["function", "struct"]),
+        ("kinds/use_package.rs", &[]),
+        ("kinds/use_unresolved.rs", &[]),
+        ("kinds/call_expression.rs", &["function"]),
+        ("kinds/struct_expression.rs", &["function"]),
+    ];
+
+    for (fixture, expected) in cases {
+        let module_path = format!(
+            "kinds::{}",
+            fixture.trim_start_matches("kinds/").trim_end_matches(".rs")
+        );
+        let (_, _, facts) = extract(fixture, &module_path, &["serde"]);
+        let mut emitted: Vec<&str> = facts
+            .iter()
+            .filter_map(|fact| fact.symbol_kind)
+            .map(|kind| kind.canonical_token())
+            .collect();
+        emitted.sort_unstable();
+        assert_eq!(emitted, *expected, "{fixture}");
+    }
+}
+
+/// A `Symbol` fact says what its construct declares and every other class carries no
+/// kind at all (RFC-002 §8.2). The whole-emission fixture also pins that the frontend
+/// reaches every kind it can express.
+#[test]
+fn only_a_symbol_fact_carries_a_symbol_kind() {
+    let (_, _, facts) = extract("constructs.rs", "app::constructs", &["serde", "serde_json"]);
+
+    for fact in &facts {
+        assert_eq!(
+            fact.class == FactClass::Symbol,
+            fact.symbol_kind.is_some(),
+            "{} carries {:?}",
+            fact.subject_key,
+            fact.symbol_kind
+        );
+    }
+
+    let mut kinds: Vec<&str> = facts
+        .iter()
+        .filter_map(|fact| fact.symbol_kind)
+        .map(|kind| kind.canonical_token())
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    assert_eq!(kinds, vec!["const", "field", "function", "struct", "trait"]);
+}
+
+/// §8.7's `FactId` inputs are the class, the scope key and the subject key, so a
+/// declaration's kind has to be in its subject key: otherwise a `struct Point` and a
+/// `fn Point` of one module are one subject, and recording them unions two assertions
+/// into one fact. Two facts, two ids, two kinds, no merge.
+#[test]
+fn a_struct_and_a_function_of_one_name_are_two_facts() {
+    let (_, _, facts) = extract("same_name.rs", "app::same_name", &[]);
+    let mut set = FactSet::new(FactScope {
+        workspace: "/workspace".to_string(),
+        snapshot: Digest::from_bytes([0x11; 32]),
+    });
+    let emitted = facts.len();
+    for fact in facts {
+        let id = fact.id(&set.scope.workspace);
+        set.insert(id, fact).expect("a frontend fact is insertable");
+    }
+
+    assert_eq!(set.len(), emitted, "no two declarations share an id");
+
+    let mut points: Vec<(&str, &str)> = set
+        .iter()
+        .filter(|(_, fact)| {
+            fact.class == FactClass::Symbol && fact.subject_key.ends_with("::Point")
+        })
+        .map(|(_, fact)| {
+            (
+                fact.subject_key.as_str(),
+                fact.symbol_kind
+                    .expect("a symbol fact carries a kind")
+                    .canonical_token(),
+            )
+        })
+        .collect();
+    points.sort_unstable();
+
+    assert_eq!(points.len(), 2, "{points:?}");
+    assert_ne!(points[0].0, points[1].0);
+    let mut kinds = [points[0].1, points[1].1];
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["function", "struct"]);
+}
+
 /// A file that does not parse still produces the facts of what did, and says so with
 /// byte ranges (RFC-003 §8.7).
 #[test]
@@ -303,7 +419,7 @@ fn unresolved_references_are_attributes_and_never_relations() {
         .collect();
     assert_eq!(
         unresolved,
-        vec!["app::constructs", "app::constructs::build"]
+        vec!["app::constructs", "symbol:function:app::constructs::build"]
     );
 }
 
@@ -316,5 +432,5 @@ fn parse_record_names_the_frontend_that_read_the_file() {
     assert_eq!(parse.producer.id(), frontend.id());
     assert_eq!(parse.producer.version(), frontend.version());
     assert_eq!(parse.producer.id(), "rust-frontend");
-    assert_eq!(parse.producer.version(), "0.1.0");
+    assert_eq!(parse.producer.version(), "0.2.0");
 }

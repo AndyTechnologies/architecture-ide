@@ -1,17 +1,17 @@
 # constructs.rs | app::constructs | packages: serde,serde_json
-parse: complete | rust-frontend 0.1.0
+parse: complete | rust-frontend 0.2.0
 attribute app::constructs rust:unresolved_reference=[{construct=use_declaration;spelling=std::collections::HashMap}]
-attribute app::constructs::build rust:unresolved_reference=[{construct=struct_expression;spelling=Point},{construct=call_expression;spelling=helper}]
+attribute symbol:function:app::constructs::build rust:unresolved_reference=[{construct=struct_expression;spelling=Point},{construct=call_expression;spelling=helper}]
 contains rel:contains:app::constructs|app::constructs::external
 contains rel:contains:app::constructs|app::constructs::inner
-declares rel:declares:app::constructs::Point|app::constructs::Point::area
-declares rel:declares:app::constructs::Point|app::constructs::Point::x
-declares rel:declares:app::constructs::inner|app::constructs::inner::INNER_LIMIT
-declares rel:declares:app::constructs|app::constructs::LIMIT
-declares rel:declares:app::constructs|app::constructs::Point
-declares rel:declares:app::constructs|app::constructs::Shape
-declares rel:declares:app::constructs|app::constructs::build
-declares rel:declares:app::constructs|app::constructs::parse
+declares rel:declares:app::constructs::Point|symbol:function:app::constructs::Point::area
+declares rel:declares:app::constructs::inner|symbol:const:app::constructs::inner::INNER_LIMIT
+declares rel:declares:app::constructs|symbol:const:app::constructs::LIMIT
+declares rel:declares:app::constructs|symbol:function:app::constructs::build
+declares rel:declares:app::constructs|symbol:function:app::constructs::parse
+declares rel:declares:app::constructs|symbol:struct:app::constructs::Point
+declares rel:declares:app::constructs|symbol:trait:app::constructs::Shape
+declares rel:declares:symbol:struct:app::constructs::Point|symbol:field:symbol:struct:app::constructs::Point::x
 entity app::constructs
 entity app::constructs::external rust:inline_module=false
 entity app::constructs::inner rust:inline_module=true
@@ -19,11 +19,11 @@ implements rel:implements:app::constructs::Point|app::constructs::Shape
 imports rel:imports:app::constructs::inner|package:serde rust:glob=false
 imports rel:imports:app::constructs|package:serde rust:glob=false
 imports rel:imports:app::constructs|package:serde_json rust:glob=true
-symbol app::constructs::LIMIT
-symbol app::constructs::Point
-symbol app::constructs::Point::area
-symbol app::constructs::Point::x
-symbol app::constructs::Shape
-symbol app::constructs::build
-symbol app::constructs::inner::INNER_LIMIT
-symbol app::constructs::parse
+symbol symbol:const:app::constructs::LIMIT kind=const
+symbol symbol:const:app::constructs::inner::INNER_LIMIT kind=const
+symbol symbol:field:symbol:struct:app::constructs::Point::x kind=field
+symbol symbol:function:app::constructs::Point::area kind=function
+symbol symbol:function:app::constructs::build kind=function
+symbol symbol:function:app::constructs::parse kind=function
+symbol symbol:struct:app::constructs::Point kind=struct
+symbol symbol:trait:app::constructs::Shape kind=trait
