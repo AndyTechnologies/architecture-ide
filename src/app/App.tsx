@@ -6,13 +6,11 @@
  * bootstrap means there is one real flow to reach, and the indexing surface mounts with
  * the client the bootstrap describes.
  *
- * The business IPC is not retired here and not routed to: `StatisticsDemo` keeps its
- * `invoke` below the flow, untouched, for F6 to remove. Nothing in this file reads the
- * bootstrap twice, builds a second client or knows what gRPC is.
+ * Nothing in this file reads the bootstrap twice, builds a second client or knows what
+ * gRPC is, and the window reaches no business IPC: the flow is the only surface here.
  */
 
 import { IndexingFlow } from "../features/IndexingFlow/IndexingFlow";
-import { StatisticsDemo } from "../features/StatisticsDemo/StatisticsDemo";
 import { EngineUnavailable } from "../lib/grpc/EngineUnavailable";
 import {
   DEFAULT_INDEXING_FLOW_DEPS,
@@ -35,7 +33,6 @@ function App({ deps = DEFAULT_INDEXING_FLOW_DEPS }: AppProps): React.ReactElemen
   return (
     <main className="container">
       {flow.engine.status === "absent" ? <EngineUnavailable /> : <IndexingFlow flow={flow} />}
-      <StatisticsDemo />
     </main>
   );
 }

@@ -103,7 +103,8 @@ The consequence is verifiable in one sentence. The application layer's graph ser
 (`crates/architecture-application/src/application.rs:216-223@sha256:da5043cbb59fe739`) and from `get_graph_projection`
 (`:204-212`), both marked `#[allow(dead_code)]` at `:203` and `:215`, inside a module that is itself
 `#[allow(dead_code)]` (`:198`) — and nothing calls either function: not the transport, not the
-thirteen registered Tauri commands (`apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5`), not the tests.
+host's Tauri commands (thirteen when this was measured, none since F9 deleted them on 2026-12-11,
+`94b27a8`; `apps/desktop/src-tauri/src/lib.rs:7-11@sha256:9cd65047a5adf20f` is where the host now says so), not the tests.
 
 Three more facts sharpen it, and each corrects a premise worth stating precisely:
 
@@ -551,11 +552,15 @@ today.** The evidence:
   `src/lib/grpc/generated/architecture/v1/` (`common.ts`, `config.ts`, `indexing.ts`,
   `workspace.ts`; no `graph.ts`), and **no module outside that directory imports them** except the
   round-trip test `src/lib/grpc/generated.test.ts`.
-- **The desktop app still uses Tauri IPC for business operations.** Thirteen commands are
-  registered at `apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5`, and the frontend's single `invoke` call
-  site is `calculate_statistics` (`src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635`) — which RFC-001 `D3` says will be
-  deleted rather than published. The server exists and the host starts it (`apps/desktop/src-tauri/src/bootstrap.rs`),
-  but no application code connects to it.
+- **The desktop app used Tauri IPC for business operations when this was written.** Thirteen
+  commands were registered in `apps/desktop/src-tauri/src/lib.rs`, and the frontend's single `invoke`
+  call site was `calculate_statistics` (`src/lib/tauri/commands.ts`) — which RFC-001 `D3` said would
+  be deleted rather than published. The server exists and the host starts it
+  (`apps/desktop/src-tauri/src/bootstrap.rs`). **Corrected 2026-12-11:** `D3` was discharged — F9
+  deleted the thirteen commands (`94b27a8`) and the `invoke` went with the demo (`9445c73`), so
+  nothing in `src/` invokes a command of ours and `src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e` is the frontend's only
+  route to the engine. That also retires the "free today" premise of the paragraph above this list:
+  F8 has wired a production client, so the window this document measured has closed.
 
 The asymmetry is the argument: regenerate four message files and one service-definition file
 nothing imports (cost: a build), versus regenerate and re-test a wired client, its error handling
@@ -1128,7 +1133,7 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 
 | Claim | Evidence |
 | --- | --- |
-| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:214-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5`; no other caller |
+| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:214-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs` when this list was measured — F9 deleted them on 2026-12-11 (`94b27a8`) and `apps/desktop/src-tauri/src/lib.rs:7-11@sha256:9cd65047a5adf20f` records it; no other caller |
 | `get_warnings` returns an empty collection instead of failing | `application.rs:226-232` |
 | The domain models resolution but nothing builds a graph | `edge.rs:87-98, 159, 179, 199`; `graph.rs:123-144`; `indexing_coordinator.rs:245-264`; `architecture-ir/src/` holds `identity.rs` and `lib.rs` only |
 | No graph service is published | `proto/README.md:19-20, 54-58@sha256:f29e9661bf0fad9f`; `crates/architecture-transport-grpc/src/generated.rs:3-5@sha256:25600e9e25b423cc`; `proto/architecture/v1/` contains four files |
@@ -1141,7 +1146,7 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 | Per-file decisions are computed and not retained | `snapshot.rs:14-36`; `indexing_coordinator.rs:208-242, 536-545, 612-627, 641` |
 | Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-204`; `snapshot.rs:159` |
 | The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60@sha256:7d127718ec1b81d6`; `crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57@sha256:3d6a389adba47938`; `crates/architecture-domain/src/architecture/snapshot.rs:178@sha256:ffb8cf910af47625` |
-| Zero production gRPC clients | `crates/architecture-transport-grpc/tests/support/mod.rs:776-778@sha256:240dce0e09c92ee2`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; `src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635` |
+| Zero production gRPC clients (at `63602fc`) | `crates/architecture-transport-grpc/tests/support/mod.rs:776-778@sha256:240dce0e09c92ee2`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; the last Tauri `invoke` was `src/lib/tauri/commands.ts` — **corrected 2026-12-11:** F9 deleted that file (`9445c73`) and F8 has since wired a production TypeScript client (`src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e`), so this row is a measurement at `63602fc` and no longer describes the tree |
 
 ## 13. Closing statement
 

@@ -2949,13 +2949,20 @@ build and none of which this slice was allowed to edit:
 3. `README.md:95`, `:168`, `:170`, `:248`, `:253` still describe the host as living at the
    repository root and the workspace as `crates/*` + `src-tauri`. F10's documentation pass
    owns these, as it owns the prose L21 and L22 carried.
-4. `src/lib/tauri/types.ts:3@sha256:cc527f7103201b38` points at `src-tauri/src/models/mod.rs`, a file that moved in
-   slice 1.3; the comment is doubly stale.
-5. Historical prose that names the pre-split paths on purpose — `apps/desktop/src-tauri/src/lib.rs:23@sha256:12f44027ba28084b`,
+4. `src/lib/tauri/types.ts` (line 3 when this slice read it) points at `src-tauri/src/models/mod.rs`, a file that moved in
+   slice 1.3; the comment is doubly stale. **F9, 2026-12-11 (`9445c73`):** the file itself is
+   gone now, deleted with the rest of the Tauri IPC surface, so this item is the record of a
+   correction and of a deletion, and the path is named without a line.
+5. Historical prose that names the pre-split paths on purpose — the `mod error` re-export's doc
+   comment in `apps/desktop/src-tauri/src/lib.rs` (line 23 when this slice read it),
    `crates/architecture-application/Cargo.toml:9@sha256:f00a94003db8a144`, `crates/architecture-application/src/lib.rs:25,30,46@sha256:6b8df700f3ee46e2`,
    `crates/architecture-application/src/application.rs:7@sha256:4bc47d33ab28a8a5`, `crates/architecture-models/src/models.rs:3@sha256:4c6306d2a6a0fad9` —
    was left alone: each records where a file came from, and rewriting them would erase the
-   audit trail those sentences exist to preserve.
+   audit trail those sentences exist to preserve. **F9, 2026-12-11 (`94b27a8`):** the `mod error`
+   re-export was one of the things S1 deleted, so the `lib.rs` line this item names is no longer
+   in the file and cannot be re-pointed; what it recorded — that `src-tauri/src/error.rs` was
+   deleted and the type lives in `crates/architecture-infrastructure/src/error.rs` — survives
+   here and in that crate, which is why the path above is named without a line.
 
 No command body, DTO, layer or manifest outside the host changed. No commit, push or
 branch change; nothing was staged. Scratch: the dev-loop logs and the screenshot at
@@ -2977,7 +2984,7 @@ substitutions.**
 | --- | --- | --- |
 | `eslint.config.js:8` | ignores `"src-tauri/target"` and `"src-tauri/gen"`, and no root `target` | `"apps/desktop/src-tauri/target"`, `"apps/desktop/src-tauri/gen"` **and** `"target"` |
 | `vite.config.ts:27-28` | the comment above the watch ignore said `` `src-tauri` `` | the comment names `apps/desktop/src-tauri` and records that the `**/` prefix is what lets the pattern match the nested path; the pattern itself is untouched |
-| `src/lib/tauri/types.ts:2-5@sha256:62495d759c79988f` | "Matches the Rust DTOs in src-tauri/src/models/mod.rs exactly." | names `StatisticsSummaryDTO` in `apps/desktop/src-tauri/src/legacy_statistics.rs` and `AppErrorIpc` in `crates/architecture-infrastructure/src/error.rs` |
+| `src/lib/tauri/types.ts` (lines 2-5 when this slice read it) | "Matches the Rust DTOs in src-tauri/src/models/mod.rs exactly." | names `StatisticsSummaryDTO` in `apps/desktop/src-tauri/src/legacy_statistics.rs` and `AppErrorIpc` in `crates/architecture-infrastructure/src/error.rs` — **F9, 2026-12-11:** both of those paths have since been deleted, `types.ts` with the frontend's IPC surface (`9445c73`) and `legacy_statistics.rs` with the demo's host half (`94b27a8`), so this row records the correction as it was made and not two files that exist |
 | `README.md` workspace section, dependency-direction paragraph, migration-state paragraph and repository tree | host at `src-tauri` in the root and `members = ["crates/*", "src-tauri"]` | `apps/desktop/src-tauri` everywhere, including the member line |
 
 Two of these needed a factual correction, not a substitution:
@@ -3482,8 +3489,8 @@ adapter chooses to name in its message is the same text it produced before the i
 The two graph stubs keep returning "not implemented yet" (now `InvalidState`), because
 RFC-002 still defers `GraphService` out of F6.
 
-The command layer keeps returning `AppErrorIpc` and gained one mapping, in the host
-(`apps/desktop/src-tauri/src/commands/mod.rs:23@sha256:5b889f642757bca3`): every `ApplicationError` variant maps
+The command layer kept returning `AppErrorIpc` and gained one mapping, in the host
+(`apps/desktop/src-tauri/src/commands/mod.rs`, line 23 when this slice read it): every `ApplicationError` variant maps
 to `AppErrorIpc::Internal { message }` with the message carried unchanged. That one-way
 mapping is deliberate, not an oversight: the wire codes belong to this compatibility
 channel, `AppErrorIpc` lives in `architecture-infrastructure` (which this slice does not
@@ -3493,6 +3500,11 @@ the gRPC transport's job (S5), not this channel's.
 `commands::tests::test_application_error_maps_onto_the_unchanged_ipc_shape` pins it, and
 it pins the payload as well as the code: `AppErrorIpc::to_tuple()` sanitises internal
 messages to `"internal error"`, so the test asserts the serialised variant too.
+
+**F9, 2026-12-11 (`94b27a8`):** `commands/mod.rs` is deleted, and the one-way mapping it gained
+went with it — the compatibility channel it mapped onto no longer exists, and the test that pinned
+the mapping is deleted with its module, so the richer codes this slice left to the transport are
+the only encoder left, in `crates/architecture-transport-grpc/src/error_mapping.rs`.
 
 **(d) What the composition root constructs.**
 

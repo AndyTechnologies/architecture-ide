@@ -21,10 +21,18 @@
 Business operations are reachable only through Tauri commands: 13 commands,
 registered in `lib.rs:31`, with `tauri::ipc::Channel` used for progress (import at
 `commands/mod.rs:8`, fields at `infrastructure/mod.rs:1753` and `:1772`). The
-frontend has exactly one `invoke` (`src/lib/tauri/commands.ts:31-34@sha256:b9a0d74977d791ba`) and zero
+frontend has exactly one `invoke` (`src/lib/tauri/commands.ts`) and zero
 `listen`, so streaming is unexercised end to end. This binds every use case to the
 desktop shell: no non-Tauri consumer can exist, no end-to-end transport test is
 possible, and the business surface cannot be versioned independently.
+
+**Corrected 2026-12-11.** This paragraph records the tree as it stood on 2026-12-06, not the
+tree of today, and the file it cites is gone: F9 deleted `src/lib/tauri/commands.ts` with the
+statistics demo (`9445c73`) and the thirteen command adapters with the host's registration
+(`94b27a8`). What exists now is one gRPC-Web client, the only place in `src/` that dials the
+engine (`src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e`), and a host that declares no business command
+(`apps/desktop/src-tauri/src/lib.rs:7-11@sha256:9cd65047a5adf20f`). The sentence is left as written because an accepted
+ADR is not rewritten; the measurement it carried is preserved beside it.
 
 ## Decision
 
@@ -119,8 +127,8 @@ here.
 | 2 | Decision 2: "models exposes a sanitised `ErrorDto`" | No such type; the sanitisation lives in the transport | `grep -rn "ErrorDto" crates/architecture-models/src` prints nothing; `crates/architecture-transport-grpc/src/error_mapping.rs:12-17,38-47` (constant messages, allowlisted codes) and `:225` (the table test) | Amendment: sanitisation is implemented at the transport boundary, not as a models DTO |
 | 3 | Decision 3: `ConfigService` with four RPCs — `GetGlobalConfig`, `SaveGlobalConfig`, `GetProjectConfig`, `SaveProjectConfig` | Two RPCs, `GetConfig` and `UpdateConfig`, with the scope in the request | `proto/architecture/v1/config.proto:100,104@sha256:7f430c8b87f7c15a` and its header (`:3-9`): `ConfigScope` selects global or project, so a new scope is an enum value, not an RPC | Amendment (F6c): the four operations collapse to two plus a `ConfigTarget`; `WorkspaceService` and `IndexingService` match decision 3 method for method (`workspace.proto:29,38,46`; `indexing.proto:29,34,37,44,50,56`) |
 | 4 | Decision 4: `WatchIndexingSession` is **server streaming only** | Server streaming only | `proto/architecture/v1/indexing.proto:56@sha256:aa17599c94fda663` `returns (stream IndexingEvent)`; no client-streaming or bidirectional RPC exists anywhere in `proto/` | Confirmed, no action |
-| 5 | Decisions 5 and 6: `GraphService` is not in F6 and `calculate_statistics` gets no service | Both hold | `grep -n "^service " proto/architecture/v1/*.proto` names three services; `calculate_statistics` is still a Tauri command at `apps/desktop/src-tauri/src/commands/mod.rs:184@sha256:e24746a41c60c6f1` | Confirmed, no action |
-| 6 | Decision 1: "business IPC is retired in F9", and decision 6: `calculate_statistics` "stays a Tauri command until F9, then is deleted" | Still before F9: thirteen commands remain registered | `grep -c "#\[tauri::command\]" apps/desktop/src-tauri/src/commands/mod.rs` → 13; `generate_handler!` at `apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5` | Scheduled, not contradicted: F8/F9 are explicitly not authorized by RFC-001 (`docs/rfc/RFC-001-refactor-grpc.md` §1, §13) |
+| 5 | Decisions 5 and 6: `GraphService` is not in F6 and `calculate_statistics` gets no service | Both hold | `grep -n "^service " proto/architecture/v1/*.proto` names three services; `calculate_statistics` was still a Tauri command at `apps/desktop/src-tauri/src/commands/mod.rs` when this row was measured | Confirmed, no action — **re-measured 2026-12-11:** no statistics service was ever published and none exists, so the first half stands; the second half describes 2026-12-08, because F9 deleted `calculate_statistics` with the whole command layer (`94b27a8`) and `grep -rn "#\[tauri::command\]" apps/desktop/src-tauri/src` now prints nothing |
+| 6 | Decision 1: "business IPC is retired in F9", and decision 6: `calculate_statistics` "stays a Tauri command until F9, then is deleted" | Still before F9: thirteen commands remain registered | `grep -c "#\[tauri::command\]" apps/desktop/src-tauri/src/commands/mod.rs` → 13 when this row was measured; `generate_handler!` was in `apps/desktop/src-tauri/src/lib.rs`, and F9's deletion took that line with it | Scheduled, not contradicted: F8/F9 are explicitly not authorized by RFC-001 (`docs/rfc/RFC-001-refactor-grpc.md` §1, §13) — **closed 2026-12-11:** F9 ran (`9445c73`, `94b27a8`), the host declares no business command and says so at `apps/desktop/src-tauri/src/lib.rs:7-11@sha256:9cd65047a5adf20f`, and the build-failing gate decision 1 promised is `odd/tasks/retire-business-ipc.md` T4, which has not landed, so the retirement holds by deletion today and not yet by a gate |
 | 7 | Decision 8 and the spike note: "No crate version is chosen in this ADR" and "`src-tauri/Cargo.toml` still declares no transport dependency" | The versions are chosen and pinned in the workspace manifest, and the host depends on the transport | Root `Cargo.toml` `[workspace.dependencies]`: `tonic = "0.14.9"`, `tonic-prost = "0.14.9"`, `tonic-web = "0.14.9"`, `prost = "0.14.6"`; `apps/desktop/src-tauri/Cargo.toml` names `architecture-transport-grpc` | Amendment: F5 made the choice and the pin lives in the manifest, so this ADR still records no version — as decision 8 requires. The "still declares no transport dependency" sentence described the F0.2 baseline and is now false |
 
 ## Alternatives considered
@@ -149,6 +157,11 @@ here.
 
 - A dual-channel window exists: the 13 Tauri commands are deprecated during F5–F8;
   F9 adds a build-failing gate. Two business RPC channels never ship together.
+  **Corrected 2026-12-11:** the window is closed, so the present tense above is history. F9
+  deleted the thirteen commands (`94b27a8`) and the frontend's only `invoke` went with the demo
+  (`9445c73`); the build-failing gate F9 promised is `odd/tasks/retire-business-ipc.md` T4 and has
+  not landed, so the second channel is gone by deletion today and the invariant is not yet
+  enforced by a gate.
 - Protobuf generation becomes a build step with a staleness gate in CI.
 - **`protoc` is an external build requirement of that step.** `prost-build` shells
   out to `protoc` from `PROTOC` or `PATH` and the build fails when it is absent

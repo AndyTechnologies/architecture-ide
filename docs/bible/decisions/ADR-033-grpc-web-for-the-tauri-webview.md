@@ -22,11 +22,18 @@
 The desktop UI runs in a platform WebView (Linux WebKitGTK, macOS WKWebView,
 Windows WebView2). A browser context speaks HTTP/1.1 well, but native gRPC needs
 HTTP/2 with trailers, which a WebView `fetch`/XHR path cannot be assumed to
-provide. The frontend today has a single `invoke` (`src/lib/tauri/commands.ts:31-34@sha256:b9a0d74977d791ba`)
+provide. The frontend today has a single `invoke` (`src/lib/tauri/commands.ts`)
 and no streaming consumer, so there is no existing client to preserve beyond that
 one call. The frontend must reach the local server whose endpoint is injected by
 the host, and the WebView's CSP currently allows only `ipc:` and
 `http://ipc.localhost` in `connect-src` (`tauri.conf.json:21-30` and `31-41`).
+
+**Corrected 2026-12-11.** The context above describes 2026-12-06 and the file it cites is
+gone: F9 deleted `src/lib/tauri/commands.ts` with the statistics demo (`9445c73`) and the
+thirteen command adapters with the host's registration (`94b27a8`). The client half of this
+ADR's decision exists now as well, landed as F8 (`0a46a1a`, `a06eda1`), so the sentence is
+preserved as what the ADR decided against, not as what the frontend is: the only place in
+`src/` that dials the engine is `src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e`.
 
 ## Decision
 
@@ -75,7 +82,7 @@ the host, and the WebView's CSP currently allows only `ipc:` and
 | 2 | Decision 2: the frontend gains one client layer under `src/lib/grpc/` — `client.ts`, `workspace.ts`, `config.ts`, `indexing.ts`, `errors.ts`, `types.ts` | **Not implemented.** Only the generated types are committed | `ls src/lib/grpc` → `generated`, `generated.test.ts`; none of the six files exists | **Not claimed.** This is F8, and F8 is explicitly not authorized by `docs/rfc/RFC-001-refactor-grpc.md` §1, §13 |
 | 3 | Decision 3: streaming consumers keep `lastSeenSeq` and reconnect from `lastSeenSeq + 1` | **Not implemented** — it is a client rule and there is no client | `ls src/lib/grpc/generated` contains the generated messages only; `grep -rn lastSeenSeq src` prints nothing | **Not claimed.** Depends on row 2; the resume semantics themselves are proved server-side (`crates/architecture-transport-grpc/tests/indexing_stream.rs`, the resume case at `:221-233`) |
 | 4 | Decisions 4–8: CSP in both strings, one listener, both flags mandatory, CORS not authorization, no two-listener fallback | Implemented | `apps/desktop/src-tauri/tauri.conf.json:25,35@sha256:4b74368b1e34a905`; `server/mod.rs:250-263,291,294,295`; `middleware/security.rs:11` names `PERMISSION_DENIED` for a foreign `Host`/Origin, and `:171-207` tests it | Confirmed, no action |
-| 5 | Decision 9: no new product UI | Holds | no feature component consumes a transport client; the single remaining `invoke` is `src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635` | Confirmed, no action |
+| 5 | Decision 9: no new product UI | Holds | no feature component consumed a transport client when this row was measured; the single remaining `invoke` was `src/lib/tauri/commands.ts`, deleted by F9 (`9445c73`, 2026-12-11), and `src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e` is now the only place in `src/` that dials the engine | Confirmed, no action for the `invoke` half — **and one correction owed there:** the other half is no longer true, because F8 wired `src/features/IndexingFlow` to the client (`src/hooks/useIndexingFlow.ts:57-60@sha256:dde8a21d71b3d630`), and reconciling decision 9 against that measurement is F8's record, not this pass's |
 
 ## Alternatives considered
 
