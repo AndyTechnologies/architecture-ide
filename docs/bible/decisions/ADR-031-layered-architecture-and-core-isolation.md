@@ -16,6 +16,7 @@
 - **Amended:** 2026-12-06 — domain metadata recorded as a typed closed model by DR-005 (`docs/rfc/RFC-002-canonical-ir.md` §8.12 / §14.3; log entry L9 in `odd/tasks/refactor-grpc-and-layering.md`). Domain metadata is a typed closed model — `MetadataMap` over `BTreeMap<String, MetadataValue>` with a closed value enum (`String`, `Int`, `Float`, `Bool`, `List`, `Nested`, explicit `Null`), finite floats only and a `METADATA_SCHEMA_VERSION` constant — and JSON conversion lives at the `architecture-models` boundary, so `serde_json` is 0 uses inside `architecture-domain` and the `architecture-domain` row above is satisfied by removing uses rather than by forbidding imports. Every original sentence and the crate table remain as written.
 - **Amended:** 2026-12-09 — the `models` half of the `architecture-transport-grpc` row was removed (issue #40, Q1; `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3, amendment of 2026-12-09). No code under `crates/architecture-transport-grpc/src/` ever used `architecture_models` — the one mention was prose in the crate's module doc-comment, whose dependency list was the defect — so the declaration was a false statement in the crate graph. The crate table row stays as written, with the dated note below it.
 - **Amended:** 2026-12-10 — the `models` half of the `architecture-application` row was removed (issue #75; `6763ee6`, 2026-12-07; `docs/rfc/RFC-002-canonical-ir.md` §7.2, amendment of 2026-12-10). No file under `crates/architecture-application/src/` ever named `architecture_models` and the crate has no tests directory, so the declaration was residue F4 left in the manifest rather than an edge the code used; `crates/architecture-application/Cargo.toml:7@sha256:2993baf3a6d385fe` declares `architecture-domain` alone. The same note classifies the row's other entry, and does not withdraw it: the `architecture-ir` permission stated below the table is a permission that stands with no measurement yet. The crate table row stays as written, with the dated note below it.
+- **Amended:** 2026-12-11 — the `core` module and `StatisticsSummaryDTO` are deleted, so the `models → core` consequence in "Consequences" records a fact instead of a plan (issue #107; F9 landed as `9445c73` for the demo and `94b27a8` for the host's command layer; `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §5, amendment of 2026-12-11). The invariant that bullet protected — no `models → core` edge in the target architecture — no longer rests on a plan: `scripts/check_ipc.py` (`5f63a06`, PR #106) fails the build if the host declares a `#[tauri::command]` or the frontend imports `@tauri-apps/api/core`, and those are the only door that edge came through. The consequence bullet still reads "until D3 deletes them with `StatisticsDemo` in F9", because this repository does not retro-edit an accepted ADR.
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/RFC-001-refactor-grpc.md`,
   `docs/rfc/f0.2/DEPENDENCY-GRAPH.md`, `docs/rfc/f0.2/ERROR-BOUNDARIES.md`,
@@ -183,6 +184,20 @@ visible above, and a row marked **open** needs its own authorization.
 - The `core` module and `StatisticsSummaryDTO` (the `models → core` edge) have no
   home in the target architecture; they stay in `apps/desktop` until D3 deletes
   them with `StatisticsDemo` in F9.
+
+  **Amended 2026-12-11 (issue #107): the `core` module and `StatisticsSummaryDTO`
+  are deleted, and the consequence above is now the record of a deletion rather
+  than a plan.** F9 deleted both with `StatisticsDemo` (`9445c73`) and the host's
+  command layer — `commands/mod.rs`, `core/mod.rs`, `legacy_statistics.rs`
+  (`94b27a8`) — so the `models → core` edge has no target destination left, and
+  `grep -rn "calculate_statistics" src/ apps/` prints nothing. The sentence above
+  is not rewritten, because this repository does not retro-edit an accepted ADR.
+  What the sentence protected stands, with a different owner: no `models → core`
+  edge exists in the target architecture, and `scripts/check_ipc.py` (`5f63a06`,
+  PR #106) now fails the build if the host declares a `#[tauri::command]` or the
+  frontend imports `@tauri-apps/api/core` — the only door that edge came through,
+  which is why the rule is stated as those two predicates rather than as a name
+  list.
 - Build times change shape: the desktop stack is no longer compiled for every
   domain test.
 
