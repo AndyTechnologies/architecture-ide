@@ -82,18 +82,27 @@ What it checks
       will not appear to.  The citations naming 51 lines or more are candidates to be
       rewritten into precise citations: a documentation task, not this gate's, and the
       summary is how they are found.
-      A citation without `@sha256:` behaves exactly as it did before the hash existed:
-      resolving it is enough, and a missing hash is NOT a finding yet.  It becomes one
-      after the backfill (issue #82, S7 and T3), which is why the run prints how many
-      citations still carry no hash.
+      A citation without `@sha256:` is a finding (issue #82, S7 and T3): the citation
+      names a file that exists and lines that exist, so the gate can pin it, and a
+      citation it can pin and does not verify is the hole the hash exists to close.
+      The finding prints the exact token to write in its place, which is the token
+      `--emit-citation-hashes` emits.  A citation the gate cannot pin is NOT this
+      finding, and keeps the class it already had: a dead file or a dead line (its own
+      finding), an ambiguous path, a fenced transcript, a historical document, and a
+      citation above the threshold below.  Those are counted instead, and the summary
+      still prints how many citations carry no hash, so a tree part-way through the
+      migration shows its remaining work and the same number as this finding.
+      `--report-c3` opts this finding out along with the rest of C3; nothing else does.
 
       `--emit-citation-hashes` prints, one per line on stdout, every citation that
       resolves and carries no hash, with the hash of what it finds now appended: that
       is how the backfill is applied, and it is the same function that verifies, so an
       emitted hash and a checked hash cannot disagree.  It is not a mode that relaxes
       anything: findings still print (on stderr, so stdout stays a clean patch to
-      apply), the summary is suppressed, and the exit code still reports every finding.
-      A flag that printed and exited 0 would be `--report-c3`, which already exists.
+      apply), the summary is suppressed, and the exit code still reports every finding
+      — including the one each emitted citation now raises, so a tree still to be
+      backfilled exits 1 while printing the patch that fixes it.  A flag that printed
+      and exited 0 would be `--report-c3`, which already exists.
 
 What it does not check (deliberately; extending this gate needs owner approval, issue #44)
 
@@ -402,7 +411,7 @@ class CitationReport:
     def __init__(self):
         self.violations = []
         self.marked = []  # (document:line, citation) of deliberate quotations
-        self.unhashed = []  # citations that could be pinned and carry no hash yet
+        self.unhashed = []  # pinned-able citations with no hash yet: emitted, and a finding each
         self.pinned = 0  # hashes compared against the live content
         self.unpinned_by_document = {}  # document -> citations too large to pin
         self.resolved = 0
@@ -450,8 +459,10 @@ def check_citations(root):
     A citation may also carry `@sha256:<16 hex>`: the hash of the content it expects
     to find, in the citation itself (issue #82).  The report's `unhashed` list is what
     `--emit-citation-hashes` prints, so the hash the backfill writes is produced by the
-    same function that verifies it.  A citation above MAX_PINNED_LINES is classified
-    instead of pinned: its hash, if it has one, cannot be verified and is reported.
+    same function that verifies it, and since S7 a citation in that list is also a
+    finding: the citation can be pinned, it carries no hash, so nothing checks what it
+    points at.  A citation above MAX_PINNED_LINES is classified instead of pinned: its
+    hash, if it has one, cannot be verified and is reported.
     """
     report = CitationReport()
     top_level = {entry.name for entry in root.iterdir()}
@@ -471,7 +482,12 @@ def check_citations(root):
                     report.fenced += 1
                 continue
             location = f"{relative}:{index}"
-            # (citation, violation, may be marked as a deliberate quotation)
+            # (citation, violation, may be marked as a deliberate quotation): True when a
+            # marker on this line may cover it, False when it is a defect on a live
+            # line that refuses the marker, None when it is neither.  A citation with no
+            # hash is None and not False: it says nothing about whether the path is
+            # dead, so it is reported whatever the line says about the marker instead of
+            # being read as a refusal of it.
             line_findings = []
             for match in CITATION.finditer(line):
                 target_path, numbers, declared = match.group(1), match.group(2), match.group(3)
@@ -548,9 +564,36 @@ def check_citations(root):
                     continue
                 actual = content_digest(target_lines, referenced)
                 if declared is None:
-                    # A missing hash is not a finding yet; it is what the backfill has
-                    # still to apply (issue #82, S7 and T3).
-                    report.unhashed.append(f"{citation}{HASH_PREFIX}{actual}")
+                    # S7 (issue #82, T3): a citation this gate can pin and that carries
+                    # no hash is a finding.  "Can pin" is not a second classification:
+                    # it is exactly the citations that reach this line, after the
+                    # dead-file, dead-line, historical, ambiguous, fenced and
+                    # MAX_PINNED_LINES checks above have claimed their own classes.
+                    # Those keep being counted under their own class instead of being
+                    # asked for a hash the gate would never compare: a region is not a
+                    # content anchor, a fenced transcript is not a pointer, and an
+                    # ambiguous or dead citation has no line to hash.  Printing the
+                    # replacement in the finding is the same string
+                    # `--emit-citation-hashes` prints, so what the reader is told to
+                    # write is what the gate accepts.
+                    pinned = f"{citation}{HASH_PREFIX}{actual}"
+                    report.unhashed.append(pinned)
+                    line_findings.append(
+                        (
+                            citation,
+                            Violation(
+                                "C3",
+                                location,
+                                message=(
+                                    "the citation carries no content hash, so nothing "
+                                    f"checks what it points at; write `{pinned}`, or "
+                                    "run scripts/backfill-citation-hashes.py; "
+                                    f"citation: `{citation}`"
+                                ),
+                            ),
+                            None,
+                        )
+                    )
                     continue
                 shape = hash_shape_error(declared)
                 if shape is not None:
@@ -587,7 +630,12 @@ def check_citations(root):
                     )
                 )
             if MARKER_LINE.search(line):
-                if not line_findings:
+                # The marker is decided by the findings that say something about the
+                # path being dead: coverable dead files, and the live-line defects that
+                # refuse it.  A missing hash is neither, so it cannot turn a marker on a
+                # live line into an honoured one, nor be hidden by one.
+                deciding = [entry for entry in line_findings if entry[2] is not None]
+                if not deciding:
                     report.violations.append(
                         Violation(
                             "C3",
@@ -598,9 +646,14 @@ def check_citations(root):
                             ),
                         )
                     )
+                    report.violations.extend(
+                        violation
+                        for _citation, violation, may_be_marked in line_findings
+                        if may_be_marked is None
+                    )
                     continue
                 refused = False
-                for citation, violation, may_be_marked in line_findings:
+                for citation, violation, may_be_marked in deciding:
                     if may_be_marked:
                         report.marked.append((location, citation))
                     else:
@@ -618,6 +671,11 @@ def check_citations(root):
                             ),
                         )
                     )
+                report.violations.extend(
+                    violation
+                    for _citation, violation, may_be_marked in line_findings
+                    if may_be_marked is None
+                )
                 continue
             report.violations.extend(
                 violation for _citation, violation, _markable in line_findings
@@ -637,7 +695,10 @@ def main(argv):
     parser.add_argument(
         "--report-c3",
         action="store_true",
-        help="report dead `path:line` citations without failing (explicit opt-out)",
+        help=(
+            "report C3 findings (dead citations and citations carrying no content "
+            "hash) without failing (explicit opt-out)"
+        ),
     )
     parser.add_argument(
         "--quiet",
@@ -651,8 +712,10 @@ def main(argv):
             "print, one per line on stdout, every resolved `path:line` citation that "
             "carries no content hash yet, with the hash of the content it finds now "
             "appended (@sha256:...); the strings are ready to be applied as the "
-            "backfill. Findings and the summary go to stderr and the exit code is "
-            "unchanged, so this is not a way to ignore a finding"
+            "backfill. Findings and the summary go to stderr, so stdout stays "
+            "applyable, and the exit code still reports every finding — including "
+            "the one each emitted citation raises now that a missing hash is a "
+            "finding: this is not a way to ignore one"
         ),
     )
     args = parser.parse_args(argv)

@@ -180,7 +180,13 @@ class GateTest(unittest.TestCase):
         self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
         self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
         self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
-        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:3` and `crates/demo/src/lib.rs:99`.\n")
+        # The resolving citation carries the hash of what it finds, so the only defect
+        # on the line is the dead one: a pinned citation is not what this test reports.
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:3@sha256:{digest('three')}` and "
+            "`crates/demo/src/lib.rs:99`.\n",
+        )
         before = self.snapshot()
         result = self.run_gate()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -190,6 +196,7 @@ class GateTest(unittest.TestCase):
             "citation: `crates/demo/src/lib.rs:99`",
             result.stdout,
         )
+        self.assertIn("1 with a content hash verified", result.stdout)
         self.assertNotIn("crates/demo/src/lib.rs:3`", result.stdout)
         self.assertNoWrites(before)
 
@@ -219,9 +226,14 @@ class GateTest(unittest.TestCase):
         self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
         self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
         self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
-        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:2,3` and `:1-3`.\n")
+        self.write(
+            "docs/CURRENT.md",
+            "See `crates/demo/src/lib.rs:2,3@sha256:"
+            f"{digest('two\nthree')}` and `:1-3`.\n",
+        )
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 with a content hash verified", result.stdout)
 
     def test_c3_skips_documents_that_declare_themselves_historical(self):
         self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
@@ -417,7 +429,30 @@ class GateTest(unittest.TestCase):
         )
         self.assertNotIn("content changed", result.stdout)
 
-    def test_c3_a_citation_without_a_hash_still_passes_and_is_not_a_finding(self):
+    def test_c3_a_shifted_hash_is_a_content_mismatch_not_a_dead_citation(self):
+        # The case the hash exists for (issue #82, L2): lines were inserted above, so
+        # the citation still resolves and now points at content the hash does not
+        # expect.  It is not a dead citation and must not be reported as one.
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        declared = digest("two")
+        self.write("crates/demo/src/lib.rs", "zero\none\ntwo\n")
+        self.write(
+            "docs/CURRENT.md",
+            f"See `crates/demo/src/lib.rs:2@sha256:{declared}`.\n",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"expected sha256 {declared}", result.stdout)
+        self.assertIn(f"found sha256 {digest('one')}", result.stdout)
+        self.assertIn('the line now reads "one"', result.stdout)
+        self.assertNotIn("does not exist", result.stdout)
+
+    # -- C3: enforcement of the hash (issue #82, S7 and T3) --------------------
+
+    def test_c3_a_citation_without_a_hash_is_a_finding(self):
+        # S7: after the backfill, a citation the gate can pin and that carries no hash
+        # is a finding, and the finding says which string to write.
         self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
         self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
         self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
@@ -425,12 +460,66 @@ class GateTest(unittest.TestCase):
             "docs/CURRENT.md",
             "See `crates/demo/src/lib.rs:2` and `crates/demo/src/lib.rs:3`.\n",
         )
+        before = self.snapshot()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        out = result.stdout
+        self.assertIn("finding C3: docs/CURRENT.md:1", out)
+        self.assertIn(
+            "the citation carries no content hash, so nothing checks what it points "
+            f"at; write `crates/demo/src/lib.rs:2@sha256:{digest('two')}`"
+            ", or run scripts/backfill-citation-hashes.py; "
+            "citation: `crates/demo/src/lib.rs:2`",
+            out,
+        )
+        self.assertIn(f"write `crates/demo/src/lib.rs:3@sha256:{digest('three')}`", out)
+        self.assertIn("0 with a content hash verified", out)
+        self.assertIn("2 carrying no hash yet", out)
+        self.assertIn("2 finding(s)", out)
+        self.assertNotIn("does not exist", out)
+        self.assertNotIn("content changed", out)
+        self.assertNoWrites(before)
+
+    def test_c3_report_c3_opts_out_of_the_missing_hash_finding(self):
+        # --report-c3 stays the explicit opt-out: it reports and leaves the exit code
+        # alone, for this finding like the others.
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", "one\ntwo\n")
+        self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:2`.\n")
+        result = self.run_gate("--report-c3")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("carries no content hash", result.stdout)
+        self.assertIn("report mode (--report-c3)", result.stdout)
+        self.assertIn("not enforced because --report-c3 was passed", result.stdout)
+
+    def test_c3_a_citation_the_gate_cannot_pin_is_not_a_missing_hash_finding(self):
+        # The qualifier S7 depends on: only a citation the gate can pin is a finding.
+        # A region, an ambiguous path, a fenced transcript and a historical document
+        # keep the class the gate already gives them, so the new rule cannot fire on
+        # them and the tree stays green.
+        self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
+        self.write(f"{DECISIONS}/ADR-030-slug.md", adr_text("Accepted (2026-12-08)"))
+        self.write("crates/demo/src/lib.rs", self.lines(12))
+        self.write(
+            "docs/CURRENT.md",
+            "See `crates/demo/src/lib.rs:1-9` and `../elsewhere/src/lib.rs:3`.\n\n"
+            "A transcript:\n\n```text\n$ grep -n two\ncrates/demo/src/lib.rs:10\n```\n",
+        )
+        self.write(
+            "docs/OLD.md",
+            "> **Historical document** — it records the pre-split tree.\n\n"
+            "It read `crates/demo/src/lib.rs:11`.\n",
+        )
+        before = self.snapshot()
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("\nfinding ", "\n" + result.stdout)
-        self.assertIn("0 with a content hash verified", result.stdout)
-        self.assertIn("2 carrying no hash yet", result.stdout)
-        self.assertIn("0 too large to pin", result.stdout)
+        self.assertIn("0 carrying no hash yet", result.stdout)
+        self.assertIn("1 too large to pin", result.stdout)
+        self.assertIn("1 ambiguous citation(s)", result.stdout)
+        self.assertIn("1 historical document(s)", result.stdout)
+        self.assertNotIn("carries no content hash", result.stdout)
+        self.assertNoWrites(before)
 
     def test_c3_hash_ignores_trailing_whitespace_only(self):
         self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
@@ -533,8 +622,11 @@ class GateTest(unittest.TestCase):
         # The hash covers the eight lines themselves, not the range endpoints.
         expected = digest("\n".join(f"line {number}" for number in range(1, 9)))
         emitted = self.run_gate("--emit-citation-hashes")
-        self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+        # The citation it prints carries no hash, which is a finding after S7: the
+        # mode does not silence what it prints, and stdout stays a clean patch.
+        self.assertEqual(emitted.returncode, 1, emitted.stdout + emitted.stderr)
         self.assertEqual(emitted.stdout, f"crates/demo/src/lib.rs:1-8@sha256:{expected}\n")
+        self.assertIn("carries no content hash", emitted.stderr)
         self.write("docs/CURRENT.md", f"See `{emitted.stdout.strip()}`.\n")
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -547,10 +639,12 @@ class GateTest(unittest.TestCase):
         self.write("crates/demo/src/lib.rs", self.lines(12))
         self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:9`.\n")
         emitted = self.run_gate("--emit-citation-hashes")
-        self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+        self.assertEqual(emitted.returncode, 1, emitted.stdout + emitted.stderr)
         self.assertEqual(emitted.stdout, f"crates/demo/src/lib.rs:9@sha256:{digest('line 9')}\n")
+        self.write("docs/CURRENT.md", f"See `{emitted.stdout.strip()}`.\n")
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 with a content hash verified", result.stdout)
         self.assertIn("0 too large to pin", result.stdout)
 
     def test_c3_a_hash_on_a_range_too_large_to_pin_is_a_finding(self):
@@ -581,9 +675,12 @@ class GateTest(unittest.TestCase):
         self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
         self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:2`.\n")
         result = self.run_gate("--emit-citation-hashes")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stdout, f"crates/demo/src/lib.rs:2@sha256:{digest('two')}\n")
-        self.assertEqual(result.stderr, "")
+        self.assertIn(
+            "finding C3: docs/CURRENT.md:1: the citation carries no content hash",
+            result.stderr,
+        )
 
     def test_c3_emit_mode_prints_a_multi_line_citation_as_one_string(self):
         self.write(REGISTER, register_text(("ADR-030", "Accepted (2026-12-08)")))
@@ -591,7 +688,7 @@ class GateTest(unittest.TestCase):
         self.write("crates/demo/src/lib.rs", "one\ntwo\nthree\n")
         self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:1-2`.\n")
         result = self.run_gate("--emit-citation-hashes")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(
             result.stdout, f"crates/demo/src/lib.rs:1-2@sha256:{digest('one\ntwo')}\n"
         )
@@ -604,7 +701,8 @@ class GateTest(unittest.TestCase):
         self.write("crates/demo/src/lib.rs", "one\ntwo\n")
         self.write("docs/CURRENT.md", "See `crates/demo/src/lib.rs:2`.\n")
         emitted = self.run_gate("--emit-citation-hashes")
-        self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+        # Still true while the citation carries no hash: that is the finding S7 adds.
+        self.assertEqual(emitted.returncode, 1, emitted.stdout + emitted.stderr)
         self.write("docs/CURRENT.md", f"See `{emitted.stdout.strip()}`.\n")
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -620,7 +718,7 @@ class GateTest(unittest.TestCase):
             "`crates/demo/src/lib.rs:2`.\n",
         )
         result = self.run_gate("--emit-citation-hashes")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stdout, f"crates/demo/src/lib.rs:2@sha256:{digest('two')}\n")
 
     def test_c3_emit_mode_does_not_hide_findings_or_change_the_exit_code(self):
