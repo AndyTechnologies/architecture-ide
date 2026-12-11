@@ -202,6 +202,14 @@ tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros"] }
 - `features/StatisticsDemo/StatisticsDemo.test.tsx` — component integration
 
 ### Phase 1 Fixtures (11 created)
+
+> **Note added 2026-12-10 (issue #30, H16).** Three of the eleven fixtures listed below were
+> deleted after this report was written: `tests/fixtures/basic-project`,
+> `tests/fixtures/no-manifest-project` and `tests/fixtures/symlinks`. Nothing needed them —
+> the shapes they described are pinned by tests that build their own workspaces, and the
+> committed file symlink was broken — so the verdicts, with the evidence for each, are in
+> `odd/tasks/h16-fixtures.md`. The table below is left as the record of what Phase 1 created.
+
 | Fixture | Scenario |
 |---------|----------|
 | `basic-project` | Single Cargo package |

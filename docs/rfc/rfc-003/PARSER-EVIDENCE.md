@@ -64,12 +64,25 @@ run.
 
 The difference between 111 and 109 is explained, not hand-waved. `find` reports 109
 because `tests/fixtures/symlinks/linked_src` is a **directory symlink** to `src`
-(`find ./tests/fixtures -type l` lists it), and following it adds two files; separately,
-the prune rule removes `tests/fixtures/ignored-files/target/ignored.rs`, which is a
-fixture *of* an ignored file and is not part of the corpus. 92 + 17 + 2 = 111.
+(`find ./tests/fixtures -type l` lists it), and following it adds two files; the prune rule
+of §4 also removed an untracked `tests/fixtures/ignored-files/target/ignored.rs` that
+existed only in the measurement session — that fixture's own `.gitignore` contains `/target`,
+so no commit ever carried it — and the arithmetic does not rest on it: at `dbd3d93` the tree
+holds exactly 109 tracked paths matching `*.rs`
+(`git ls-tree -r --name-only dbd3d93 | grep -c '\.rs$'`), which is the 109 `find` reports.
+92 + 17 + 2 = 111.
 
 One corpus file is deliberately malformed and is the corpus' only parse failure:
 `tests/fixtures/malformed-source/src/malformed.rs`.
+
+> **Note added 2026-12-10 (issue #30, H16): three of this section's corpus members have been
+> deleted, and the section was not re-measured.** `tests/fixtures/basic-project`,
+> `tests/fixtures/no-manifest-project` and `tests/fixtures/symlinks` left the tree after the
+> inventory in `odd/tasks/h16-fixtures.md` found no test, no requirement and no document that
+> needed them. The 111 above rests on the directory symlink inside `tests/fixtures/symlinks`,
+> so the arithmetic no longer reproduces on the current tree; that tree has also gained `.rs`
+> files since `dbd3d93` for reasons unrelated to this deletion. Every number in §5-§9 is
+> unchanged as a record of the tree it names, and none was re-taken.
 
 ## 4. The three harnesses
 
