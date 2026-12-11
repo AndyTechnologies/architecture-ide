@@ -17,10 +17,10 @@ The inspected repository already contains:
 - Bun lockfile/package scripts.
 - Rust backend with `commands`, `core`, `models`, error handling and `lib.rs` registration.
 - Typed frontend IPC wrappers under `src/lib/tauri/`.
-- A `StatisticsDemo` vertical integration example and tests.
+- A `StatisticsDemo` vertical integration example and tests. **Delivered in Phase 0 and retired 2026-12-11 (`9445c73`, PR #105):** it was the first end-to-end slice; it was superseded by the streaming slice of #101 (`a06eda1`), and it, its hook and its 26 tests are deleted.
 - Existing `docs/ARCHITECTURE.md` describing the foundation.
 
-This is a foundation, not a partial implementation of the architecture engine. Preserve the demo until the new engine has its own verified vertical slices; it can be removed later only with an explicit decision.
+This is a foundation, not a partial implementation of the architecture engine. **Closed 2026-12-11 (`9445c73`, PR #105):** the new engine has its own verified vertical slices — indexing progress consumed over gRPC-Web streaming, #101 (`a06eda1`) — and the explicit decision was taken, so the demo was removed. The sentence stays as the record of the condition it set; it is no longer a live constraint, because the demo it protected is gone.
 
 ## 3. Phase 0 — Specification and architecture foundation
 
@@ -87,7 +87,7 @@ Implemented and verified in the working tree (uncommitted). Full evidence, per-i
 | File discovery, classification, size limits, symlink policy, bounded reading | Delivered | `walker` + `filesystem::read_file_bounded`; `Unreadable` is assigned on metadata/read failure; structured warnings for oversized, binary, unreadable, ignored, symlink and walk-error cases; 15 tests in `infrastructure/walker_tests.rs` |
 | BLAKE3 hashing and Source Snapshot inventory | Delivered | hash over the exact bytes read; `SnapshotId::from_manifest` includes classification/admission; 7 domain tests cover every `SnapshotIssue` variant |
 | Session coordinator, status/progress, cancellation, retry | Delivered | per-session `CancellationToken` checked between batches and before publication; one non-terminal session per workspace; retry creates a new session; terminal status cannot be overwritten; 26 tests in `infrastructure/indexing_coordinator_tests.rs` |
-| IPC commands registered and `AppState` managed | Delivered | `lib.rs` manages `AppState` and registers all 13 handlers; `AppState` owns one registry and one coordinator |
+| IPC commands registered and `AppState` managed | Delivered | `lib.rs` manages `AppState` and registers all 13 handlers; `AppState` owns one registry and one coordinator — **retired 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** the thirteen adapters, `generate_handler!` and the Tauri `.manage()` wiring are deleted with `StatisticsDemo`; `AppState` itself survives in `crates/architecture-application/src/application.rs` and is wired by the host's `composition.rs`, and `scripts/check_ipc.py` (#106, `5f63a06`) is what keeps a business command from coming back |
 | Multiple workspace sessions on a shared bounded Rayon pool | Delivered | `test_thread_pool_shared`, `test_concurrent_indexing_two_workspaces` |
 
 **Phase 1 verification:** `cargo fmt --check` exit 0, `cargo clippy --all-targets --all-features -D warnings` exit 0, `cargo test` 119 passed / 0 failed, `cargo check` exit 0, `bun run lint`/`typecheck` clean, `bun run test` 26 passed, `bun run build` success. `bun tauri dev` was **not** verified (no display).

@@ -38,7 +38,7 @@ Read this guide and the Technical Bible before changing implementation. `README.
 - Do not replace the last valid graph with a cancelled, failed or invalidated candidate.
 - Do not claim full language support without capability-specific tests.
 - Do not add Statig, Tokio, plugin runtimes or large infrastructure dependencies without a documented need and ADR.
-- Do not remove the existing StatisticsDemo until another real IPC vertical slice has passed and the removal is explicitly planned.
+- Do not remove the existing StatisticsDemo until another real IPC vertical slice has passed and the removal is explicitly planned. **Closed 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** both halves of the condition were satisfied in order — the streaming vertical slice of #101 was accepted (`a06eda1`), the removal was planned as F9 (`odd/tasks/retire-business-ipc.md`) and executed — so the demo is gone and there is nothing left to preserve. The rule stays as written because it governs *how* such a removal is authorised, and that is what happened: a slice passed first, the removal was planned second, the deletion third.
 
 ## Completion report
 

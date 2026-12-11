@@ -77,7 +77,7 @@ the name never crosses the boundary (§4 rules 3 and 6).
 | `Ron`, `RonSpanned` | `InfrastructureError::Ron` | same |
 | `Walk` | `InfrastructureError::Walk` | same |
 | `Internal` | replaced by concrete variants | a bare `Internal { message }` is not allowed in the target domain/application types |
-| `EmptyInput`, `NonFiniteValue`, `TooManyValues` | `calculate_statistics` scaffolding | deleted at F9 with `StatisticsDemo`; never part of the transport contract |
+| `EmptyInput`, `NonFiniteValue`, `TooManyValues` | `calculate_statistics` scaffolding | deleted at F9 with `StatisticsDemo`; never part of the transport contract — **done 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** the deletion happened rather than being scheduled; the three variants went with `calculate_statistics`, and the host declares no `commands/` or `core/` module today |
 | `AppErrorIpc` | `models::ErrorDto` | same serialisation intent, one sanitisation point |
 
 ### 3.3 Domain errors named by the graph contract

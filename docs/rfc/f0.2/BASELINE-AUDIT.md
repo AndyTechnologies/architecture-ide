@@ -146,6 +146,8 @@ Eighteen of twenty-one findings apply to the current base; only the five
 Phase-1-specific ones (H1, H4, H5, H6, H7) arrived with that work. The refactor
 therefore starts from the base that already contains them.
 
+**Corrected 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** the two counts of thirteen Tauri commands, in the `Tauri commands` row of §3 and in the H8 row of §6, are measurements at the commits their columns name (`131bb81` and `33bb4eb`) and are left as written. What changed is the plan behind them: "deleted at F9" is no longer scheduled. F9 landed as PR #105 — `9445c73` deleted `StatisticsDemo`, `useStatistics` and `src/lib/tauri/commands.ts`, and `94b27a8` deleted the host's `commands/mod.rs` with the thirteen adapters, `core/mod.rs` and `legacy_statistics.rs`. Measured on `8013ccf`, `grep -rn "#[tauri::command]" apps/` prints nothing, so H8 describes `33bb4eb` only: the business channel is retired and what remains is the gRPC transport of `proto/README.md`.
+
 ## 7. Decision
 
 1. The refactor base is **`main` at `33bb4eb`**, which already contains Phase 1.
