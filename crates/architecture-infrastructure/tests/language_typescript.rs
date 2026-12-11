@@ -8,7 +8,8 @@ use architecture_application::ports::{
 use architecture_infrastructure::language::rust::RustFrontend;
 use architecture_infrastructure::language::typescript::TypeScriptFrontend;
 use architecture_ir::attribute::AttributeValue;
-use architecture_ir::fact::{Fact, FactClass};
+use architecture_ir::fact::{Fact, FactClass, FactScope, FactSet};
+use architecture_ir::identity::Digest;
 use std::path::{Path, PathBuf};
 
 fn fixtures(language: &str) -> PathBuf {
@@ -98,6 +99,15 @@ fn tag(fact: &Fact) -> String {
     }
 }
 
+/// The kind a symbol fact declares, rendered beside its subject key so a golden pins
+/// what the frontend says was declared (§8.2).
+fn render_kind(fact: &Fact) -> String {
+    match fact.symbol_kind {
+        Some(kind) => format!(" kind={}", kind.canonical_token()),
+        None => String::new(),
+    }
+}
+
 fn render_status(status: &ParseStatus) -> String {
     let ranges = |ranges: &[ByteRange]| {
         ranges
@@ -137,7 +147,7 @@ fn render(language: &str, relative: &str, module_path: &str, packages: &[&str]) 
     let mut rendered: Vec<(String, String)> = facts
         .iter()
         .map(|fact| {
-            let mut line = format!("{} {}", tag(fact), fact.subject_key);
+            let mut line = format!("{} {}{}", tag(fact), fact.subject_key, render_kind(fact));
             for (key, value) in fact.attributes.iter() {
                 line.push(' ');
                 line.push_str(&format!("{key}={}", render_value(value)));
@@ -254,6 +264,78 @@ fn every_construct_emits_its_kind_set() {
     }
 }
 
+/// The symbol kind is the construct's (§8.2, read through RFC-002 §8.10), one fixture
+/// per construct. A class member is a `function` or a `field` and an interface member
+/// is a `field`, because the member belongs to the type that declares it.
+#[test]
+fn every_construct_emits_the_symbol_kind_of_its_construct() {
+    let cases: &[(&str, &[&str])] = &[
+        ("kinds/module_composition.ts", &[]),
+        ("kinds/namespace.ts", &[]),
+        ("kinds/function_declaration.ts", &["function"]),
+        ("kinds/class_declaration.ts", &["class"]),
+        ("kinds/interface_declaration.ts", &["interface"]),
+        ("kinds/const_declaration.ts", &["const"]),
+        ("kinds/interface_property.ts", &["field", "interface"]),
+        ("kinds/class_members.ts", &["class", "function"]),
+        ("kinds/class_implements.ts", &["class", "interface"]),
+        ("kinds/import_package.ts", &[]),
+        ("kinds/import_type_only.ts", &[]),
+        ("kinds/import_unresolved.ts", &[]),
+        ("kinds/call_expression.ts", &["function"]),
+        ("kinds/new_expression.ts", &["function"]),
+    ];
+
+    for (fixture, expected) in cases {
+        let module_path = format!(
+            "kinds::{}",
+            fixture.trim_start_matches("kinds/").trim_end_matches(".ts")
+        );
+        let (_, _, facts) = extract("typescript", fixture, &module_path, &["serde"]);
+        let mut emitted: Vec<&str> = facts
+            .iter()
+            .filter_map(|fact| fact.symbol_kind)
+            .map(|kind| kind.canonical_token())
+            .collect();
+        emitted.sort_unstable();
+        assert_eq!(emitted, *expected, "{fixture}");
+    }
+}
+
+/// A `Symbol` fact says what its construct declares and every other class carries no
+/// kind at all (RFC-002 §8.2), across the whole-emission fixture.
+#[test]
+fn only_a_symbol_fact_carries_a_symbol_kind() {
+    let (_, _, facts) = extract(
+        "typescript",
+        "constructs.ts",
+        "app::constructs",
+        &["serde", "serde_json"],
+    );
+
+    for fact in &facts {
+        assert_eq!(
+            fact.class == FactClass::Symbol,
+            fact.symbol_kind.is_some(),
+            "{} carries {:?}",
+            fact.subject_key,
+            fact.symbol_kind
+        );
+    }
+
+    let mut kinds: Vec<&str> = facts
+        .iter()
+        .filter_map(|fact| fact.symbol_kind)
+        .map(|kind| kind.canonical_token())
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    assert_eq!(
+        kinds,
+        vec!["class", "const", "field", "function", "interface"]
+    );
+}
+
 /// `ts:type_only` is the attribute RFC-002 §8.10 gives the import row: it is on every
 /// `Imports` relation and it says what the syntax says.
 #[test]
@@ -272,6 +354,47 @@ fn imports_carry_the_type_only_attribute() {
 
     assert!(type_only("kinds/import_type_only.ts"));
     assert!(!type_only("kinds/import_package.ts"));
+}
+
+/// §8.7's `FactId` inputs are the class, the scope key and the subject key, so a
+/// declaration's kind has to be in its subject key: otherwise a `class Point` and a
+/// `function Point` of one module are one subject, and recording them unions two
+/// assertions into one fact. Two facts, two ids, two kinds, no merge.
+#[test]
+fn a_class_and_a_function_of_one_name_are_two_facts() {
+    let (_, _, facts) = extract("typescript", "same_name.ts", "app::same_name", &[]);
+    let mut set = FactSet::new(FactScope {
+        workspace: "/workspace".to_string(),
+        snapshot: Digest::from_bytes([0x11; 32]),
+    });
+    let emitted = facts.len();
+    for fact in facts {
+        let id = fact.id(&set.scope.workspace);
+        set.insert(id, fact).expect("a frontend fact is insertable");
+    }
+
+    assert_eq!(set.len(), emitted, "no two declarations share an id");
+
+    let mut points: Vec<(&str, &str)> = set
+        .iter()
+        .filter(|(_, fact)| {
+            fact.class == FactClass::Symbol && fact.subject_key.ends_with("::Point")
+        })
+        .map(|(_, fact)| {
+            (
+                fact.subject_key.as_str(),
+                fact.symbol_kind
+                    .expect("a symbol fact carries a kind")
+                    .canonical_token(),
+            )
+        })
+        .collect();
+    points.sort_unstable();
+
+    assert_eq!(points.len(), 2, "{points:?}");
+    let mut kinds = [points[0].1, points[1].1];
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["class", "function"]);
 }
 
 /// A file that does not parse still produces the facts of what did, and says so with
@@ -333,7 +456,7 @@ fn unresolved_references_are_attributes_and_never_relations() {
         .collect();
     assert_eq!(
         unresolved,
-        vec!["app::constructs", "app::constructs::build"]
+        vec!["app::constructs", "symbol:function:app::constructs::build"]
     );
 
     let keys: Vec<&str> = facts
@@ -363,7 +486,7 @@ fn parse_record_names_the_frontend_that_read_the_file() {
     assert_eq!(parse.producer.id(), frontend.id());
     assert_eq!(parse.producer.version(), frontend.version());
     assert_eq!(parse.producer.id(), "ts-frontend");
-    assert_eq!(parse.producer.version(), "0.1.0");
+    assert_eq!(parse.producer.version(), "0.2.0");
 }
 
 /// RFC-002 §11's IR-8, the neutrality proof: for every construct both languages
@@ -491,5 +614,5 @@ fn both_frontends_claim_the_same_capabilities() {
         vec!["ts".to_string()]
     );
     assert_eq!(typescript.id(), "ts-frontend");
-    assert_eq!(typescript.version(), "0.1.0");
+    assert_eq!(typescript.version(), "0.2.0");
 }

@@ -16,10 +16,16 @@
 //!
 //! ```text
 //! <module key>     a module path, e.g. "app::parse"
-//! <symbol key>     "<container key>::<declared name>"
+//! <symbol key>     "symbol:<kind token>:<container key>::<declared name>" — the kind is
+//!                  part of what the declaration is, so it is part of its identity
 //! <package key>    "package:<declared dependency name>"
 //! <relation key>   "rel:<kind token>:<source key>|<target key>"
 //! ```
+//!
+//! A relation end that names a declaration this frontend just emitted is that symbol's
+//! key — a class member's `Declares` source is its class; an end the syntax leaves
+//! unresolved — an implemented interface — stays a `<module key>::<name>` path
+//! (RFC-003 §8.5).
 
 use architecture_application::ports::{
     ByteRange, Extracted, LanguageDescriptor, LanguageFrontend, ParseRecord, ParseStatus,
@@ -30,6 +36,7 @@ use architecture_ir::evidence::{Evidence, EvidenceKind, EvidenceLocation, Produc
 use architecture_ir::fact::{Fact, FactClass, FactMode};
 use architecture_ir::identity::Digest;
 use architecture_ir::relation::RelationKind;
+use architecture_ir::symbol::SymbolKind;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Node, Parser, Tree};
 
@@ -37,8 +44,10 @@ use tree_sitter::{Node, Parser, Tree};
 pub const ID: &str = "ts-frontend";
 
 /// Producer version (RFC-003 §8.6): it changes when what this frontend emits can
-/// change, and never for a build timestamp, a commit hash or a dirty tree.
-pub const VERSION: &str = "0.1.0";
+/// change — the grammar version, the wrapper vocabulary, the extractor logic, the symbol
+/// kind set or the attribute key set — and never for a build timestamp, a commit hash or
+/// a dirty tree.
+pub const VERSION: &str = "0.2.0";
 
 /// The language name this frontend answers to.
 pub const LANGUAGE: &str = "typescript";
@@ -64,6 +73,7 @@ const KEY_UNRESOLVED_REFERENCE: &str = "ts:unresolved_reference";
 /// Tags that keep the two canonical key spaces apart.
 const RELATION_TAG: &str = "rel:";
 const PACKAGE_TAG: &str = "package:";
+const SYMBOL_TAG: &str = "symbol:";
 
 /// The TypeScript frontend.
 #[derive(Debug, Clone)]
@@ -246,6 +256,21 @@ impl Kind {
             .map(|(_, token)| *token)
             .expect("every kind has a token")
     }
+
+    /// The symbol kind a declaration of this construct asserts (RFC-002 §8.2, §8.10).
+    /// A class method is a `Function` and a class or interface member a `Field`, so the
+    /// member's kind never depends on the type that declares it. A
+    /// `variable_declarator` is absent here on purpose: it declares something only
+    /// under `const`, and that is the caller's context, not the construct's.
+    fn symbol_kind(self) -> Option<SymbolKind> {
+        match self {
+            Self::FunctionDeclaration | Self::MethodDefinition => Some(SymbolKind::Function),
+            Self::ClassDeclaration => Some(SymbolKind::Class),
+            Self::InterfaceDeclaration => Some(SymbolKind::Interface),
+            Self::PublicFieldDefinition | Self::PropertySignature => Some(SymbolKind::Field),
+            _ => None,
+        }
+    }
 }
 
 /// The members of a class this frontend declares, and the members of an interface.
@@ -369,7 +394,10 @@ impl Extraction<'_> {
     /// A module-level declaration: its symbol, the `Declares` from its module, and what
     /// its own body declares.
     fn walk_declaration(&mut self, item: Node<'_>, module_key: &str) {
-        let Some(symbol) = self.declare(item, module_key) else {
+        let Some(symbol_kind) = Kind::of(&item).and_then(Kind::symbol_kind) else {
+            return;
+        };
+        let Some(symbol) = self.declare(item, module_key, symbol_kind) else {
             return;
         };
         match Kind::of(&item) {
@@ -400,7 +428,7 @@ impl Extraction<'_> {
             if Kind::of(&declarator) != Some(Kind::VariableDeclarator) {
                 continue;
             }
-            if let Some(symbol) = self.declare(declarator, module_key) {
+            if let Some(symbol) = self.declare(declarator, module_key, SymbolKind::Const) {
                 self.collect_unresolved(declarator, &symbol);
             }
         }
@@ -456,7 +484,10 @@ impl Extraction<'_> {
             if !members.contains(&kind) {
                 continue;
             }
-            if let Some(symbol) = self.declare(member, owner) {
+            let Some(symbol_kind) = kind.symbol_kind() else {
+                continue;
+            };
+            if let Some(symbol) = self.declare(member, owner, symbol_kind) {
                 self.collect_unresolved(member, &symbol);
             }
         }
@@ -487,11 +518,17 @@ impl Extraction<'_> {
         }
     }
 
-    /// Emit one declared name: its symbol fact and the `Declares` from its container.
-    fn declare(&mut self, item: Node<'_>, container_key: &str) -> Option<String> {
+    /// Emit one declared name: its symbol fact, of the kind its construct asserts, and
+    /// the `Declares` from its container.
+    fn declare(
+        &mut self,
+        item: Node<'_>,
+        container_key: &str,
+        symbol_kind: SymbolKind,
+    ) -> Option<String> {
         let name = self.field_text(item, "name")?.to_string();
-        let symbol = join(container_key, &name);
-        self.emit_symbol(&symbol, item);
+        let symbol = symbol_key(symbol_kind, container_key, &name);
+        self.emit_symbol(&symbol, symbol_kind, item);
         self.emit_relation(
             RelationKind::Declares,
             container_key,
@@ -576,13 +613,18 @@ impl Extraction<'_> {
         self.push_fact(FactClass::Entity, key.to_string(), attributes, evidence);
     }
 
-    fn emit_symbol(&mut self, key: &str, node: Node<'_>) {
+    fn emit_symbol(&mut self, key: &str, kind: SymbolKind, node: Node<'_>) {
         let evidence = self.evidence(node);
-        self.push_fact(
-            FactClass::Symbol,
-            key.to_string(),
-            AttributeMap::new(),
-            evidence,
+        self.facts.push(
+            Fact::new_symbol(
+                kind,
+                self.keys.scope_key.clone(),
+                key.to_string(),
+                FactMode::Extracted,
+                AttributeMap::new(),
+                evidence,
+            )
+            .expect("a frontend symbol fact carries its kind and evidence"),
         );
     }
 
@@ -678,6 +720,11 @@ fn only_named_child(node: Node<'_>) -> Option<Node<'_>> {
 /// Join a container key and a declared name into one canonical key.
 fn join(container: &str, name: &str) -> String {
     format!("{container}::{name}")
+}
+
+/// The canonical key of a symbol fact: its kind, its container and its declared name.
+fn symbol_key(kind: SymbolKind, container: &str, name: &str) -> String {
+    format!("{SYMBOL_TAG}{}:{container}::{name}", kind.canonical_token())
 }
 
 /// The module a relative specifier names, in canonical `::` form: `'./dir/x'` is
@@ -817,7 +864,7 @@ mod tests {
     fn frontend_id_and_version_are_pinned() {
         let frontend = TypeScriptFrontend::new();
         assert_eq!(frontend.id(), "ts-frontend");
-        assert_eq!(frontend.version(), "0.1.0");
+        assert_eq!(frontend.version(), "0.2.0");
     }
 
     #[test]

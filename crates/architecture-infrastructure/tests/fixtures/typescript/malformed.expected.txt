@@ -1,7 +1,7 @@
 # malformed.ts | app::malformed | packages: -
-parse: partial 36..63 | ts-frontend 0.1.0
-declares rel:declares:app::malformed|app::malformed::first
-declares rel:declares:app::malformed|app::malformed::last
+parse: partial 36..63 | ts-frontend 0.2.0
+declares rel:declares:app::malformed|symbol:function:app::malformed::first
+declares rel:declares:app::malformed|symbol:function:app::malformed::last
 entity app::malformed
-symbol app::malformed::first
-symbol app::malformed::last
+symbol symbol:function:app::malformed::first kind=function
+symbol symbol:function:app::malformed::last kind=function
