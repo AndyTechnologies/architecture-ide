@@ -1,6 +1,7 @@
 # citation-hashes — every line citation carries the hash of what it expects to find
 
-Issue: #82. Branch: `feat/citation-hash-backfill`.
+Issue: #82, closed by #96. Branches: `feat/citation-hashes` (#85), `feat/citation-hash-backfill` (#94),
+`feat/citation-hash-enforce` (#96) — all three merged and deleted, local and remote; the record is L7.
 
 ## Specs
 
@@ -56,3 +57,27 @@ L4. Rebased onto `89ddc27` (#93) before this record, and the rebase is the findi
 L5. Junk finding. Commit `99ab758` had also committed five `.obsidian/` files, `.pi/rag/config.json` and `.pi/rag/rag.db`, a 12.8 MB binary. None of it is product: they are local editor and local tool state. They were dropped from the commit while staying on disk, and this unit adds the `.gitignore` rules that keep them out.
 
 L6. T3 (S7) cierra el hueco que L2 midió: desde `4cb6a9d` una cita que el gate puede fijar y que no trae hash es un hallazgo con código de salida 1, y el contenido de las líneas citadas se compara contra el hash declarado (S1, S2). L2 queda como lo que fue, la medición de antes: el gate de ese día verificaba que la línea existiera y nada más. Sobre el árbol de esta rama, después del commit que corrige las frases, `python3 scripts/check-docs.py` sale 0: 290 citation(s) resolved, 267 with a content hash verified, 0 carrying no hash yet, 23 too large to pin, 0 finding(s), 3 marked deliberate citation(s), enforced.
+
+L7. The three branches this issue left behind were removed on 2026-12-11, and that removal is the user's decision, not the agent's. `clean-repo` §2 exists so that a closed question — delete the local branch, the remote branch, or both — *is* the decision, and a branch deleted on the agent's own judgement is a decision nobody made. One question per branch, each answered "delete, local and remote".
+
+What went, as the PRs left it:
+
+- `feat/citation-hashes` (`a74b7d3`), PR #85, merged as `9ae8854`: local branch removed.
+- `feat/citation-hash-backfill` (`d6fc87d` local, `3ce619b` remote), PR #94, merged as `68788bb`: local and remote removed.
+- `feat/citation-hash-enforce` (`a0eecff`), PR #96, merged as `2afce2c`: local and remote removed, and the worktree `/home/andy/Proyectos/architecture-ide-t3` with `git worktree remove`.
+
+Deletion was always the safe form — `git branch -d` locally, never `-D`, and `git push origin --delete <branch>` for the remote head (§3). The squash subtlety the next reader will trip over: two of the three were, by ancestry, "not merged to `HEAD`" while fully merged by content, because #85, #94 and #96 were squash-merged — the commit on `main` is a new commit carrying the change as one diff, so the branch tip is not an ancestor of it. That is exactly what `git branch -d` reported for those two, a warning that the branch was merged to its remote-tracking ref but not to `HEAD`, rather than a refusal; git judges ancestry, the PR merged content. `-D` was not reached for, because the safe form's refusal is the only thing that tells "content already on `main` by another commit" apart from "content about to vanish" (§3).
+
+`3ce619b` will read as a vanished merge, so: it was PR #95 merged *into* `feat/citation-hash-backfill`, it lived on that branch alone, and deleting the remote head made it unreachable from `origin/main`. §3 named it before the deletion and the user, told what would become unreachable, accepted. Nothing was lost: the work T3 carries landed separately as `2afce2c`. There is nothing in that commit `main` does not have, and nobody needs to go looking for it.
+
+State the deletions left, as observed:
+
+```
+$ git branch --list 'feat/citation-hash*'
+$ git ls-remote --heads origin 'feat/citation-hash*'
+$ git worktree list          # no architecture-ide-t3 entry
+$ git rev-parse --short main
+2afce2c                      # = origin/main
+```
+
+Both `--list` commands printed nothing, the worktree list carries no `architecture-ide-t3`, and `main` is at `2afce2c`. Issue #82 was closed by #96. After this entry, `python3 scripts/check-docs.py` exits 0: 290 citation(s) resolved, 267 with a content hash verified, 0 carrying no hash yet, 23 too large to pin, 0 finding(s), 3 marked deliberate citation(s), enforced — appending to the log shifted no citation any other document points into, so no re-pin was needed.
