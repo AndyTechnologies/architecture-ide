@@ -22,14 +22,19 @@
  * gRPC-Web through the generated generic definitions, never hand-written protobuf. The
  * request messages are built with the generated `fromPartial`, which is the same shape
  * the generated `encode` consumes, so a field the proto does not have cannot be sent.
- * `watchIndexingSession` is server-streaming and is consumed by T3's flow; this module
- * exposes the unary calls the open-and-index flow needs and nothing else.
+ *
+ * `watchIndexingSession` is the contract's only server-streaming method, and the progress
+ * channel S3 names: the session's progress is consumed from that stream, never
+ * synthesised by polling `getIndexingSession` and never carried by a Tauri `listen`. It is
+ * exposed here as a subscription built with `./stream`'s convention, so every stream the
+ * frontend ever consumes is consumed the same way; see that module for the rule.
  *
  * # Failures
  *
  * A call never throws. It resolves to {@link EngineCallResult}, whose failure arm is the
  * mapped value from `./errors` — so "the endpoint is gone" is a value a caller switches
- * on, not a string it has to recognise.
+ * on, not a string it has to recognise. The stream reports its failures through the same
+ * value model, in the observer's `onError`.
  */
 
 import { createChannel, createClient, FetchTransport, Metadata } from "nice-grpc-web";
@@ -38,7 +43,9 @@ import { mapClientError, type EngineClientError } from "./errors";
 import {
   IndexingServiceDefinition,
   StartIndexingRequest,
+  WatchIndexingSessionRequest,
   type IndexingConfiguration,
+  type IndexingEvent,
   type StartIndexingResponse,
 } from "./generated/architecture/v1/indexing";
 import {
@@ -46,6 +53,11 @@ import {
   OpenWorkspaceResponse,
   WorkspaceServiceDefinition,
 } from "./generated/architecture/v1/workspace";
+import {
+  consumeServerStream,
+  type EngineStreamObserver,
+  type EngineStreamSubscription,
+} from "./stream";
 
 /**
  * The transport contract `nice-grpc-web` defines: one call in, gRPC-Web frames out.
@@ -91,6 +103,22 @@ export interface EngineClient {
     workspaceId: string,
     config?: IndexingConfiguration,
   ): Promise<EngineCallResult<StartIndexingResponse>>;
+  /**
+   * Subscribes to one session's progress.
+   *
+   * `fromSequence` is the contract's resume position: `0` means "no sequence", and the
+   * server answers with the current snapshot followed by the deltas from there. The flow
+   * passes `0` and never resumes — the `lastSeenSeq` reconnect rule of ADR-033 decision 3
+   * is recorded as not implemented, and a failed stream is not a reason to reconnect
+   * (S2: absence means "no server in this process", not "retry").
+   *
+   * The returned subscription is the caller's: cancelling it aborts the request.
+   */
+  watchIndexingSession(
+    sessionId: string,
+    fromSequence: number,
+    observer: EngineStreamObserver<IndexingEvent>,
+  ): EngineStreamSubscription;
 }
 
 /** There is a client, built from the published bootstrap. */
@@ -144,6 +172,17 @@ export function createEngineClient(
         call(() => workspaceService.openWorkspace(OpenWorkspaceRequest.fromPartial({ rootPath }))),
       startIndexing: (workspaceId, config) =>
         call(() => indexingService.startIndexing(StartIndexingRequest.fromPartial({ workspaceId, config }))),
+      watchIndexingSession: (sessionId, fromSequence, observer) =>
+        consumeServerStream(
+          // The signal goes to the transport, so cancelling aborts the request that is
+          // holding the stream open instead of only stopping us from reading it.
+          (signal) =>
+            indexingService.watchIndexingSession(
+              WatchIndexingSessionRequest.fromPartial({ sessionId, fromSequence }),
+              { signal },
+            ),
+          observer,
+        ),
     },
   };
 }

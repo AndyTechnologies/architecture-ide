@@ -14,13 +14,19 @@
  * a fabricated object.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Metadata } from "nice-grpc-web";
 import type { BootstrapReadResult } from "./bootstrap";
 import type { EngineCallResult, EngineTransport } from "./client";
 import { createEngineClient } from "./client";
 import type { EngineClientError } from "./errors";
-import { StartIndexingRequest } from "./generated/architecture/v1/indexing";
+import {
+  IndexingEvent,
+  IndexingStatus,
+  StartIndexingRequest,
+  WatchIndexingSessionRequest,
+} from "./generated/architecture/v1/indexing";
+import type { EngineStreamObserver } from "./stream";
 import { OpenWorkspaceRequest, OpenWorkspaceResponse } from "./generated/architecture/v1/workspace";
 
 /** The endpoint the host would publish; never a default, so the test spells one out. */
@@ -34,6 +40,7 @@ const WORKSPACE_PATH = "/home/andy/Proyectos/arquitectura con espacios/ñandú";
 
 const OPEN_WORKSPACE_PATH = "/architecture.v1.WorkspaceService/OpenWorkspace";
 const START_INDEXING_PATH = "/architecture.v1.IndexingService/StartIndexing";
+const WATCH_INDEXING_PATH = "/architecture.v1.IndexingService/WatchIndexingSession";
 
 type FrameMetadata = ReturnType<typeof Metadata>;
 
@@ -125,6 +132,65 @@ function answered(message: Uint8Array): Frame[] {
 /** A failure the server answered: status and message arrive as trailers-only. */
 function refused(status: number, message: string): Frame[] {
   return [{ type: "header", header: Metadata({ "grpc-status": String(status), "grpc-message": message }) }];
+}
+
+/** A stream response: header, one frame per event, and an OK status after them. */
+function streamed(events: IndexingEvent[]): Frame[] {
+  return [
+    { type: "header", header: Metadata() },
+    ...events.map((event) => frame(IndexingEvent.encode(event).finish())),
+    { type: "trailer", trailer: Metadata({ "grpc-status": "0" }) },
+  ];
+}
+
+/** One progress event as the server would emit it: a delta carrying the new progress. */
+function progressEvent(sequence: number, processedFiles: number): IndexingEvent {
+  return IndexingEvent.fromPartial({
+    sequence,
+    delta: {
+      sequence,
+      status: IndexingStatus.INDEXING_STATUS_HASHING,
+      progress: {
+        status: IndexingStatus.INDEXING_STATUS_HASHING,
+        totalFiles: 10,
+        processedFiles,
+        warningCount: 0,
+        errorCount: 0,
+      },
+    },
+  });
+}
+
+/**
+ * Collects what the stream delivered. `ended` and `failed` are both resolvers rather
+ * than a promise pair, so a test that expects one outcome never leaves the other
+ * pending as an unhandled rejection.
+ */
+function observeStream() {
+  const events: IndexingEvent[] = [];
+  let end: () => void = () => {};
+  let fail: (error: EngineClientError) => void = () => {};
+
+  const ended = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  const failed = new Promise<EngineClientError>((resolve) => {
+    fail = resolve;
+  });
+
+  const observer: EngineStreamObserver<IndexingEvent> = {
+    onEvent: (event) => {
+      events.push(event);
+    },
+    onEnd: () => {
+      end();
+    },
+    onError: (error) => {
+      fail(error);
+    },
+  };
+
+  return { observer, events, ended, failed };
 }
 
 function openWorkspaceAnswer(): Uint8Array {
@@ -280,5 +346,108 @@ describe("createEngineClient", () => {
     await expect(clientOf(fake).openWorkspace(WORKSPACE_PATH)).resolves.toEqual(
       expect.objectContaining({ ok: false }),
     );
+  });
+});
+
+/**
+ * The progress channel over the same fake transport.
+ *
+ * `watchIndexingSession` is the contract's only server-streaming method, so what it puts
+ * on the wire and what it hands its observer are asserted here, against frames the test
+ * produces: a stream of messages followed by an OK trailer is a session's progress, a
+ * trailers-only response is a status the server answered, and a transport that never
+ * answers is a gone endpoint.
+ */
+describe("watchIndexingSession", () => {
+  it("sends the session and the resume position, and delivers the events in the order the server emitted them", async () => {
+    const fake = fakeTransport(() => streamed([progressEvent(1, 0), progressEvent(2, 1), progressEvent(3, 2)]));
+    const stream = observeStream();
+
+    clientOf(fake).watchIndexingSession("session-1", 0, stream.observer);
+    await stream.ended;
+
+    expect(stream.events.map((event) => event.sequence)).toEqual([1, 2, 3]);
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0].path).toBe(WATCH_INDEXING_PATH);
+    expect(fake.calls[0].url).toBe(`${ENDPOINT}${WATCH_INDEXING_PATH}`);
+    // The stream carries the same credential the unary calls do.
+    expect(fake.calls[0].authorization).toBe(`Bearer ${TOKEN}`);
+
+    const request = WatchIndexingSessionRequest.decode(fake.calls[0].request);
+    expect(request.sessionId).toBe("session-1");
+    // `0` is the contract's "no sequence": the server answers with the current snapshot.
+    expect(request.fromSequence).toBe(0);
+  });
+
+  it("reports an unknown session as the server's answer, not as a gone endpoint", async () => {
+    const fake = fakeTransport(() => refused(5, "no such session"));
+    const stream = observeStream();
+
+    clientOf(fake).watchIndexingSession("session-404", 0, stream.observer);
+
+    expect(await stream.failed).toEqual({
+      kind: "server-rejected",
+      status: 5,
+      code: "NOT_FOUND",
+      message: "no such session",
+    });
+    expect(stream.events).toEqual([]);
+  });
+
+  it("reports a stream that never connected as the endpoint being gone", async () => {
+    const fake = fakeTransport(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    const stream = observeStream();
+
+    clientOf(fake).watchIndexingSession("session-1", 0, stream.observer);
+
+    expect(await stream.failed).toEqual({
+      kind: "endpoint-gone",
+      cause: "transport",
+      message: ENDPOINT_GONE,
+    });
+  });
+
+  it("aborts the transport and delivers nothing more when the subscription is cancelled", async () => {
+    const onEvent = vi.fn();
+    const onError = vi.fn();
+    const onEnd = vi.fn();
+    let abortedAfterFirstMessage = false;
+
+    // A live stream does not end after its last message: it waits for the server, and the
+    // abort is what tells the transport to stop waiting — what `fetch` does.
+    const transport: EngineTransport = async function* (params) {
+      for await (const chunk of params.body) {
+        void chunk;
+      }
+      yield { type: "header", header: Metadata() };
+      yield frame(IndexingEvent.encode(progressEvent(1, 0)).finish());
+      await new Promise<void>((resolve) => {
+        params.signal.addEventListener("abort", () => {
+          resolve();
+        });
+      });
+      abortedAfterFirstMessage = params.signal.aborted;
+    };
+
+    const subscription = clientOf({ transport, calls: [] }).watchIndexingSession("session-1", 0, {
+      onEvent,
+      onEnd,
+      onError,
+    });
+
+    await vi.waitFor(() => {
+      expect(onEvent).toHaveBeenCalledTimes(1);
+    });
+    subscription.cancel();
+    await vi.waitFor(() => {
+      expect(abortedAfterFirstMessage).toBe(true);
+    });
+
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    // A cancelled subscription is neither an end nor a failure.
+    expect(onEnd).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
   });
 });
