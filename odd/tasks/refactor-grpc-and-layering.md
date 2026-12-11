@@ -3681,7 +3681,7 @@ documentation rather than implied:
    must resolve to the root the registry already holds; comparing raw paths would have
    registered a second workspace for the same directory, which is the opposite regression.
 
-The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127@sha256:6eb22849f6ebc125`)
+The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127@sha256:2c2a9b4603ae455a`)
 and it delegates to the service call the open itself starts with:
 
 ```text
@@ -4957,7 +4957,7 @@ and `hash_global_config(&GlobalConfig::default())` is still
 `2e6911b24385271e9bbff954c9c877344d149f98599e67e8dbcd80f60808899f`. Both were captured
 from the pre-move implementation (`GlobalConfig::default().hash()`) **before** the type
 moved and are pinned by tests, because that digest feeds snapshot identity: a change there
-would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554@sha256:81c288d2422e603a`
+would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554@sha256:de70608469e2befe`
 is the one call site that changed, from `.hash()` to
 `config::hash_global_config(&GlobalConfig::default())`.
 

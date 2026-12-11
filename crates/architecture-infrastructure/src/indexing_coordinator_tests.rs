@@ -3,8 +3,10 @@
 #[cfg(test)]
 mod tests {
     use super::super::indexing_coordinator::{
-        IndexingCoordinator, current_timestamp, new_session_id, snapshot_adapter_versions,
+        IndexingCoordinator, current_timestamp, module_path_of, new_session_id,
+        snapshot_adapter_versions,
     };
+    use crate::language::registry::FrontendRegistry;
     use architecture_domain::IndexingConfig;
     use std::fs;
     use std::path::PathBuf;
@@ -255,7 +257,7 @@ mod tests {
     #[test]
     fn test_snapshot_adapters_pin_the_frontend_pairs() {
         assert_eq!(
-            snapshot_adapter_versions(),
+            snapshot_adapter_versions(&FrontendRegistry::with_defaults()),
             vec![
                 ("cargo".to_string(), "0.1.0".to_string()),
                 ("npm".to_string(), "0.1.0".to_string()),
@@ -267,11 +269,23 @@ mod tests {
         );
     }
 
+    /// The module path pass 2 hands a frontend is the workspace-relative path without its
+    /// extension, with `::` between the segments. Pinned because a frontend's subject keys
+    /// are built on it, and the run has no crate-root resolution yet (that is pass 3).
+    #[test]
+    fn test_module_path_is_the_relative_path_without_its_extension() {
+        assert_eq!(module_path_of("src/lib.rs"), "src::lib");
+        assert_eq!(module_path_of("src/app.ts"), "src::app");
+        assert_eq!(module_path_of("lib.rs"), "lib");
+        // A dot earlier in the path is part of a segment, not the extension separator.
+        assert_eq!(module_path_of("dir.with.dot/file"), "dir.with.dot::file");
+    }
+
     /// The other half of the same rule: each pair is an identity input, so an inventory
     /// identified with it and without it is two different `SnapshotId` values.
     #[test]
     fn test_frontend_pair_participates_in_the_snapshot_id() {
-        let full = snapshot_adapter_versions();
+        let full = snapshot_adapter_versions(&FrontendRegistry::with_defaults());
 
         let identify = |adapters: &[(String, String)]| {
             architecture_ir::identity::snapshot_id(&architecture_ir::identity::SnapshotIdentity {

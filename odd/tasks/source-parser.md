@@ -331,4 +331,20 @@ onward as the next one.
   ends the syntax cannot resolve stay untagged paths, and `FactSet::insert` does not police
   a caller-supplied id that puts two kinds on one fact, because the frontends can no longer
   produce one.
+- **L14** — 2026-12-09, T5 landed: the indexer actually parses. A `FrontendRegistry` port
+  selects a frontend by descriptor-claimed extension, infrastructure implements it over
+  both frontends, and `apps/desktop` builds and injects it once (RFC-003 §7.3). Pass 2 runs
+  inside `run_indexing` after the snapshot id is derived and before the snapshot is sealed,
+  accumulating one run-scoped `FactSet` and one parse record per canonical path; `Failed`
+  is a `ParserError` warning, `Partial` is counted, unclaimed source is skipped unread. The
+  facts are held and reported, never persisted, because `DR-LF-02` has not amended RFC-002
+  and IR-9 has no assembler. Measured: 26 application + 161 infrastructure + 49 transport +
+  34 desktop tests, infrastructure run twice with identical totals; clippy `-D warnings`,
+  `fmt --all --check` and `check-docs.py` clean; `cargo tree -p architecture-application`
+  still finds no parser. Two pre-existing or inherited defects surfaced and were fixed or
+  named: a `run_indexing` session copy that rolled the published status back to `Pending`
+  (fixed with `advance()`), and the facts-in-memory boundary that a later step must persist
+  once the parse section exists. Still open: no package coordinates reach a frontend, so a
+  package import stays unresolved; `.tsx`/`.js`/`.jsx` are source to the walker and claimed
+  by nobody; pass 2 re-reads each claimed file.
 

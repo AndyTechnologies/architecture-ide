@@ -768,7 +768,7 @@ mapped "unknown workspace/session/handle" wholesale to `NOT_FOUND`. That is true
 identifier answers **`INTERNAL`** with `error-code: internal` and the constant message
 `internal error`. It is deliberate. The application's cancel forwards the coordinator's
 failure through the port as a `PortError`
-(`crates/architecture-infrastructure/src/indexing_coordinator.rs:353-359@sha256:27b11b28211c03a9` →
+(`crates/architecture-infrastructure/src/indexing_coordinator.rs:353-359@sha256:51fd0a611a25317e` →
 `ApplicationError::Port`), and the transport may not parse an adapter message to recover
 a `NOT_FOUND`. The alternative — pre-checking that the session exists and then
 cancelling — would introduce a read-then-cancel race in which a session removed between
