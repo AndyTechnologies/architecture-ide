@@ -14,7 +14,7 @@
 # because the Tauri tree was already built. From a cold tree that one step costs
 # minutes, which is why the workflow does not run it that way (see below).
 #
-# The ~30 minutes is not the host's 33 tests. It is compiling the ~299-crate Tauri
+# The ~30 minutes is not the host's 15 tests. It is compiling the ~299-crate Tauri
 # tree. The host therefore gets its own job (`host`) instead of being one more step
 # of `rust`: on a cache miss it is the job that takes the long time, and the other
 # four must finish and report while it is still compiling.
@@ -354,9 +354,16 @@ jobs:
         run: bun run lint
 
   # ----------------------------------------------------------------------- docs
-  # The enforcement of `docs/WAY-OF-WORKING.md` §8. That section used to say the
-  # hand run and its pasted output were the gate while no CI ran it; with this job
-  # CI is the gate and the hand run is the backstop.
+  # The repository's tree-reading gates, in one job: the workflow's own invariants,
+  # the IPC gate and the enforcement of `docs/WAY-OF-WORKING.md` §8. That section
+  # used to say the hand run and its pasted output were the gate while no CI ran it;
+  # with this job CI is the gate and the hand run is the backstop.
+  #
+  # What the steps share is that they read the tree and need nothing installed, which
+  # is why the IPC gate lives here and not in `frontend`: this job checks out the
+  # tree, installs no toolchain, and python3 is already declared as its need in the
+  # tool table above. The gate costs the checkout this job already pays plus
+  # milliseconds, and `frontend` would have had to declare python3 to host it.
   docs:
     name: docs (document-consistency gate)
     runs-on: ubuntu-24.04
@@ -367,13 +374,24 @@ jobs:
       # No setup-python step: every script below imports only the standard library
       # (checked: no third-party import in scripts/check-docs.py,
       # scripts/check_docs_test.py, scripts/check_docs_coverage_test.py,
-      # scripts/check_workflow_test.py), and ubuntu-24.04 ships python3 as 3.12.
+      # scripts/check_workflow_test.py, scripts/check_ipc.py,
+      # scripts/check_ipc_test.py), and ubuntu-24.04 ships python3 as 3.12.
       #
       # First, the workflow's own invariants: it is the cheapest step here (a few
       # milliseconds, it reads one YAML file) and it is the one that catches somebody
       # adding `continue-on-error` to make a red run go away.
       - name: python3 scripts/check_workflow_test.py
         run: python3 scripts/check_workflow_test.py
+
+      # The retirement of the business IPC channel holds by deletion; this is what
+      # holds it by rule. Its test runs beside it on purpose: the test's subject is
+      # the gate next to it, and a test three steps away from what it asserts is how
+      # a test stops being read.
+      - name: python3 scripts/check_ipc.py
+        run: python3 scripts/check_ipc.py
+
+      - name: python3 scripts/check_ipc_test.py
+        run: python3 scripts/check_ipc_test.py
 
       - name: python3 scripts/check-docs.py
         run: python3 scripts/check-docs.py
