@@ -113,6 +113,14 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
 - **T4** — TypeScript frontend behind the same port, as the neutrality proof; a contract
   change needed to admit it is the finding that the design is not language-neutral.
   Spec: S4.
+- **T6** — The symbol kind on a fact. Both frontends emit symbols and neither can say
+  which kind, so `SymbolId`'s third input (§8.7: container, symbol kind, declared name,
+  ordinal) does not exist and a `struct Point` and a `fn Point` in one module are one
+  symbol. `Fact` gains `symbol_kind: Option<SymbolKind>`, set exactly when the class is
+  `Symbol` and rejected otherwise, carried by both frontends and encoded additively — no
+  schema bump, because §8.6's rule is additive ⇒ minor and the byte change is the same one
+  §8.1 already documents for an added section; the golden is regenerated, not edited.
+  Spec: S5, S7.
 - **T5** — Indexer passes 1 and 2 over the port: physical structure, per-file extraction.
   Resolution stays out of scope. Spec: S6.
 
