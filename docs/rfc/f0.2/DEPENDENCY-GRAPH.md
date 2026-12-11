@@ -243,7 +243,7 @@ implementations by injection.
 | `commands → application` (14) | gRPC services calling application; the command layer shrinks to host plumbing | F6→F9 |
 | `application → error` (13) | `ApplicationError` in application; `AppError` disappears | F1/F2 |
 | `infrastructure → error` (32) | `InfrastructureError` in infrastructure | F1 |
-| `models → core` (2) | `core` and `StatisticsSummaryDTO` stay in `apps/desktop` until F9 deletes them with `StatisticsDemo` (consequence of D3) | F1 / F9 |
+| `models → core` (2) | `core` and `StatisticsSummaryDTO` stay in `apps/desktop` until F9 deletes them with `StatisticsDemo` (consequence of D3) | F1 / F9 — **done 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** both are deleted, together with the host's `commands/mod.rs`, `core/mod.rs` and `legacy_statistics.rs`, so this edge has no target destination to land in |
 | `models → domain` (8) | unchanged: the one allowed models edge | — |
 | `infrastructure → domain` (11) | unchanged: infrastructure implements domain contracts | — |
 | `core → error` (1) | moves with `core` to `apps/desktop` | F1 |
@@ -253,6 +253,13 @@ because `core` is a 146-line statistics scaffold with no home in the target
 architecture. It is not re-homed by invention: D3 already deletes
 `StatisticsDemo` and the command in F9, so `core` and its DTO live in the host
 crate until they are removed.
+
+**Corrected 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** `StatisticsDemo` is deleted,
+and `src/lib/tauri/commands.ts` — the frontend's only `invoke` — with it, together with the
+host's `commands/mod.rs`, `core/mod.rs` and `legacy_statistics.rs`; on `8013ccf`,
+`grep -rn "calculate_statistics" src/ apps/` prints nothing, so "until they are removed"
+above is now "removed". The row and the paragraph above are kept as the plan that was
+executed, not rewritten as though the edge had been re-homed.
 
 ## 6. What is deliberately not enforced yet
 

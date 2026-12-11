@@ -25,7 +25,7 @@ The inspected repository is already a working-oriented Tauri v2 + React + TypeSc
 | IPC | Typed `invoke` wrapper centralized under `src/lib/tauri/` |
 | Rust architecture | `commands`, `core`, `models`, `error.rs`, `lib.rs`, `main.rs` + **NEW**: `domain`, `application`, `infrastructure` |
 | Serialization/error baseline | Serde, serde_json, thiserror |
-| Demo | `StatisticsDemo` demonstrates React → typed wrapper → Tauri command → Rust core → DTO → UI |
+| Demo | `StatisticsDemo` demonstrates React → typed wrapper → Tauri command → Rust core → DTO → UI — **Corrected 2026-12-11 (`9445c73`):** this row is the Phase 0 measurement at `bd7ab75` and stays as written; the demo and the wrapper it used are deleted, so the tree no longer demonstrates that path |
 | Frontend tests | Vitest + Testing Library configuration and demo tests (26 tests passing) |
 | Rust tests | Unit tests in core/models/commands + **NEW**: domain architecture (17 tests passing) |
 | Capabilities | Existing `default` capability contains `core:default` |
@@ -60,7 +60,7 @@ At this commit the IPC demo used `spawn_blocking` for its simple CPU-bound stati
 - Preserve Bun and `bun.lock`; do not switch package managers.
 - Preserve Tauri v2 and the current React/TypeScript/Vite setup.
 - Preserve the core-first, thin-IPC convention.
-- Preserve the existing StatisticsDemo until a replacement vertical slice is tested and accepted.
+- Preserve the existing StatisticsDemo until a replacement vertical slice is tested and accepted. **Closed 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** the condition was met — the streaming slice of #101 was accepted (`a06eda1`) — and the demo was then removed. The instruction stays as the record of the condition it imposed; it is not a rule the tree can still follow, because there is no demo left to preserve.
 - Do not claim the architecture engine is already implemented because the demo proves IPC only.
 - Do not assume CI workflows exist. The inspected recursive tree did not contain a `.github/workflows/` directory; CI setup is a Phase 0/engineering task.
 - Do not treat version strings in README/package manifests as proof of locally installed toolchain versions. Verify the developer environment and CI images at implementation time.
@@ -107,6 +107,8 @@ That result is the Phase 0 record. Phase 1 results are in the next section.
 | Test fixtures | the 11 fixtures in `tests/fixtures/` are unchanged and are not read by Rust tests; those tests create temporary workspaces with `tempfile` |
 | Rust tests | 119 passing |
 | Frontend tests | 26 passing in 3 files |
+
+**Corrected 2026-12-11 (`9445c73`, `94b27a8`, PR #105):** the two `IPC` rows in that table are the Phase 1 measurement, and they no longer describe the tree. F9 retired the business IPC. `9445c73` deleted `StatisticsDemo`, `useStatistics` and `src/lib/tauri/commands.ts` — the frontend's only `invoke` — and its 26 tests; `94b27a8` deleted the host's `commands/mod.rs` with the thirteen adapters, `core/mod.rs` and `legacy_statistics.rs`. Measured on `8013ccf`: `grep -rn "#[tauri::command]" apps/` and `grep -rn "calculate_statistics" src/ apps/` both print nothing, so neither the register of thirteen commands nor the `generate_handler!` wiring has a referent. The build-failing gate that keeps them from returning is `scripts/check_ipc.py`, landed in #106 (`5f63a06`).
 
 ### Verification after Phase 1
 

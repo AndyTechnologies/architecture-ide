@@ -6,9 +6,9 @@
 > true: §6.2 and §7 make a per-session Tauri `Channel` the progress mechanism, and §9.4 attributes
 > it to `SessionManager`, deleted in F1 (`grep -rn SessionManager --include=*.rs` returns nothing);
 > §9.3 presents the IPC commands as the business API, which is now the gRPC contract of
-> `proto/README.md`, and the WebView channel survives only as the deprecated path with a single
-> final message (`apps/desktop/src-tauri/src/commands/mod.rs:233`) while progress travels the
-> session bus to the `WatchIndexingSession` stream
+> `proto/README.md`; the whole command layer is deleted as of 2026-12-11 (`9445c73`, `94b27a8`,
+> PR #105) rather than deprecated — `grep -rn "#[tauri::command]" apps/` prints nothing — while
+> progress travels the session bus to the `WatchIndexingSession` stream
 > (`proto/architecture/v1/indexing.proto:56`).
 >
 > What still holds: §2 and §9.1 — RON in the platform config directory and in
@@ -215,11 +215,13 @@ All commands are `#[tauri::command] async fn` adapters in `commands/mod.rs`. Eve
 | `save_global_config` | `GlobalConfig` | `()` | writes the file |
 | `get_project_config` | `WorkspaceIdDTO` | `IgnoreConfig` | reads `<root>/.architecture-ide/config.ron`; a missing file yields defaults, a read/parse error is propagated |
 | `save_project_config` | `WorkspaceIdDTO`, `IgnoreConfig` | `()` | writes the same file, creating `.architecture-ide/` and preserving `language_overrides` |
-| `calculate_statistics` | `Vec<f64>` | `StatisticsSummaryDTO` | Phase 0 demo, preserved |
+| `calculate_statistics` | `Vec<f64>` | `StatisticsSummaryDTO` | Phase 0 demo; **deleted 2026-12-11 (`9445c73`, `94b27a8`, PR #105)** — it was preserved until F9, and F9 is the note below |
 
 DTOs (`models/mod.rs`) use `#[serde(rename_all = "camelCase")]`: `WorkspaceIdDTO`, `SessionIdDTO`, `WorkspaceDTO`, `ProjectRefDTO`, `IgnoreConfigDTO`, `IndexingConfigDTO`, `IndexingProgressDTO`, `IndexingStatusDTO`, `AnalysisWarningDTO`, `WarningCodeDTO`, `SeverityDTO`, `IndexingSessionDTO`, `ProjectKindDTO`, `FileClassificationDTO`, `StatisticsSummaryDTO`.
 
 **Wiring status:** `lib.rs` calls `.manage(application::AppState::new())` and registers all 13 handlers (the 12 Phase 1 commands above plus `calculate_statistics`) in `generate_handler!`; `AppState` owns one `Arc<ManifestRegistry>` with the four default adapters and one `Arc<IndexingCoordinator>` built with `with_registry`. The commands are reachable from the WebView, but `src/lib/tauri/` still contains no typed wrappers for them (Phase 5 UI work).
+
+**Corrected 2026-12-11 (`9445c73`, `94b27a8`, PR #105).** The command layer above is deleted, not deprecated, and the paragraph that attributes the wiring to `generate_handler!` and `AppState` is false of the tree. The host is `bootstrap.rs`, `composition.rs`, `lib.rs` and `main.rs`: `commands/mod.rs`, `core/mod.rs` and `legacy_statistics.rs` are gone, `grep -rn "#[tauri::command]" apps/` prints nothing, and `grep -rn "calculate_statistics" src/ apps/` prints nothing. The table and the wiring paragraph stay as written because they are the Phase 1 record of what the thirteen adapters were, and its opening sentence — “all commands are `#[tauri::command] async fn` adapters in `commands/mod.rs`” — is cited from `odd/tasks/refactor-grpc-and-layering.md` at `:202`, so rewriting the line would invalidate a citation held outside this document; the dated note is the correction instead. What is true now: the business API is the gRPC contract of `proto/README.md`, and the frontend reaches it through `src/lib/grpc/client.ts`.
 
 ### 9.4 Channel usage
 
