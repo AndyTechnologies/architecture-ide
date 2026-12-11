@@ -121,8 +121,20 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
   schema bump, because §8.6's rule is additive ⇒ minor and the byte change is the same one
   §8.1 already documents for an added section; the golden is regenerated, not edited.
   Spec: S5, S7.
-- **T5** — Indexer passes 1 and 2 over the port: physical structure, per-file extraction.
-  Resolution stays out of scope. Spec: S6.
+- **T5** — Indexer passes 1 and 2 over the port. Measured starting point: `run_indexing`
+  goes discovery → hashing → snapshot → verify → complete, `LanguageFrontend` is
+  constructed only by tests, no language detection exists (two hardcoded extension lists
+  that do not consult `descriptors()`), and nothing in the pipeline holds a `FactSet`.
+  Scope: a frontend-registry port in `architecture-application` (RFC-003 §7.3 wants the
+  registry built in `apps/desktop` and injected), an implementation in infrastructure over
+  the two frontends, and a pass 2 inside `run_indexing` that selects a frontend per
+  admitted source file by extension, calls `extract` with the run's scope keys, accumulates
+  the facts in a run-scoped `FactSet` and surfaces each file's parse status through the
+  session — a `Failed` parse becomes a warning, `Partial` is counted, and a file no
+  frontend claims is skipped without a warning. The facts are **held by the run and
+  reported, not persisted**: `DR-LF-02` has not amended RFC-002 for the `parses` section
+  and IR-9 has no assembler, so persisting would invent both. Resolution stays out of
+  scope. Spec: S6.
 
 ## Slice boundary
 
