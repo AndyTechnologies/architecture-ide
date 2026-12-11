@@ -7,10 +7,6 @@
  * unavailable, a path is typed, a button is pressed, progress lines appear in the order
  * the stream emitted them — with the fake *client* standing in for the server and
  * recording what the application asked it to do.
- *
- * The business IPC is not the subject of these tests and is not touched: the statistics
- * demo keeps its `invoke` (`src/lib/tauri/commands.ts`), and it is stubbed here only so
- * that a jsdom with no Tauri host does not answer it.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -23,18 +19,6 @@ import type { IndexingEvent } from "../lib/grpc/generated/architecture/v1/indexi
 import { IndexingEvent as IndexingEventMessage, IndexingStatus } from "../lib/grpc/generated/architecture/v1/indexing";
 import type { EngineStreamObserver } from "../lib/grpc/stream";
 import type { IndexingFlowDeps } from "../hooks/useIndexingFlow";
-
-vi.mock("../lib/tauri/commands", () => ({
-  calculateStatistics: vi.fn(async () => ({
-    count: 0,
-    sum: 0,
-    mean: 0,
-    median: 0,
-    min: 0,
-    max: 0,
-    stdDev: 0,
-  })),
-}));
 
 const WORKSPACE_PATH = "/home/andy/Proyectos/architecture-ide";
 
