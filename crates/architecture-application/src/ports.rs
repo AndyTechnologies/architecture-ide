@@ -283,6 +283,7 @@ pub trait GlobalConfigStore: Send + Sync {
 use architecture_ir::evidence::Producer;
 use architecture_ir::fact::Fact;
 use architecture_ir::relation::RelationKind;
+use std::sync::Arc;
 
 /// One source file handed to a frontend, and nothing else.
 ///
@@ -413,6 +414,37 @@ pub trait LanguageFrontend: Send + Sync {
     fn extract(&self, source: SourceInput<'_>, keys: &ScopeKeys) -> Extracted;
 }
 
+/// The frontends a run may read a file with, and the versions it registers for them
+/// (RFC-003 §7.2, §7.3).
+///
+/// The pipeline asks this port which frontend reads a file instead of knowing an
+/// extension list or a frontend: the answer comes from the extensions the registered
+/// frontends' [`LanguageFrontend::descriptors`] claim, so adding a language is
+/// registering a frontend and nothing in `architecture-application` learns about it.
+/// The registry object is built once by the composition root
+/// (`apps/desktop/src-tauri/src/composition.rs`) and injected; nothing here names a
+/// grammar, a parser or a concrete frontend (RFC-003 §7.3).
+///
+/// **Caller:** the indexing coordinator's second pass, in `architecture-infrastructure`,
+/// which selects one frontend per admitted source file and accumulates what each returns
+/// into one run-scoped document.
+pub trait FrontendRegistry: Send + Sync {
+    /// The frontend that reads `workspace_relative_path`, or `None` when no registered
+    /// frontend claims its extension.
+    ///
+    /// A claim is made by [`LanguageDescriptor::extensions`], never by a list kept here:
+    /// the pipeline's language detection is the descriptors' answer. `None` is an
+    /// ordinary outcome — the file is skipped without a warning — and not a failure.
+    fn select(&self, workspace_relative_path: &str) -> Option<Arc<dyn LanguageFrontend>>;
+
+    /// Every registered frontend's `(id, version)`, in registration order.
+    ///
+    /// These are the pairs the snapshot identity's adapter axis stores, beside the four
+    /// manifest adapters (RFC-003 §8.6): registering a frontend, or bumping its version,
+    /// changes the `SnapshotId` of every run and no fact id.
+    fn adapter_versions(&self) -> Vec<(String, String)>;
+}
+
 #[cfg(test)]
 mod language_frontend_tests {
     use super::*;
@@ -531,5 +563,81 @@ mod language_frontend_tests {
             },
             ParseStatus::Failed { ranges }
         );
+    }
+}
+
+#[cfg(test)]
+mod frontend_registry_tests {
+    use super::*;
+
+    struct StubFrontend;
+
+    impl LanguageFrontend for StubFrontend {
+        fn id(&self) -> &str {
+            "stub-frontend"
+        }
+
+        fn version(&self) -> &str {
+            "2.3.4"
+        }
+
+        fn descriptors(&self) -> &[LanguageDescriptor] {
+            static DESCRIPTORS: &[LanguageDescriptor] = &[];
+            DESCRIPTORS
+        }
+
+        fn extract(&self, _source: SourceInput<'_>, _keys: &ScopeKeys) -> Extracted {
+            unreachable!("the port test never extracts")
+        }
+    }
+
+    /// A registry written where no parser dependency exists, holding one frontend it was
+    /// handed: the port is object safe, it hands back an owned trait object, and its pairs
+    /// are the frontend's own id and version (RFC-003 §7.2 property 2, §8.6).
+    struct StubRegistry {
+        frontends: Vec<Arc<dyn LanguageFrontend>>,
+    }
+
+    impl FrontendRegistry for StubRegistry {
+        fn select(&self, workspace_relative_path: &str) -> Option<Arc<dyn LanguageFrontend>> {
+            let extension = workspace_relative_path
+                .rsplit('/')
+                .next()
+                .and_then(|name| name.rsplit_once('.'))
+                .map(|(_, extension)| extension)?;
+            self.frontends
+                .iter()
+                .find(|frontend| {
+                    frontend.descriptors().iter().any(|descriptor| {
+                        descriptor
+                            .extensions
+                            .iter()
+                            .any(|claimed| claimed == extension)
+                    })
+                })
+                .cloned()
+        }
+
+        fn adapter_versions(&self) -> Vec<(String, String)> {
+            self.frontends
+                .iter()
+                .map(|frontend| (frontend.id().to_string(), frontend.version().to_string()))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn the_registry_port_is_object_safe_and_registers_the_frontend_versions() {
+        let registry: Arc<dyn FrontendRegistry> = Arc::new(StubRegistry {
+            frontends: vec![Arc::new(StubFrontend)],
+        });
+
+        assert_eq!(
+            registry.adapter_versions(),
+            vec![("stub-frontend".to_string(), "2.3.4".to_string())]
+        );
+        // No descriptor claims anything, so no path is answered for: selection is the
+        // descriptors' decision, and an unclaimed file is not an error.
+        assert!(registry.select("src/lib.rs").is_none());
     }
 }

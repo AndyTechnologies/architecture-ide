@@ -4,19 +4,24 @@ use crate::error::AppError;
 use crate::filesystem;
 use crate::hashing;
 use crate::ignore::WorkspaceIgnore;
+use crate::language::registry::FrontendRegistry;
 use crate::manifest::ManifestRegistry;
 use crate::session_bus::SessionBus;
 use crate::walker::{self, ClassifiedFile, DiscoveryDiagnostic};
-use architecture_application::ports::{PortError, SessionCoordinator};
+use architecture_application::ports::{
+    FrontendRegistry as FrontendRegistryPort, ParseRecord, ParseStatus, PortError, ScopeKeys,
+    SessionCoordinator, SourceInput,
+};
 use architecture_application::session_event::{SessionWatch, WatchError};
 use architecture_domain::{
     AnalysisWarning, CancellationToken, IndexingConfig, IndexingProgress, IndexingSession,
     IndexingStatus, SessionId, Severity, SnapshotId, SourceSnapshot, Timestamp, WarningCode,
     WarningId, WorkspaceId, workspace::FileClassification,
 };
-use architecture_ir::identity::{SnapshotFileIdentity, SnapshotIdentity, WarningIdentity};
+use architecture_ir::fact::{FactScope, FactSet};
+use architecture_ir::identity::{Digest, SnapshotFileIdentity, SnapshotIdentity, WarningIdentity};
 use rayon::ThreadPoolBuilder;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
@@ -202,26 +207,85 @@ pub(crate) fn diagnostic_warnings(
 }
 
 /// The `(id, version)` pairs the snapshot identity carries (RFC-003 §8.6): the four
-/// manifest adapters plus one pair per language frontend, registered where adapters are
-/// registered.
+/// manifest adapters plus one pair per registered language frontend, registered where
+/// adapters are registered.
 ///
-/// A frontend pair is an identity input, so adding it — or bumping its version —
-/// changes the `SnapshotId` of every run and no fact id.
-pub(crate) fn snapshot_adapter_versions() -> Vec<(String, String)> {
-    vec![
+/// The frontend pairs come from the injected registry and not from a list here: the
+/// registry is what knows which fronts run, so a frontend that is not registered is not an
+/// identity input either. A pair is an identity input, so adding it — or bumping its
+/// version — changes the `SnapshotId` of every run and no fact id.
+pub(crate) fn snapshot_adapter_versions(
+    frontends: &dyn FrontendRegistryPort,
+) -> Vec<(String, String)> {
+    let mut versions = vec![
         ("cargo".to_string(), "0.1.0".to_string()),
         ("npm".to_string(), "0.1.0".to_string()),
         ("pnpm".to_string(), "0.1.0".to_string()),
         ("typescript".to_string(), "0.1.0".to_string()),
-        (
-            crate::language::rust::ID.to_string(),
-            crate::language::rust::VERSION.to_string(),
-        ),
-        (
-            crate::language::typescript::ID.to_string(),
-            crate::language::typescript::VERSION.to_string(),
-        ),
-    ]
+    ];
+    versions.extend(frontends.adapter_versions());
+    versions
+}
+
+/// How many files ended in each parse state, for the run's own report (RFC-003 §8.7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParseCounts {
+    /// Files a frontend read in full.
+    pub complete: usize,
+    /// Files that yielded facts and had ranges the frontend could not read.
+    pub partial: usize,
+    /// Files that yielded no fact at all.
+    pub failed: usize,
+}
+
+/// What pass 2 produced for one run: the facts, one parse record per file a frontend read,
+/// and how many admitted source files no frontend claimed.
+///
+/// Held by the coordinator per session and **never persisted**. RFC-003 §8.7's parse
+/// section has no field on `FactSet` yet — `DR-LF-02` only requests the amendment and
+/// RFC-002 has not carried it — and no assembler exists (IR-9), so writing a document here
+/// would invent both. The step that does persist reads this value: `facts` is the
+/// document's fact map already scoped to the run, and `parses` is what moves into the parse
+/// section once the IR has one.
+#[derive(Debug, Clone)]
+pub struct SourceExtraction {
+    /// The run-scoped document: one scope (workspace and snapshot) and every fact the run's
+    /// frontends extracted, keyed by the id each fact derives from its own content.
+    pub facts: FactSet,
+    /// One record per file a frontend read, keyed by canonical workspace-relative path.
+    pub parses: BTreeMap<String, ParseRecord>,
+    /// Admitted source files no registered frontend claimed: not read, not warned about.
+    pub unclaimed: usize,
+}
+
+impl SourceExtraction {
+    /// Count the files per parse state.
+    #[must_use]
+    pub fn parse_counts(&self) -> ParseCounts {
+        let mut counts = ParseCounts::default();
+        for record in self.parses.values() {
+            match record.status {
+                ParseStatus::Complete => counts.complete += 1,
+                ParseStatus::Partial { .. } => counts.partial += 1,
+                ParseStatus::Failed { .. } => counts.failed += 1,
+            }
+        }
+        counts
+    }
+}
+
+/// The module path the run assigns to one file (RFC-003 §8.3): its canonical
+/// workspace-relative path without the extension, with `::` between segments.
+///
+/// The run has no crate-root, package or re-export resolution yet — that is pass 3 — so the
+/// path is the whole answer: `src/lib.rs` is `src::lib`. Deterministic, and it is only the
+/// root of the module tree a frontend walks.
+pub(crate) fn module_path_of(relative_path: &str) -> String {
+    let without_extension = match relative_path.rsplit_once('.') {
+        Some((stem, extension)) if !extension.contains('/') => stem,
+        _ => relative_path,
+    };
+    without_extension.split('/').collect::<Vec<_>>().join("::")
 }
 
 /// Build the snapshot entry for one classified file and its hash attempt.
@@ -265,6 +329,53 @@ pub(crate) fn snapshot_entry(
     }
 }
 
+/// Why pass 2 could not read a source file.
+enum SourceReadError {
+    /// The bytes could not be read at all.
+    Unreadable(AppError),
+    /// The bytes are not UTF-8, so no frontend could read them: a frontend's input is text
+    /// (RFC-003 §7.2's `SourceInput`).
+    NotText,
+}
+
+/// Read one admitted source file for pass 2.
+fn read_extraction_source(path: &Path, max_file_size: usize) -> Result<String, SourceReadError> {
+    let bytes =
+        filesystem::read_file_bounded(path, max_file_size).map_err(SourceReadError::Unreadable)?;
+    String::from_utf8(bytes).map_err(|_| SourceReadError::NotText)
+}
+
+/// The warning that says why pass 2 could not read `file`.
+fn source_read_warning(
+    workspace_id: &WorkspaceId,
+    file: &ClassifiedFile,
+    error: &SourceReadError,
+) -> AnalysisWarning {
+    let (code, subject, message) = match error {
+        SourceReadError::Unreadable(error) => (
+            WarningCode::FileUnreadable,
+            "File could not be read",
+            error.to_string(),
+        ),
+        SourceReadError::NotText => (
+            WarningCode::ParserError,
+            "Source file is not text",
+            format!(
+                "{} is not valid UTF-8, so no frontend could read it",
+                file.relative_path
+            ),
+        ),
+    };
+    file_warning(
+        workspace_id,
+        code,
+        Severity::Warning,
+        &file.relative_path,
+        subject,
+        message,
+    )
+}
+
 /// Indexing coordinator managing sessions and shared resources.
 pub struct IndexingCoordinator {
     /// Active sessions
@@ -285,6 +396,10 @@ pub struct IndexingCoordinator {
         reason = "held so discovery and indexing share one registry instance"
     )]
     manifest_registry: Arc<ManifestRegistry>,
+    /// The frontends pass 2 selects a file's frontend from (RFC-003 §7.2, §7.3).
+    frontends: Arc<dyn FrontendRegistryPort>,
+    /// What pass 2 produced, per session: held by the run and never persisted.
+    extractions: Arc<RwLock<HashMap<SessionId, SourceExtraction>>>,
 }
 
 // `new` is public API of this crate now, so it needs `Default` (clippy's
@@ -296,22 +411,49 @@ impl Default for IndexingCoordinator {
 }
 
 impl IndexingCoordinator {
-    /// Build a coordinator with the default manifest adapters registered.
+    /// Build a coordinator with the default manifest adapters and the shipped frontends.
+    #[must_use]
     pub fn new() -> Self {
         let mut registry = ManifestRegistry::new();
         crate::manifest::register_default_adapters(&mut registry);
-        Self::with_registry(Arc::new(registry))
+        Self::with_adapters(
+            Arc::new(registry),
+            Arc::new(FrontendRegistry::with_defaults()),
+        )
     }
 
     /// Build a coordinator over an existing registry so the application can
     /// share exactly one registry instance between discovery and indexing.
+    ///
+    /// The frontends default to the shipped ones; a composition root that wants to inject
+    /// its own registry calls [`Self::with_adapters`], which is what RFC-003 §7.3 asks of
+    /// it.
+    #[must_use]
     pub fn with_registry(manifest_registry: Arc<ManifestRegistry>) -> Self {
+        Self::with_adapters(
+            manifest_registry,
+            Arc::new(FrontendRegistry::with_defaults()),
+        )
+    }
+
+    /// Build a coordinator over an existing manifest registry and the given frontends.
+    ///
+    /// This is the constructor the composition root uses: RFC-003 §7.3 says nothing
+    /// constructs its own frontend, so the registry is built once in `apps/desktop` and
+    /// injected here. It is held, never downcast, and the run only ever calls the port.
+    #[must_use]
+    pub fn with_adapters(
+        manifest_registry: Arc<ManifestRegistry>,
+        frontends: Arc<dyn FrontendRegistryPort>,
+    ) -> Self {
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             tokens: Arc::new(RwLock::new(HashMap::new())),
             bus: SessionBus::new(),
             thread_pool: &GLOBAL_THREAD_POOL,
             manifest_registry,
+            frontends,
+            extractions: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -409,6 +551,9 @@ impl IndexingCoordinator {
         // cancellation token is untouched: removing a record is bookkeeping, not
         // cancellation (§9).
         self.bus.remove(session_id);
+        // The facts the run held go with the session: nothing else reads them, and a
+        // removed session must not leave a document reachable by its id.
+        self.extractions.write().unwrap().remove(session_id);
         removed
     }
 
@@ -473,20 +618,20 @@ impl IndexingCoordinator {
             })?;
 
         // Update status to discovering
-        self.update_session_status(
-            session_id,
+        self.advance(
+            &mut session,
             IndexingStatus::Discovering,
-            Some("Discovering workspace structure".into()),
+            "Discovering workspace structure".into(),
         )?;
 
         // Step 1: Create workspace ignore matcher
         let mut ignore = WorkspaceIgnore::new(&workspace_root)?;
 
         // Step 2: Discover and classify files
-        self.update_session_status(
-            session_id,
+        self.advance(
+            &mut session,
             IndexingStatus::Discovering,
-            Some("Discovering and classifying files".into()),
+            "Discovering and classifying files".into(),
         )?;
         let classified_files =
             walker::discover_and_classify(&workspace_root, &config, &mut ignore)?;
@@ -511,16 +656,19 @@ impl IndexingCoordinator {
         self.update_session_progress(session_id, session.progress.clone())?;
 
         // Step 3: Read and hash files in parallel
-        self.update_session_status(
-            session_id,
+        self.advance(
+            &mut session,
             IndexingStatus::Hashing,
-            Some("Reading and hashing files".into()),
+            "Reading and hashing files".into(),
         )?;
 
         // Process in batches to maintain progress updates
         let batch_size = 100;
         let mut processed = 0;
         let mut file_entries = std::collections::BTreeMap::new();
+        // Admitted files whose read failed during hashing: they were warned about there,
+        // so pass 2 does not try them again and does not report them twice.
+        let mut read_failures: BTreeSet<String> = BTreeSet::new();
 
         for chunk in classified_files.files.chunks(batch_size) {
             if cancellation_token.is_cancelled() {
@@ -556,6 +704,7 @@ impl IndexingCoordinator {
                     session.add_warning(warning);
                     session.progress.error_count =
                         session.warnings.by_severity(Severity::Error).len();
+                    read_failures.insert(file.relative_path.clone());
                     self.update_session(session_id, session.clone())?;
                 }
 
@@ -568,16 +717,12 @@ impl IndexingCoordinator {
             }
         }
 
-        // Step 4: Build snapshot
-        self.update_session_status(
-            session_id,
-            IndexingStatus::Verifying,
-            Some("Building source snapshot".into()),
-        )?;
-
+        // Step 4: Identify the snapshot this run belongs to, so the facts pass 2 extracts
+        // are scoped to it. Facts are not among the identity's inputs, so deriving it
+        // before they exist cannot change it (RFC-002 §8.7; RFC-003 §8.7 property 4).
         let config_hash =
             crate::config::hash_global_config(&crate::config::GlobalConfig::default());
-        let adapter_versions = snapshot_adapter_versions();
+        let adapter_versions = snapshot_adapter_versions(self.frontends.as_ref());
 
         // The domain exposes canonical material as primitives only; the caller
         // maps it field by field into the IR's own input struct, so no domain
@@ -600,6 +745,142 @@ impl IndexingCoordinator {
             })
             .into(),
         );
+
+        // Step 5: pass 2, one frontend per admitted source file that a frontend claims.
+        //
+        // Which frontend reads a file is the registry's answer, taken from the extensions
+        // the registered frontends' descriptors claim, so no extension list is kept here.
+        // The walker's classification stays a different question: a file it admitted as
+        // source that no frontend claims is skipped without being read and without a
+        // warning. Classification still gates the pass, so a file pass 1 decided is not
+        // source is never handed over (§7.2).
+        //
+        // The facts are held by the run and reported, never persisted: RFC-002 has not
+        // carried RFC-003 §8.7's parse section (`DR-LF-02`) and no assembler exists
+        // (IR-9), so this pass builds the document in memory and stops there.
+        // The phase is reported through the progress message and not through a new status:
+        // the wire contract omits `Parsing`, `Extracting`, `Resolving` and `BuildingGraph`
+        // (`architecture-transport-grpc`, `conversion/indexing.rs` maps them to
+        // `ProtoStatus::Unspecified`), so publishing one would replace an expressible
+        // status with one the snapshot stream cannot say. The sequence therefore stays
+        // within the statuses the contract has, and monotonic.
+        session.progress.message = Some("Extracting facts from source files".into());
+        self.update_session_progress(session_id, session.progress.clone())?;
+
+        let workspace_key = session.workspace_id.0.clone();
+        let mut candidates = Vec::new();
+        let mut unclaimed = 0usize;
+        for file in &classified_files.files {
+            if !file.is_admitted() || file.classification != FileClassification::SourceCode {
+                continue;
+            }
+            if read_failures.contains(&file.relative_path) {
+                continue;
+            }
+            match self.frontends.select(&file.relative_path) {
+                Some(frontend) => candidates.push((file, frontend)),
+                None => unclaimed += 1,
+            }
+        }
+
+        let mut facts = FactSet::new(FactScope {
+            workspace: workspace_key.clone(),
+            snapshot: Digest::from_bytes(snapshot_id.0),
+        });
+        let mut parses: BTreeMap<String, ParseRecord> = BTreeMap::new();
+        let candidate_total = candidates.len();
+
+        for (index, (file, frontend)) in candidates.into_iter().enumerate() {
+            if cancellation_token.is_cancelled() {
+                self.cancel_session(session_id)?;
+                return Ok(());
+            }
+
+            let content = match read_extraction_source(&file.path, config.max_file_size) {
+                Ok(content) => content,
+                Err(error) => {
+                    session.add_warning(source_read_warning(&session.workspace_id, file, &error));
+                    self.update_session(session_id, session.clone())?;
+                    continue;
+                }
+            };
+
+            // The scope keys are the run's: the file's canonical path, the module path the
+            // pipeline assigns it, and the package coordinates it has. Manifest discovery
+            // is the workspace service's, not this pipeline's, so there are none yet and a
+            // package import stays an unresolved reference instead of an `Imports` fact.
+            let keys = ScopeKeys {
+                scope_key: file.relative_path.clone(),
+                module_path: module_path_of(&file.relative_path),
+                packages: Vec::new(),
+            };
+            let extracted = frontend.extract(
+                SourceInput {
+                    path: &file.relative_path,
+                    content: &content,
+                },
+                &keys,
+            );
+
+            let mut rejected: Option<String> = None;
+            for fact in extracted.facts {
+                let id = fact.id(&workspace_key);
+                if let Err(error) = facts.insert(id, fact) {
+                    rejected.get_or_insert_with(|| error.to_string());
+                }
+            }
+            if let Some(error) = rejected {
+                session.add_warning(file_warning(
+                    &session.workspace_id,
+                    WarningCode::InternalError,
+                    Severity::Warning,
+                    &file.relative_path,
+                    "Extracted fact rejected",
+                    format!("{}: {error}", file.relative_path),
+                ));
+            }
+
+            // A failed parse is the one parse state that reaches the warnings: it means
+            // the frontend could not read enough of the file to assert anything, while a
+            // partial one asserted what it did read and is only counted (§8.7).
+            if let ParseStatus::Failed { ranges } = &extracted.parse.status {
+                session.add_warning(file_warning(
+                    &session.workspace_id,
+                    WarningCode::ParserError,
+                    Severity::Warning,
+                    &file.relative_path,
+                    "Source file could not be parsed",
+                    format!(
+                        "{} yielded no fact: {} could not read {} range(s)",
+                        file.relative_path,
+                        frontend.id(),
+                        ranges.len()
+                    ),
+                ));
+            }
+            parses.insert(file.relative_path.clone(), extracted.parse);
+
+            session.progress.current_file = Some(file.relative_path.clone());
+            session.progress.message = Some(format!(
+                "Extracting facts ({}/{candidate_total})",
+                index + 1
+            ));
+            session.progress.error_count = session.warnings.by_severity(Severity::Error).len();
+            self.update_session(session_id, session.clone())?;
+        }
+
+        let extraction = SourceExtraction {
+            facts,
+            parses,
+            unclaimed,
+        };
+
+        // Step 6: Build snapshot
+        self.advance(
+            &mut session,
+            IndexingStatus::Verifying,
+            "Building source snapshot".into(),
+        )?;
         let snapshot = SourceSnapshot::new(
             snapshot_id,
             session.workspace_id.clone(),
@@ -610,11 +891,11 @@ impl IndexingCoordinator {
             current_timestamp(),
         );
 
-        // Step 5: Verify snapshot consistency
-        self.update_session_status(
-            session_id,
+        // Step 7: Verify snapshot consistency
+        self.advance(
+            &mut session,
             IndexingStatus::Verifying,
-            Some("Verifying snapshot consistency".into()),
+            "Verifying snapshot consistency".into(),
         )?;
 
         // Re-discover and verify. The second pass builds its entries exactly
@@ -648,7 +929,7 @@ impl IndexingCoordinator {
             });
         }
 
-        // Step 6: Complete the session atomically. Observers must never see a
+        // Step 8: Complete the session atomically. Observers must never see a
         // completed session without its snapshot id, and cancelled work must
         // never publish a snapshot.
         if cancellation_token.is_cancelled() {
@@ -656,9 +937,24 @@ impl IndexingCoordinator {
             return Ok(());
         }
 
-        session.progress.message = Some("Indexing completed".into());
+        // The counts are the run's observable report of pass 2. The facts themselves stay
+        // held under the session id, for the step that will assemble and persist them.
+        let counts = extraction.parse_counts();
+        session.progress.message = Some(format!(
+            "Indexing completed: {} facts from {} source files ({} complete, {} partial, {} failed, {} unclaimed)",
+            extraction.facts.len(),
+            extraction.parses.len(),
+            counts.complete,
+            counts.partial,
+            counts.failed,
+            extraction.unclaimed,
+        ));
         session.complete(snapshot.id, current_timestamp());
         self.update_session(session_id, session)?;
+        self.extractions
+            .write()
+            .unwrap()
+            .insert(session_id.clone(), extraction);
 
         Ok(())
     }
@@ -685,6 +981,23 @@ impl IndexingCoordinator {
             self.bus.publish(&published, current_timestamp());
         }
         Ok(())
+    }
+
+    /// Move the run to `status`, in the stored session and in the run's working copy.
+    ///
+    /// `run_indexing` writes the whole session back at several points, so a working copy
+    /// that did not follow every published status would roll it backwards — a phase could
+    /// report `Pending` after it had already reported `Hashing`. One transition updates
+    /// both, and the terminal guard in [`Self::update_session_status`] still wins.
+    fn advance(
+        &self,
+        session: &mut IndexingSession,
+        status: IndexingStatus,
+        message: String,
+    ) -> Result<(), AppError> {
+        session.progress.status = status;
+        session.progress.message = Some(message.clone());
+        self.update_session_status(&session.id, status, Some(message))
     }
 
     /// Update session progress, preserving a terminal status.
@@ -745,6 +1058,24 @@ impl IndexingCoordinator {
     )]
     pub fn manifest_registry(&self) -> &ManifestRegistry {
         &self.manifest_registry
+    }
+
+    /// The frontend registry the run reads source files with.
+    ///
+    /// Exposed so a composition root can prove the instance it injected is the one the run
+    /// uses, exactly as `manifest_registry` is.
+    #[must_use]
+    pub fn frontend_registry(&self) -> Arc<dyn FrontendRegistryPort> {
+        Arc::clone(&self.frontends)
+    }
+
+    /// What pass 2 extracted for `session_id`, held by the run and never persisted.
+    ///
+    /// `None` until a run completes: a cancelled or failed run publishes no snapshot, and
+    /// its facts would describe an inventory that was never sealed.
+    #[must_use]
+    pub fn extraction(&self, session_id: &SessionId) -> Option<SourceExtraction> {
+        self.extractions.read().unwrap().get(session_id).cloned()
     }
 }
 
