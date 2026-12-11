@@ -6,7 +6,7 @@
   created the workspace it lives in, F2 added the contract and the Legacy backend
   (`07abb75`), F3 added the Petgraph backend (`6c2803d`), and both backends are
   interchangeable behind that one contract today. Measured: the contract is
-  `crates/architecture-domain/src/architecture/graph_repository.rs:226`, the two
+  `crates/architecture-domain/src/architecture/graph_repository.rs:226@sha256:6f77ea6e6f965c25`, the two
   implementations are
   `crates/architecture-infrastructure/src/graph/repositories/legacy_repository.rs` and
   `.../petgraph_repository.rs`, one Level A suite runs against both
@@ -123,7 +123,7 @@ removed during the migration.
   carried out: the trait is still in
   `crates/architecture-domain/src/project/mod.rs`, line 242, and its four implementations are
   still registered into the domain registry at
-  `crates/architecture-infrastructure/src/manifest.rs:6,431`. This ADR's
+  `crates/architecture-infrastructure/src/manifest.rs:6,431@sha256:f07b3a029822a993`. This ADR's
   Context sentence — "The only trait in the crate is `ManifestAdapter`
   (`domain/project/mod.rs:242`)" — is therefore still literally true, and remains true
   only while that move is unexecuted. Recorded here as an open item; nothing was moved,
@@ -131,11 +131,11 @@ removed during the migration.
 
   **Closed 2026-12-08.** The measurement above was correct on the day it was taken and
   the move landed afterwards, the same day (issue #37; `164678f`; log entry L37): the port is
-  `crates/architecture-application/src/ports.rs:221` and `ManifestRegistry` is
-  `crates/architecture-infrastructure/src/manifest.rs:436`. The Context sentence is
+  `crates/architecture-application/src/ports.rs:221@sha256:0beb7dcd38a86450` and `ManifestRegistry` is
+  `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`. The Context sentence is
   therefore no longer literally true and no longer waits on an unexecuted move: the
   crate has no `ManifestAdapter`, and its only trait is `ArchitectureGraphRepository`
-  (`crates/architecture-domain/src/architecture/graph_repository.rs:226`).
+  (`crates/architecture-domain/src/architecture/graph_repository.rs:226@sha256:6f77ea6e6f965c25`).
 - F2 fixes `DomainError` and the exact contract signatures; F3 confirms
   `StableGraph` versus `Graph` from evidence and implements the Petgraph
   repository.

@@ -8,7 +8,7 @@
   prints exactly `ConfigService`, `IndexingService` and `WorkspaceService`, so no
   `GraphService` and no statistics service exist; the error discriminator is
   `ERROR_CODE_METADATA_KEY = "error-code"`
-  (`crates/architecture-transport-grpc/src/error_mapping.rs:29`). The amendments are the
+  (`crates/architecture-transport-grpc/src/error_mapping.rs:29@sha256:eb5bcf2a5e9f6fff`). The amendments are the
   rows of "Amendments measured on 2026-12-08" below.
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/RFC-001-refactor-grpc.md`,
@@ -21,7 +21,7 @@
 Business operations are reachable only through Tauri commands: 13 commands,
 registered in `lib.rs:31`, with `tauri::ipc::Channel` used for progress (import at
 `commands/mod.rs:8`, fields at `infrastructure/mod.rs:1753` and `:1772`). The
-frontend has exactly one `invoke` (`src/lib/tauri/commands.ts:31-34`) and zero
+frontend has exactly one `invoke` (`src/lib/tauri/commands.ts:31-34@sha256:b9a0d74977d791ba`) and zero
 `listen`, so streaming is unexercised end to end. This binds every use case to the
 desktop shell: no non-Tauri consumer can exist, no end-to-end transport test is
 possible, and the business surface cannot be versioned independently.
@@ -38,7 +38,7 @@ possible, and the business surface cannot be versioned independently.
    **public value types**. Application's public surface is domain typed — its ports
    take and return `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` — so a
    transport that converts protobuf into that surface must name those types, which is
-   what `crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36` does. The
+   what `crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36@sha256:a2c1613110e5277b` does. The
    edge was forbidden to stop the transport reaching into domain **internals**;
    naming the domain's public value types is not reaching into its internals, it is
    consuming the contract those types are made of. The only alternative was to
@@ -55,12 +55,12 @@ possible, and the business surface cannot be versioned independently.
    ever named it and the conversion goes protobuf → domain directly, so the DTOs are
    the vocabulary of the consumer the host serves rather than this crate's. The
    manifest declares `architecture-application` and `architecture-domain`
-   (`crates/architecture-transport-grpc/Cargo.toml:7,20`), and
+   (`crates/architecture-transport-grpc/Cargo.toml:7,20@sha256:50752173763a3692`), and
    `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists those two
    only. The same removal reached the sentence that follows the edge list:
    "Application therefore returns `models` types at its boundary" is no longer how
    that boundary works — F4's `models` edge was dropped on 2026-12-07 in `6763ee6`,
-   so `crates/architecture-application/Cargo.toml:7` declares `architecture-domain`
+   so `crates/architecture-application/Cargo.toml:7@sha256:2993baf3a6d385fe` declares `architecture-domain`
    alone and application returns domain value types, which ADR-031's Consequences
    records since 2026-12-08
    (`docs/bible/decisions/ADR-031-layered-architecture-and-core-isolation.md`).
@@ -115,12 +115,12 @@ here.
 
 | # | Decision in this ADR | Built | Evidence | Owed |
 | --- | --- | --- | --- | --- |
-| 1 | Decision 2: the transport depends on **application and models only**, never on infrastructure or domain | The crate names `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` and neither `architecture-infrastructure` nor `tauri` | **Closed 2026-12-08.** Decision 2 is amended above rather than rewritten: the transport may also name `architecture-domain` public value types because application's public surface is domain typed, so conversion must name `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36`); the prohibition was aimed at domain internals, a declared edge the gate can check beats a type forwarded through `architecture-models`, and the infrastructure and `tauri` prohibitions stand. **Amended 2026-12-10:** the `models` half of the same sentence is a target that changed, not a prohibition that moved — `architecture-models` was removed from this crate's manifest on 2026-12-09 (issue #40, Q1, `e9f7408`) because no file under `src/` named it, and `crates/architecture-transport-grpc/Cargo.toml:7,20` now declares `architecture-application` and `architecture-domain`. This row's "Decision in this ADR" cell keeps decision 2's original wording; decision 2 itself is amended above |
+| 1 | Decision 2: the transport depends on **application and models only**, never on infrastructure or domain | The crate names `architecture-domain` | `crates/architecture-transport-grpc/Cargo.toml:16@sha256:2df2cdbfcd4af2b7`; `cargo tree -p architecture-transport-grpc --depth 1 -e normal` lists `architecture-domain` and neither `architecture-infrastructure` nor `tauri` | **Closed 2026-12-08.** Decision 2 is amended above rather than rewritten: the transport may also name `architecture-domain` public value types because application's public surface is domain typed, so conversion must name `Workspace`, `WorkspaceId`, `ProjectRef` and `Timestamp` (`crates/architecture-transport-grpc/src/conversion/mod.rs:12-14,36@sha256:a2c1613110e5277b`); the prohibition was aimed at domain internals, a declared edge the gate can check beats a type forwarded through `architecture-models`, and the infrastructure and `tauri` prohibitions stand. **Amended 2026-12-10:** the `models` half of the same sentence is a target that changed, not a prohibition that moved — `architecture-models` was removed from this crate's manifest on 2026-12-09 (issue #40, Q1, `e9f7408`) because no file under `src/` named it, and `crates/architecture-transport-grpc/Cargo.toml:7,20@sha256:50752173763a3692` now declares `architecture-application` and `architecture-domain`. This row's "Decision in this ADR" cell keeps decision 2's original wording; decision 2 itself is amended above |
 | 2 | Decision 2: "models exposes a sanitised `ErrorDto`" | No such type; the sanitisation lives in the transport | `grep -rn "ErrorDto" crates/architecture-models/src` prints nothing; `crates/architecture-transport-grpc/src/error_mapping.rs:12-17,38-47` (constant messages, allowlisted codes) and `:225` (the table test) | Amendment: sanitisation is implemented at the transport boundary, not as a models DTO |
-| 3 | Decision 3: `ConfigService` with four RPCs — `GetGlobalConfig`, `SaveGlobalConfig`, `GetProjectConfig`, `SaveProjectConfig` | Two RPCs, `GetConfig` and `UpdateConfig`, with the scope in the request | `proto/architecture/v1/config.proto:100,104` and its header (`:3-9`): `ConfigScope` selects global or project, so a new scope is an enum value, not an RPC | Amendment (F6c): the four operations collapse to two plus a `ConfigTarget`; `WorkspaceService` and `IndexingService` match decision 3 method for method (`workspace.proto:29,38,46`; `indexing.proto:29,34,37,44,50,56`) |
-| 4 | Decision 4: `WatchIndexingSession` is **server streaming only** | Server streaming only | `proto/architecture/v1/indexing.proto:56` `returns (stream IndexingEvent)`; no client-streaming or bidirectional RPC exists anywhere in `proto/` | Confirmed, no action |
-| 5 | Decisions 5 and 6: `GraphService` is not in F6 and `calculate_statistics` gets no service | Both hold | `grep -n "^service " proto/architecture/v1/*.proto` names three services; `calculate_statistics` is still a Tauri command at `apps/desktop/src-tauri/src/commands/mod.rs:184` | Confirmed, no action |
-| 6 | Decision 1: "business IPC is retired in F9", and decision 6: `calculate_statistics` "stays a Tauri command until F9, then is deleted" | Still before F9: thirteen commands remain registered | `grep -c "#\[tauri::command\]" apps/desktop/src-tauri/src/commands/mod.rs` → 13; `generate_handler!` at `apps/desktop/src-tauri/src/lib.rs:69` | Scheduled, not contradicted: F8/F9 are explicitly not authorized by RFC-001 (`docs/rfc/RFC-001-refactor-grpc.md` §1, §13) |
+| 3 | Decision 3: `ConfigService` with four RPCs — `GetGlobalConfig`, `SaveGlobalConfig`, `GetProjectConfig`, `SaveProjectConfig` | Two RPCs, `GetConfig` and `UpdateConfig`, with the scope in the request | `proto/architecture/v1/config.proto:100,104@sha256:7f430c8b87f7c15a` and its header (`:3-9`): `ConfigScope` selects global or project, so a new scope is an enum value, not an RPC | Amendment (F6c): the four operations collapse to two plus a `ConfigTarget`; `WorkspaceService` and `IndexingService` match decision 3 method for method (`workspace.proto:29,38,46`; `indexing.proto:29,34,37,44,50,56`) |
+| 4 | Decision 4: `WatchIndexingSession` is **server streaming only** | Server streaming only | `proto/architecture/v1/indexing.proto:56@sha256:aa17599c94fda663` `returns (stream IndexingEvent)`; no client-streaming or bidirectional RPC exists anywhere in `proto/` | Confirmed, no action |
+| 5 | Decisions 5 and 6: `GraphService` is not in F6 and `calculate_statistics` gets no service | Both hold | `grep -n "^service " proto/architecture/v1/*.proto` names three services; `calculate_statistics` is still a Tauri command at `apps/desktop/src-tauri/src/commands/mod.rs:184@sha256:e24746a41c60c6f1` | Confirmed, no action |
+| 6 | Decision 1: "business IPC is retired in F9", and decision 6: `calculate_statistics` "stays a Tauri command until F9, then is deleted" | Still before F9: thirteen commands remain registered | `grep -c "#\[tauri::command\]" apps/desktop/src-tauri/src/commands/mod.rs` → 13; `generate_handler!` at `apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5` | Scheduled, not contradicted: F8/F9 are explicitly not authorized by RFC-001 (`docs/rfc/RFC-001-refactor-grpc.md` §1, §13) |
 | 7 | Decision 8 and the spike note: "No crate version is chosen in this ADR" and "`src-tauri/Cargo.toml` still declares no transport dependency" | The versions are chosen and pinned in the workspace manifest, and the host depends on the transport | Root `Cargo.toml` `[workspace.dependencies]`: `tonic = "0.14.9"`, `tonic-prost = "0.14.9"`, `tonic-web = "0.14.9"`, `prost = "0.14.6"`; `apps/desktop/src-tauri/Cargo.toml` names `architecture-transport-grpc` | Amendment: F5 made the choice and the pin lives in the manifest, so this ADR still records no version — as decision 8 requires. The "still declares no transport dependency" sentence described the F0.2 baseline and is now false |
 
 ## Alternatives considered

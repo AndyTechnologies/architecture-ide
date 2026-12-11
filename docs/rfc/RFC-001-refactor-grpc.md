@@ -19,7 +19,7 @@ and states that anything beyond the implemented scope needs its own authorizatio
 | Code volume, audit baseline `33bb4eb` | 8 842 Rust lines, 119 real `#[test]` (120 textual `#[test]` occurrences, one inside a string literal at `walker_tests.rs:24`) |
 | Code volume, pre-Phase-1 `main` `131bb81` (historical) | 3 295 Rust lines, 17 `#[test]` |
 | Measurement identity | Rust content is byte-identical between old branch tip `59be556` and `33bb4eb`; `git diff 59be556..33bb4eb` touches only `.engram/*`, `README.md` and `docs/ENGRAM.md` |
-| Code volume, frontend at the audit | exactly one `invoke` (`src/lib/tauri/commands.ts:31-34`), zero `listen` |
+| Code volume, frontend at the audit | exactly one `invoke` (`src/lib/tauri/commands.ts:31-34@sha256:b9a0d74977d791ba`), zero `listen` |
 | Code volume, accepted implementation | 27 267 Rust lines under `crates/` and `apps/desktop/src-tauri/src` (`wc -l`, revision 3); 352 `#[test]`/`#[tokio::test]` attributes by grep, which is a source count and not a runner total — the runner totals per slice are in the task log (§13) |
 | Decision owner | architecture-ide maintainers; the owner accepted this document on 2026-12-07 (§13.5) |
 | Related documents | `docs/rfc/f0.2/*` (ten documents: the eight F0.2 studies, the CodeGraph spike and the F7 host bootstrap contract), ADR-030 … ADR-034 (the five F0.2 ADR files), `proto/README.md`, `odd/tasks/refactor-grpc-and-layering.md` |
@@ -116,7 +116,7 @@ added after this table was written.
 | transport | **Does not exist.** Business operations are reachable only as 13 Tauri commands; `generate_handler!` registers all 13. | `commands/mod.rs`, `lib.rs:31` |
 | desktop host | `lib.rs` installs `AppState` with `.manage()` and registers the handler list. Capabilities: windows `[main]`, permissions `core:default`. | `lib.rs`, `src-tauri/capabilities/*.json` |
 | error | One `AppError` enum mixing IPC concerns with `io` and RON, plus `AppErrorIpc` for serialisation. | `error.rs:1-2, 21, 23, 83-84` |
-| frontend | One typed wrapper around one `invoke`; no streaming consumer at all. | `src/lib/tauri/commands.ts:31-34` |
+| frontend | One typed wrapper around one `invoke`; no streaming consumer at all. | `src/lib/tauri/commands.ts:31-34@sha256:b9a0d74977d791ba` |
 
 ## 4. Findings
 
@@ -128,7 +128,7 @@ content of current `main` `33bb4eb`, byte-identical to the old branch tip
 
 | ID | Severity | Finding | Evidence | Status at revision 3 |
 | --- | --- | --- | --- | --- |
-| H1 | High | Application hard-wires infrastructure at eight call sites, so "application over contracts" is not true today and cannot be tested against a second backend. | `application/mod.rs:28, 40, 44, 68, 69, 245, 259, 263` | **Resolved** in F4 (log entry L27): the crate declares domain alone (`crates/architecture-application/Cargo.toml:7-12`) and holds `Arc<dyn Trait>` ports (`application.rs:28-39`). |
+| H1 | High | Application hard-wires infrastructure at eight call sites, so "application over contracts" is not true today and cannot be tested against a second backend. | `application/mod.rs:28, 40, 44, 68, 69, 245, 259, 263` | **Resolved** in F4 (log entry L27): the crate declares domain alone (`crates/architecture-application/Cargo.toml:7-12@sha256:1f54876fa9591876`) and holds `Arc<dyn Trait>` ports (`application.rs:28-39`). |
 | H2 | High | Infrastructure imports Tauri, so the core depends on the desktop shell. | `infrastructure/mod.rs:1753, 1772`; `commands/mod.rs:8` | **Resolved** in slice 1.5 (log entry L21): no Tauri type exists under `crates/`, and the only mention in the transport is an allowlist string (`server/settings.rs:332`). |
 | H3 | Critical | One 2 116-line infrastructure file with eight `use super::*` glob imports; modules cannot be compiled or reviewed in isolation. | `infrastructure/mod.rs:20, 60, 198, 217, 324, 408, 863, 1824` | **Resolved** in slice 1.4 (log entry L19): nine module files plus `error.rs`, explicit imports, no module-level glob. |
 | H4 | High | 22 lock unwraps: 17 in infrastructure (1379, 1398, 1406, 1413, 1420, 1436, 1437, 1443, 1453, 1463, 1479, 1493, 1682, 1699, 1715, 1778, 1792) and 5 in application (77, 99, 107, 113, 122). Poisoning panics with `panic = "abort"`. | as listed | **Open**, with new numbers: 20 production lock unwraps (12 in `indexing_coordinator.rs`, 6 in `session_bus.rs`, 2 in `application.rs`) plus 27 in the application test fake. D5 was not executed; F11 still owns it. |
@@ -136,15 +136,15 @@ content of current `main` `33bb4eb`, byte-identical to the old branch tip
 | H6 | Medium | A dead Tauri-typed `SessionManager` (field 1753, parameter 1772) plus a `std::thread::spawn` at 1787 survives only because tests inspect it. | `infrastructure/mod.rs:1750-1795` | **Resolved** in slice 1.5 (log entry L21): item, test and module deleted; `grep -rn SessionManager --include=*.rs` is empty. |
 | H7 | Medium | Four `pub(crate)` functions exist for sibling tests reached through `super::super`, so visibility was widened for testability rather than designed. | `infrastructure/mod.rs:1214, 1251, 1300, 1676`; `indexing_coordinator_tests.rs:770, 791, 845` | **Resolved as designed**: the four are still `pub(crate)` (`indexing_coordinator.rs:111, 148, 208, 652`) and their callers are in the same crate, so nothing was widened. |
 | H8 | High | No transport crate and no in-process service boundary: every business operation is bound to Tauri's IPC, so no non-Tauri consumer can exist and no end-to-end transport test is possible. | 13 commands in `commands/mod.rs`, `lib.rs:31` | **Resolved** in F5/F6: `crates/architecture-transport-grpc` serves three services on a real listener. The 13 commands stay as the deprecated channel until F9 (D11; `commands/mod.rs` still has 13 `#[tauri::command]`). |
-| H9 | Medium | The frontend has no streaming consumer (`0` `listen`) while the backend declares Tauri channel fields, so progress reporting is unexercised end to end. | `commands.ts:31-34`; `infrastructure/mod.rs:1753` | **Open**: the frontend still has one `invoke` (`src/lib/tauri/commands.ts:29`) and no gRPC consumer; the generated client exists (`src/lib/grpc/generated/`) but nothing calls it. F8 owns this. |
-| H10 | Medium | One error enum carries `io` and RON into the IPC boundary; there is no per-layer error type and no sanitisation point. | `error.rs:1-2, 21, 23, 83-84` | **Partly resolved**: the application has its own type (`crates/architecture-application/src/error.rs:24`) and the transport has one conversion point that never formats an adapter message (`error_mapping.rs`). The 13 commands still return infrastructure's `AppErrorIpc` until F9. |
+| H9 | Medium | The frontend has no streaming consumer (`0` `listen`) while the backend declares Tauri channel fields, so progress reporting is unexercised end to end. | `commands.ts:31-34`; `infrastructure/mod.rs:1753` | **Open**: the frontend still has one `invoke` (`src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635`) and no gRPC consumer; the generated client exists (`src/lib/grpc/generated/`) but nothing calls it. F8 owns this. |
+| H10 | Medium | One error enum carries `io` and RON into the IPC boundary; there is no per-layer error type and no sanitisation point. | `error.rs:1-2, 21, 23, 83-84` | **Partly resolved**: the application has its own type (`crates/architecture-application/src/error.rs:24@sha256:acb6e64739fecf8d`) and the transport has one conversion point that never formats an adapter message (`error_mapping.rs`). The 13 commands still return infrastructure's `AppErrorIpc` until F9. |
 | H11 | High | `graph_service` is a stub: three functions that return "not implemented yet", with no consumer and no behaviour to migrate. | `application/mod.rs:179-207`, errors at 190 and 201 | **Open** by design: the stubs are still there (`application.rs:210, 221`) because `GraphService` is deferred beyond F6 (RFC-002 owns the projection shape). |
 | H12 | Medium | `ArchitectureGraph` is the only graph representation and is materialised for every read; nothing can operate on a graph without building the value object. | `graph.rs:11-29`, rebuild at 198 | **Partly resolved**: both repositories mutate and read through domain identifiers, and `snapshot` (`graph_repository.rs:331`) is the only method that materialises the value object. |
 | H13 | Medium | Single crate, no root `Cargo.toml`, no `crates/`, no `rust-toolchain.toml`: the desktop dependency set is compiled for every test, and no dependency direction can be enforced. | repository root; `src-tauri/Cargo.toml` | **Resolved** in F1: root manifest with six crates plus the host, `rust-toolchain.toml` pinned. |
 | H14 | Low | **RESOLVED.** Dead dependencies (`walkdir`, `num_cpus`, `once_cell`) were pruned in Phase 1; every remaining dependency in `src-tauri/Cargo.toml` has at least one use site. | `src-tauri/Cargo.toml` | **Resolved**, and re-applied to the host manifest in slice 1.7 (log entry L23). |
 | H15 | Medium | No CI: no workflow file exists, so no gate in this RFC is enforced automatically. | repository root | **Open**: `.github/` holds CODEOWNERS, an issue template and a pull-request template, and no workflow. Every gate in this document was run by hand. |
 | H16 | Low | 11 fixture trees under `tests/fixtures/` (from commit `3917004`) have no Rust consumer. | `tests/fixtures/` | **Open**: no Rust test names that directory, including the equivalence suite (`tests/petgraph_equivalence.rs` builds its corpus in code). |
-| H17 | Low | CSP `connect-src` covers only `ipc:` and `http://ipc.localhost`; a loopback transport would be blocked by the WebView. `csp` and `devCsp` are separate objects. | `tauri.conf.json:21-30`, `31-41` | **Resolved** in F7: both strings carry `http://127.0.0.1:*` (`apps/desktop/src-tauri/tauri.conf.json:25` and `:35`). |
+| H17 | Low | CSP `connect-src` covers only `ipc:` and `http://ipc.localhost`; a loopback transport would be blocked by the WebView. `csp` and `devCsp` are separate objects. | `tauri.conf.json:21-30`, `31-41` | **Resolved** in F7: both strings carry `http://127.0.0.1:*` (`apps/desktop/src-tauri/tauri.conf.json:25@sha256:090215ea3932f9a9` and `:35`). |
 | H18 | Medium | `panic = "abort"` in the release profile plus 22 unwrap sites means a poisoned lock terminates the process; any panic-recovery policy is deferred. | `src-tauri/Cargo.toml`; H4 | **Open**: `panic = "abort"` is in the root release profile (`Cargo.toml:79`) and H4's unwraps remain. |
 | H19 | Low | The only trait in the crate is `ManifestAdapter`; there is no graph repository contract, so storage choice is not polymorphic. | `domain/project/mod.rs:242` | **Resolved** in F2/F4: `ArchitectureGraphRepository` (`graph_repository.rs:226`) with two backends, and four application ports (`ports.rs:78, 177, 207, 229`). |
 | H20 | Medium | Tests live in sibling modules welded to private internals (test modules at 2109–2116) and no suite runs one contract against two backends. | `infrastructure/mod.rs:2109-2116` | **Resolved**: `graph/contract_suite.rs` (18 functions) is invoked by both repositories, 18 times each (`legacy_repository.rs`, `petgraph_repository.rs`), and `tests/petgraph_equivalence.rs` compares them directly. The test modules are still siblings declared at the crate root — that shape was kept. |
@@ -302,13 +302,13 @@ splitting it) is F10-or-later work and is not authorized here.
 **Amended 2026-12-10: the paragraph above measured 2026-12-07 and stopped describing
 the tree on 2026-12-08, when DR-002 was executed in issue #37 (commit `164678f`, log
 entry L37).** The closure was recorded where the placement was decided, not here: the
-banner of `docs/bible/DOMAIN_MODEL.md:12-18` states it — "§11 also describes
+banner of `docs/bible/DOMAIN_MODEL.md:12-18@sha256:8ba20035289ee1ad` states it — "§11 also describes
 `ManifestAdapter` as a domain trait; DR-002 moved it out of the domain on 2026-12-08"
-— and the ADR-030 row of `docs/bible/DECISIONS.md:36` and
-`docs/rfc/RFC-002-canonical-ir.md:746` carry the same date. What `2c3e1f2` shows: the
+— and the ADR-030 row of `docs/bible/DECISIONS.md:36@sha256:89442cc6e2a30e4d` and
+`docs/rfc/RFC-002-canonical-ir.md:746@sha256:1960270c28b4b5b7` carry the same date. What `2c3e1f2` shows: the
 port is `architecture_application::ports::ManifestAdapter`
-(`crates/architecture-application/src/ports.rs:228`), the registry is
-`crates/architecture-infrastructure/src/manifest.rs:436`, the four adapters implement
+(`crates/architecture-application/src/ports.rs:228@sha256:b72b157833b05f75`), the registry is
+`crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, the four adapters implement
 the trait at `:28`, `:171`, `:288` and `:372`, and `grep -rn
 'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/` returns nothing.
 The paragraph's own citations are dead pointers and stay as the record of that
@@ -405,7 +405,7 @@ transport still never sees domain metadata directly.
 **Amended 2026-12-07 (F6a, log entry L32): the transport's forbidden list loses
 `domain`.** The `architecture-transport-grpc` row above originally listed
 "application, models" and forbade domain. The delivered crate depends on domain
-(`crates/architecture-transport-grpc/Cargo.toml:17`) because application's public
+(`crates/architecture-transport-grpc/Cargo.toml:17@sha256:404ee980785d9963`) because application's public
 surface is domain typed — `workspace_service::open_workspace` returns
 `architecture_domain::Workspace` and takes a `PathBuf`, `close_workspace` takes a
 `&WorkspaceId` — so a proto request cannot become a use-case argument without naming
@@ -432,7 +432,7 @@ The `cargo tree` comments in this block are the gate as it must read today. The
 manifest evidence behind the corrected rows, read for this revision, is:
 `crates/architecture-application/Cargo.toml` declares domain alone;
 `crates/architecture-infrastructure/Cargo.toml` declares application, domain and ir;
-`crates/architecture-transport-grpc/Cargo.toml:17` declares domain beside application
+`crates/architecture-transport-grpc/Cargo.toml:17@sha256:404ee980785d9963` declares domain beside application
 and models; `apps/desktop/src-tauri/Cargo.toml` declares five path dependencies. The
 edge from transport to `architecture-models` is declared and has no code consumer: the
 only occurrence of `architecture_models` in that crate is a doc comment
@@ -454,13 +454,13 @@ removal, not on a dependency line; the edge the sentence was reading is the
 `architecture-domain` declaration at `:20`. The closing sentence is false in both
 halves today — the edge is not declared, and every remaining occurrence of the name
 in the crate is prose that says the crate does not depend on it: the manifest
-comment, `crates/architecture-transport-grpc/src/lib.rs:11,13`,
-`crates/architecture-transport-grpc/src/conversion/mod.rs:16`, and
-`crates/architecture-transport-grpc/src/conversion/indexing.rs:239` (the doc comment
+comment, `crates/architecture-transport-grpc/src/lib.rs:11,13@sha256:6c285c1b23d249ed`,
+`crates/architecture-transport-grpc/src/conversion/mod.rs:16@sha256:c4bba150d3f661ce`, and
+`crates/architecture-transport-grpc/src/conversion/indexing.rs:239@sha256:4e12d98a1d452e6d` (the doc comment
 the paragraph above cites as `:238`; it moved down one line with its wording). What
 the paragraph states about the other four manifests still holds, re-read for this
 note: application declares domain alone, infrastructure declares application, domain
-and ir at `crates/architecture-infrastructure/Cargo.toml:17-19`, and the desktop host
+and ir at `crates/architecture-infrastructure/Cargo.toml:17-19@sha256:f77f9c21d5f2fac9`, and the desktop host
 declares five path dependencies. The live statement of the transport's edge set is
 the `architecture-transport-grpc` row of §6.2 above, which carries its own
 2026-12-09 clause; this paragraph is kept as the record of what the 2026-12-07
@@ -469,7 +469,7 @@ measurement read.
 ### 6.3 Graph contract
 
 `ArchitectureGraphRepository: Send + Sync`
-(`crates/architecture-domain/src/architecture/graph_repository.rs:226`) with
+(`crates/architecture-domain/src/architecture/graph_repository.rs:226@sha256:6f77ea6e6f965c25`) with
 lifecycle `create(ws)`, `open(handle)`, `drop_graph(handle)`, `list(ws)` returning an
 opaque `GraphHandle`; mutation by domain ID `upsert_node`, `remove_node` (returning
 the removed `EdgeId`s), `insert_edge`, `remove_edge`; owned-value reads `node`,
@@ -558,7 +558,7 @@ Revision 2 named a target but no code. Three of the things the implementation ad
 were not in it at all, and one of its port lists was not the one built.
 
 **`GlobalConfig` is a domain value.** The per-user configuration moved from
-`architecture-infrastructure` into `crates/architecture-domain/src/workspace/mod.rs:91`,
+`architecture-infrastructure` into `crates/architecture-domain/src/workspace/mod.rs:91@sha256:4fd661f071ca3d3d`,
 beside `IgnoreConfig`, and is re-exported from the crate root. Four fields, unchanged:
 `max_file_size: usize`, `default_worker_threads: usize`,
 `enable_incremental_parsing: bool`, `cache_directory: Option<PathBuf>`. `Default` is
@@ -568,7 +568,7 @@ pinned by a domain test (`workspace/mod.rs:220`). The move cost the crate nothin
 type carries `serde` derives and nothing else, so domain purity (DR-004) held.
 
 **The default configuration hash is pinned as a literal.** `hash_global_config`
-(`crates/architecture-infrastructure/src/config.rs:140`) hashes the canonical RON
+(`crates/architecture-infrastructure/src/config.rs:140@sha256:e26238aa057cbe70`) hashes the canonical RON
 encoding, and the digest of the default configuration —
 `2e6911b24385271e9bbff954c9c877344d149f98599e67e8dbcd80f60808899f` — is a literal in a
 test (`config.rs:206`), captured from the pre-move implementation before the type
@@ -583,7 +583,7 @@ which is what keeps `blake3` and `ron` out of the domain.
 `ProjectConfigStore` with `load`/`save`, and carries the domain value whole because
 nothing in it is the adapter's to preserve. Two callers, both real:
 `config_service::get_global_config` and `save_global_config`
-(`crates/architecture-application/src/application.rs:246, 251`). The adapter
+(`crates/architecture-application/src/application.rs:246, 251@sha256:120888d406f6f9c2`). The adapter
 (`config.rs:58`) re-exports the domain type rather than defining a second one, has a
 real `platform()` constructor (`:64`) and an `at(path)` one for tests (`:75`), and — the
 behaviour that changed — **a platform that reports no configuration directory answers
@@ -627,11 +627,11 @@ slice was authorized to create one.
 supersession, and the supersession is the half that holds.** It measured 2026-12-07
 and stopped describing the tree on 2026-12-08, when DR-002 was executed in issue #37
 (commit `164678f`, log entry L37), which the banner of
-`docs/bible/DOMAIN_MODEL.md:12-18` and the ADR-030 row of
-`docs/bible/DECISIONS.md:36` record. At `2c3e1f2` a manifest port in
+`docs/bible/DOMAIN_MODEL.md:12-18@sha256:8ba20035289ee1ad` and the ADR-030 row of
+`docs/bible/DECISIONS.md:36@sha256:89442cc6e2a30e4d` record. At `2c3e1f2` a manifest port in
 `architecture-application` **does** exist
-(`crates/architecture-application/src/ports.rs:228`), the registry is
-`crates/architecture-infrastructure/src/manifest.rs:436`, and the two citations above
+(`crates/architecture-application/src/ports.rs:228@sha256:b72b157833b05f75`), the registry is
+`crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, and the two citations above
 name lines that are gone: `crates/architecture-domain/src/project/mod.rs` is 237
 lines. Domain does still keep the values the adapters return — `Project` (`:75`),
 `Package` (`:151`) and `PackageDependency` (`:214`) in that same file — which is what
@@ -664,7 +664,7 @@ place where the message and numbering rules live.
 `PageRequest`/`PageResponse` in `common.proto` and a fifth file, `graph.proto`. Neither
 `PageRequest` nor `PageResponse` exists, and no operation paginates: `ListWorkspaces`
 documents the omission as deliberate — "a `PageRequest`/`PageResponse` pair is added, not
-pre-declared, when a list operation needs one" (`proto/architecture/v1/workspace.proto:44-45`)
+pre-declared, when a list operation needs one" (`proto/architecture/v1/workspace.proto:44-45@sha256:67e1b69ae81914f1`)
 — and S12 forbids an abstraction without a consumer. `graph.proto` does not exist either:
 `GraphService` is deferred beyond F6, the application graph service is a stub, and
 RFC-002 owns the projection shape. `proto/README.md` ("Why `graph.proto` is absent") states
@@ -690,7 +690,7 @@ the reason where a reader of the directory will find it.
 **Corrected 2026-12-07: `ConfigService` is two RPCs, not four.** Revision 2 listed
 `GetGlobalConfig`, `SaveGlobalConfig`, `GetProjectConfig` and `SaveProjectConfig`. The
 delivered service has `GetConfig` and `UpdateConfig`
-(`proto/architecture/v1/config.proto:100, 104`), each taking a `ConfigTarget` whose
+(`proto/architecture/v1/config.proto:100, 104@sha256:7f430c8b87f7c15a`), each taking a `ConfigTarget` whose
 `ConfigScope` selects the global configuration or a project one (`config.proto:21-29`),
 because two operations times two scopes is one distinction, not four operations. Adding
 a scope is a new enum value, not a new RPC. The dispatch is decided in the conversion
@@ -768,7 +768,7 @@ mapped "unknown workspace/session/handle" wholesale to `NOT_FOUND`. That is true
 identifier answers **`INTERNAL`** with `error-code: internal` and the constant message
 `internal error`. It is deliberate. The application's cancel forwards the coordinator's
 failure through the port as a `PortError`
-(`crates/architecture-infrastructure/src/indexing_coordinator.rs:353-359` →
+(`crates/architecture-infrastructure/src/indexing_coordinator.rs:353-359@sha256:482052fac61e0a18` →
 `ApplicationError::Port`), and the transport may not parse an adapter message to recover
 a `NOT_FOUND`. The alternative — pre-checking that the session exists and then
 cancelling — would introduce a read-then-cancel race in which a session removed between
@@ -1009,7 +1009,7 @@ load, so the script never runs on that URL either.
 ### 9.5 CSP
 
 Both strings carry the port wildcard: `csp` and `devCsp` each gained
-`http://127.0.0.1:*` (`apps/desktop/src-tauri/tauri.conf.json:25` and `:35`), and nothing
+`http://127.0.0.1:*` (`apps/desktop/src-tauri/tauri.conf.json:25@sha256:090215ea3932f9a9` and `:35`), and nothing
 else moved — no `unsafe-eval`, no `default-src` widening. The consequence is stated in
 the contract rather than hidden: the app's own page may now *attempt* a connection to any
 loopback listener, and what stops an actual conversation is the token plus the explicit
@@ -1069,7 +1069,7 @@ first layer: the TypeScript messages and gRPC-Web service definitions generated 
 same four `.proto` files into `src/lib/grpc/generated/` (F5b, log entry L31) and the test
 that pins them. No client, no connection state machine, no stream consumer and no
 bootstrap reader was written, and the frontend still has exactly one `invoke`
-(`src/lib/tauri/commands.ts:29`). F8 owns this section, and F8 is not authorized by this
+(`src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635`). F8 owns this section, and F8 is not authorized by this
 document.
 
 ## 11. Phase plan and gates

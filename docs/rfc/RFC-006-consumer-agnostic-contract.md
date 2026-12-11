@@ -59,8 +59,8 @@ it, while a projection is a derived view whose shape RFC-005 owns. Publishing on
 would make every new frontend depend on RFC-005 before RFC-005 exists.
 
 `D-CA-3` corrects one premise of the brief this document was written from: **today neither service
-is published.** `graph.proto` does not exist (`proto/README.md:19-20, 54-58`), the generated module
-compiles the other four files only (`crates/architecture-transport-grpc/src/generated.rs:3-5`), and
+is published.** `graph.proto` does not exist (`proto/README.md:19-20, 54-58@sha256:f29e9661bf0fad9f`), the generated module
+compiles the other four files only (`crates/architecture-transport-grpc/src/generated.rs:3-5@sha256:25600e9e25b423cc`), and
 the raw-graph use case is a stub (§2). The decision is unchanged — two services, two approvals — but
 the starting point is "nothing is published", not "the raw graph is published".
 
@@ -94,16 +94,16 @@ rather than a split of the same shape.
 The contract was written when the only client was the desktop app. Each file was derived from an
 IPC command the app happened to have, and `proto/README.md` says so in its own words: "Every RPC
 below maps one to one to an operation that exists today; nothing was invented for the contract"
-(`proto/README.md:24-25`). That was the right rule for migrating one client. It is the wrong rule
+(`proto/README.md:24-25@sha256:2e4150e63096afc6`). That was the right rule for migrating one client. It is the wrong rule
 for a product whose definition is *the engine*, with the UI as one interchangeable consumer among
 several, because an operation only reaches the wire if the desktop app already had a button for it.
 
 The consequence is verifiable in one sentence. The application layer's graph service returns
 `ApplicationError::InvalidState { message: "not implemented yet" }` from `get_full_graph`
-(`crates/architecture-application/src/application.rs:216-223`) and from `get_graph_projection`
+(`crates/architecture-application/src/application.rs:216-223@sha256:da5043cbb59fe739`) and from `get_graph_projection`
 (`:204-212`), both marked `#[allow(dead_code)]` at `:203` and `:215`, inside a module that is itself
 `#[allow(dead_code)]` (`:198`) — and nothing calls either function: not the transport, not the
-thirteen registered Tauri commands (`apps/desktop/src-tauri/src/lib.rs:69`), not the tests.
+thirteen registered Tauri commands (`apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5`), not the tests.
 
 Three more facts sharpen it, and each corrects a premise worth stating precisely:
 
@@ -113,13 +113,13 @@ Three more facts sharpen it, and each corrects a premise worth stating precisely
    (`external` `:179`, `unresolved` `:199`, `resolved` `:159`) and three ready-made queries on the
    graph — `unresolved_edges` (`graph.rs:123-128`), `ambiguous_edges` (`:131-136`),
    `external_edges` (`:139-144`). But the indexing coordinator never builds a graph: it holds
-   sessions, tokens, a bus and a thread pool (`crates/architecture-infrastructure/src/indexing_coordinator.rs:247,249,255,257`)
+   sessions, tokens, a bus and a thread pool (`crates/architecture-infrastructure/src/indexing_coordinator.rs:247,249,255,257@sha256:b201ecde2121aecc`)
    and mentions no graph at all. The only production-adjacent code that constructs an
-   `ArchitectureEdge` is the shared contract suite (`crates/architecture-infrastructure/src/graph/contract_suite.rs:66`).
+   `ArchitectureEdge` is the shared contract suite (`crates/architecture-infrastructure/src/graph/contract_suite.rs:66@sha256:7402eb1db9f67dea`).
    `architecture-ir` is identity only — two files, `identity.rs` and `lib.rs`, 808 lines, no fact
    extraction (`crates/architecture-ir/src/`). So the honest statement is *vocabulary and queries
    exist, unreachably*, not *the domain computes them today*; the producer is Phase 2/3 work
-   (`docs/bible/ROADMAP.md:97, 117`).
+   (`docs/bible/ROADMAP.md:97, 117@sha256:19e6c65d7d9cea1f`).
 2. **A third stub lies and no one noticed.** `get_warnings` does not fail: it answers
    `Ok(WarningCollection::new())` (`application.rs:227-232`), so a consumer asking for the
    warnings of a workspace would receive an empty set as if the analysis had found nothing. An
@@ -146,11 +146,11 @@ Four consequences bind this document and every later one:
 1. **A capability is justified by a consumer, not by a button.** "The desktop app has no view for
    it" is not a reason to withhold an operation, and "the desktop app has a button" is not a
    reason to publish one. `calculate_statistics` is the existing counter-example: it stays a Tauri
-   command and gets no RPC (RFC-001 `D3`, `proto/README.md:60-67`).
+   command and gets no RPC (RFC-001 `D3`, `proto/README.md:60-67@sha256:3446a4a1bc409a04`).
 2. **The contract carries data, not a UI's projection of it.** A field whose only justification is
    one frontend's layout is a projection field, and projections belong to RFC-005 (`D-CA-3`). This
    is why `Viewpoint`, `AbstractionLevel` and `Projection`
-   (`crates/architecture-domain/src/architecture/node.rs:88, 98, 105`) appear nowhere in the
+   (`crates/architecture-domain/src/architecture/node.rs:88, 98, 105@sha256:d99f5dcdc44c7252`) appear nowhere in the
    operations this document proposes, even though RFC-002 §8.11 keeps them in Domain.
 3. **Neutrality is testable, not rhetorical.** For each proposed operation §4 names the domain type
    that already exists and the message that would carry it. An operation with no existing type
@@ -173,7 +173,7 @@ proposal-level: they fix a shape and a vocabulary, and they are not a `.proto` f
 | `S-1` | the graph | `ArchitectureGraph` (`crates/architecture-domain/src/architecture/graph.rs:11-30`), materialised only by `ArchitectureGraphRepository::snapshot` (`crates/architecture-domain/src/architecture/graph_repository.rs:322-331`); node and edge values: `ArchitectureNode` (`node.rs:246-268`), `ArchitectureEdge` (`edge.rs:111-127`) | `GraphService.GetGraph(GetGraphRequest) → GetGraphResponse` carrying `Graph`, `GraphNode`, `GraphEdge` |
 | `S-2` | symbol queries | `NodeKind::Symbol` (`node.rs:22`) plus `name`/`qualified_name` (`node.rs:251-255`); no index by name exists — `nodes_by_kind` is a linear filter (`graph.rs:98-100`) | `FindSymbolsRequest → FindSymbolsResponse`, `SymbolMatch` |
 | `S-3` | position queries | `SourceLocation`, five zero-based fields (`node.rs:145-156`); nodes carry `source_location` (`node.rs:264`), edges carry it too (`edge.rs:120-121`) | `GetElementsAtPositionRequest → GetElementsAtPositionResponse` |
-| `S-4` | analyzer and config versions | `SourceSnapshot.schema_version`, `.analyzer_version`, `.config_hash`, `.adapter_versions` (`crates/architecture-domain/src/architecture/snapshot.rs:84,86,88,90`); `ArchitectureGraph.analyzer_version`/`.schema_version` (`graph.rs:16-19`) | `AnalysisVersions` inside every response that answers about a revision |
+| `S-4` | analyzer and config versions | `SourceSnapshot.schema_version`, `.analyzer_version`, `.config_hash`, `.adapter_versions` (`crates/architecture-domain/src/architecture/snapshot.rs:84,86,88,90@sha256:34be2023524dbf77`); `ArchitectureGraph.analyzer_version`/`.schema_version` (`graph.rs:16-19`) | `AnalysisVersions` inside every response that answers about a revision |
 | `S-5` | per-file admission decision and skip reason | `SnapshotFileEntry.admitted`, `.classification`, `.skip_reason` (`snapshot.rs:31-35`, struct at `:14-36`); `FileClassification`, nine values (`crates/architecture-domain/src/workspace/mod.rs:11-21`) | `FileDecision` |
 | `S-6` | the graph diff | `GraphDiff` — added/removed node ids, added/removed edge ids, changed node ids (`graph_repository.rs:116-131`), produced by `replace_with` (`:312-317`) | `GraphChanges` |
 
@@ -250,7 +250,7 @@ structural rather than missing data.
 - **What exists.** Every admitted file gets a `SnapshotFileEntry` with `admitted: bool`,
   `classification: FileClassification` (nine values, `workspace/mod.rs:11-21`) and
   `skip_reason: Option<String>` (`snapshot.rs:31-35`). The decision is computed in
-  `snapshot_entry` (`crates/architecture-infrastructure/src/indexing_coordinator.rs:208`).
+  `snapshot_entry` (`crates/architecture-infrastructure/src/indexing_coordinator.rs:208@sha256:f3d1251d99b02829`).
 - **What does not exist.** A *typed* skip reason. `skip_reason` is free text: the classifier's own
   reason when it has one, and otherwise `format!("not analyzed: {:?}", classification)`
   (`indexing_coordinator.rs:228-229`). The same decision is *also* rendered as warnings with
@@ -293,7 +293,7 @@ next reader will cross it:
   stored content with an incoming batch. Answering "what changed since *revision X*" needs both
   revisions to exist at once, so the restrictive clause of §4.4 applies here too: `GraphChanges`
   is publishable when a previous revision is retained, and the retention is Phase 7 work
-  (`docs/bible/ROADMAP.md:195`).
+  (`docs/bible/ROADMAP.md:195@sha256:e3b0c44298fc1c14`).
 
 ## 5. The operation envelope
 
@@ -342,14 +342,14 @@ that refusal is `E-1`'s entry in the taxonomy of §6.
 
 **Today: a revision exists in the domain and no request can name it.** `SnapshotId` is a 32-byte
 BLAKE3 digest over the canonical identity inputs — workspace, sorted per-file entries, config hash,
-analyzer version, sorted adapter versions, schema version (`crates/architecture-ir/src/identity.rs:247`),
+analyzer version, sorted adapter versions, schema version (`crates/architecture-ir/src/identity.rs:247@sha256:1b5bf97379795acd`),
 and `SourceSnapshot::identity_entries` documents the per-entry projection (`snapshot.rs:159`).
 It already reaches the wire — `IndexingSession.snapshot_id` (`indexing.proto:200-202`),
 `SessionSnapshot.snapshot_id` (`:321-323`), `SessionDelta`, `SessionTerminal` — but **only in
 responses**. Nothing lets a request say which state it means.
 
 **Proposed rule.** `Revision` is carried as the 64-character lowercase hexadecimal form of
-`SnapshotId` (`crates/architecture-domain/src/architecture/identifiers.rs:313-315`), and *never* as
+`SnapshotId` (`crates/architecture-domain/src/architecture/identifiers.rs:313-315@sha256:9b619cfec529f8d4`), and *never* as
 the `Display` form (`snap:<first 8 bytes>`, `:326-329`), which is a diagnostic rendering and
 truncates to eight bytes — two different revisions would share a prefix. Requests carry it
 optionally (*"answer from this state, or refuse"*); responses always carry the revision they
@@ -376,7 +376,7 @@ One paragraph, one rule, and it is the whole point: **every operation carries th
 in the same names, and the typed refusal of §6 lives in the same place in every response.** A
 per-operation spelling of "which state" or "which request" is how a contract with twelve
 operations acquires twelve dialects, and a generated client then has to know the difference. The
-existing contract already follows this discipline for emptiness and presence (`proto/README.md:69-75`, `proto/README.md:95-99`);
+existing contract already follows this discipline for emptiness and presence (`proto/README.md:69-75@sha256:d5c59079f140c9ca`, `proto/README.md:95-99@sha256:ca3fef7ddd4fb7cd`);
 the envelope extends it to correlation and state.
 
 ## 6. The error taxonomy
@@ -418,7 +418,7 @@ and it is accepted, because the alternative is what exists today — §6.2.
 
 ### 6.2 Evidence of the current hole
 
-**`ErrorDetail` is defined and never built.** The message exists (`proto/architecture/v1/common.proto:67-70`,
+**`ErrorDetail` is defined and never built.** The message exists (`proto/architecture/v1/common.proto:67-70@sha256:87adc1c7f0b8c435`,
 with its own doc comment at `:57-66`) and appears **zero times** in the Rust crate graph: a search
 for `ErrorDetail` across `crates/` and `apps/` returns no construction site, and
 `crates/architecture-transport-grpc/src/error_mapping.rs` — "the transport's single error
@@ -458,7 +458,7 @@ series:
    application boundary for adapter failure is `PortError`, which is *a message and nothing else*
    (`ports.rs:47`). The two ids are flattened into a `String` before the application layer could
    ever see them.
-2. `ApplicationError::Port { message }` (`crates/architecture-application/src/error.rs:32-34`)
+2. `ApplicationError::Port { message }` (`crates/architecture-application/src/error.rs:32-34@sha256:55fe8938a5fcf754`)
    wraps that text.
 3. `application_status` replaces it with the constant `"internal error"` (`error_mapping.rs:100`).
 
@@ -474,11 +474,11 @@ The repository has **six error enums with 23 variants, plus `PortError` as a sin
 | Family | `file:line` | Variants | Carries structure? |
 | --- | --- | --- | --- |
 | `ApplicationError` | `crates/architecture-application/src/error.rs:24-35` | 3 (`NotFound`, `InvalidState`, `Port`) | no — every variant is a message |
-| `PortError` | `crates/architecture-application/src/ports.rs:47-49` | 1 shape (message) | no, by design |
+| `PortError` | `crates/architecture-application/src/ports.rs:47-49@sha256:ee0506d25e541284` | 1 shape (message) | no, by design |
 | `WatchError` | `crates/architecture-application/src/session_event.rs:251-265` | 2 (`SessionNotFound{session_id}`, `SequenceOutOfRange{requested, last_sequence}`) | yes — an id and two numbers |
 | `GraphRepositoryError` | `crates/architecture-domain/src/architecture/graph_repository.rs:149-177` | 7 | yes — element ids, an index, a missing endpoint |
 | `AppError` | `crates/architecture-infrastructure/src/error.rs:23-40` | 8 (`EmptyInput` … `Walk(String)`) | partly — `NonFiniteValue{idx}`, and `io::Error`/RON payloads |
-| `MetadataError` | `crates/architecture-domain/src/metadata.rs:34-39` | 1 (`NonFiniteFloat`) | no |
+| `MetadataError` | `crates/architecture-domain/src/metadata.rs:34-39@sha256:ff149ed623501b93` | 1 (`NonFiniteFloat`) | no |
 | `IdParseError` | `crates/architecture-domain/src/architecture/identifiers.rs:37-50` | 2 (`InvalidLength{length}`, `InvalidHexDigit{index, byte}`) | yes |
 
 Those 23 variants are funnelled today into **8 of the contract's 11** `ErrorCode` values — the
@@ -524,8 +524,8 @@ contractual property rather than a client-side guess from the code. Two reasons:
 
 1. **A status is too coarse to answer it.** One code covers conditions that pass on a retry and
    conditions that never will: a lagged-subscription close and a message-size rejection both report
-   `RESOURCE_EXHAUSTED` (`crates/architecture-transport-grpc/src/error_mapping.rs:195-201`;
-   `crates/architecture-transport-grpc/src/lib.rs:36-40`), and a poisoned repository lock and an
+   `RESOURCE_EXHAUSTED` (`crates/architecture-transport-grpc/src/error_mapping.rs:195-201@sha256:ba4bcef901c0b879`;
+   `crates/architecture-transport-grpc/src/lib.rs:36-40@sha256:020b208364bd4f74`), and a poisoned repository lock and an
    interrupted run are both `INTERNAL` in any taxonomy that stops at the code. Without a stated
    per-refusal property, every consumer invents its own classification and they will disagree.
 2. **It is what makes `E-1` useful instead of decorative.** The two facts interlock: without
@@ -544,7 +544,7 @@ today.** The evidence:
 
 - **Rust: zero production clients.** The only `ServiceClient` constructions in the repository are
   the transport's own test support — `WorkspaceServiceClient`, `IndexingServiceClient`,
-  `ConfigServiceClient` at `crates/architecture-transport-grpc/tests/support/mod.rs:776-778` — and
+  `ConfigServiceClient` at `crates/architecture-transport-grpc/tests/support/mod.rs:776-778@sha256:240dce0e09c92ee2` — and
   nothing outside `tests/` names a client type
   (`crates/architecture-transport-grpc/src/lib.rs` describes a server crate).
 - **TypeScript: generated, unconsumed.** Message and service-definition modules exist under
@@ -552,15 +552,15 @@ today.** The evidence:
   `workspace.ts`; no `graph.ts`), and **no module outside that directory imports them** except the
   round-trip test `src/lib/grpc/generated.test.ts`.
 - **The desktop app still uses Tauri IPC for business operations.** Thirteen commands are
-  registered at `apps/desktop/src-tauri/src/lib.rs:69`, and the frontend's single `invoke` call
-  site is `calculate_statistics` (`src/lib/tauri/commands.ts:29`) — which RFC-001 `D3` says will be
+  registered at `apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5`, and the frontend's single `invoke` call
+  site is `calculate_statistics` (`src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635`) — which RFC-001 `D3` says will be
   deleted rather than published. The server exists and the host starts it (`apps/desktop/src-tauri/src/bootstrap.rs`),
   but no application code connects to it.
 
 The asymmetry is the argument: regenerate four message files and one service-definition file
 nothing imports (cost: a build), versus regenerate and re-test a wired client, its error handling
 and its streaming reconnection logic (cost: a migration). The window closes the moment the first
-frontend is wired to the transport, which is Phase 5 work (`docs/bible/ROADMAP.md:156`).
+frontend is wired to the transport, which is Phase 5 work (`docs/bible/ROADMAP.md:156@sha256:0e5fe0a066a1407e`).
 
 This paragraph is also the answer to "why not later, with the projection service". A projection
 service designed together with a typed-refusal migration would put two breaking changes in one
@@ -608,7 +608,7 @@ wrong.
 
 **What is true today.** A snapshot's identity is a BLAKE3 digest over: the workspace, the sorted
 per-source entries, the config hash, the analyzer version, the sorted adapter versions and the
-schema version (`crates/architecture-ir/src/identity.rs:247`). Each per-source entry is **four
+schema version (`crates/architecture-ir/src/identity.rs:247@sha256:1b5bf97379795acd`). Each per-source entry is **four
 canonical fields** — `path`, `content_hash`, `classification` discriminant, `admitted`
 (`identity.rs:195-221`, whose own doc comment calls them "its four identity fields"; projected from
 the domain by `snapshot.rs:159`). The path is hashed as bytes (`identity.rs:259`), and entries
@@ -723,12 +723,12 @@ the code is what a reviewer will read.
   (`application.rs:28-39`) and no snapshot store; the coordinator keeps the snapshot only for the
   duration of a run and then keeps `snapshot.id` (`indexing_coordinator.rs:641`); the graph
   repository is **in memory** — both backends are a `RwLock<BTreeMap<GraphHandle, GraphSlot>>`
-  (`crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`,
+  (`crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60@sha256:7d127718ec1b81d6`,
   legacy is the same shape); and the persistence adapter is scaffolding whose four methods all
   return `AppError::Internal { message: "not implemented - Phase 7" }`
-  (`crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57`).
+  (`crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57@sha256:3d6a389adba47938`).
 - **So the blocker is retention, and the owner is Phase 7.** "Persistence and incremental indexing"
-  (`docs/bible/ROADMAP.md:195`) is exactly the work that turns the existing `verify` into a
+  (`docs/bible/ROADMAP.md:195@sha256:e3b0c44298fc1c14`) is exactly the work that turns the existing `verify` into a
   service operation: with a persisted previous result, `VerifySnapshot` answers with
   `SnapshotVerification` instead of re-deriving, and the same retention is what turns re-indexing
   into **incremental re-indexing** and makes a CI run able to **reuse an earlier analysis** instead
@@ -754,7 +754,7 @@ messages of §4.1-§4.3; regenerate Rust and TypeScript and commit both.
 - *Risk:* the enum sets become frozen wire vocabulary. `ResolutionStatus` (5) and `NodeKind` (8) are
   stable today; `EdgeKind` grows from 6 to 13 under RFC-002 `G-01`, so the slice must either land
   after that extension or publish 6 values and accept an additive 7 later — the numbering policy
-  makes the second option safe (`proto/README.md:103-106`).
+  makes the second option safe (`proto/README.md:103-106@sha256:e431dc3ad5167c4e`).
 - *Why first:* it is the only slice whose content is already computed, it needs no identity work,
   and it makes the rest of this document reviewable against a real message.
 
@@ -789,7 +789,7 @@ applied to **every** existing operation and to `SL-1`'s. This is the breaking sl
 
 Each slice's gate is its own: `SL-1` and `SL-2` are verifiable by the generated-code diff plus a
 round-trip test per new message in the existing style
-(`crates/architecture-transport-grpc/src/generated.rs:31`, `src/lib/grpc/generated.test.ts`);
+(`crates/architecture-transport-grpc/src/generated.rs:31@sha256:07ed004abf9da35c`, `src/lib/grpc/generated.test.ts`);
 `SL-3` is verifiable by "a files-only workspace's revision did not move" plus "the same text from two
 clients yields one revision"; `SL-4` is verifiable only once RFC-005 defines what a client is
 holding.
@@ -859,7 +859,7 @@ ErrorDetail                    // grows from common.proto:67-70 (`ErrorCode code
    therefore stable **by convention and by test, not by the compiler**. The precedent is in this
    repository and is named for the same reason: `EdgeKind::canonical_token()` returns a string
    frozen by `test_edge_kind_canonical_tokens` and `test_edge_kind_canonical_tokens_are_distinct`
-   (`crates/architecture-domain/src/architecture/edge.rs:37`, `:238-262`), and
+   (`crates/architecture-domain/src/architecture/edge.rs:37@sha256:4904a7fb145531bd`, `:238-262`), and
    `NodeKind::canonical_token()` does the same (`node.rs:25-42`, tests at `:330-345`). In both cases
    the wire meaning is a token fixed by a test, because the compiler cannot freeze a vocabulary and
    a variant rename must not move an identity.
@@ -895,7 +895,7 @@ the owner §7.3 routed the question to.
 1. **The snapshot identity covers the full manifest, and the manifest is a determinism invariant of
    this project.** The digest is taken over the workspace, the sorted per-source entries, the config
    hash, the analyzer version, the sorted adapter versions and the schema version
-   (`crates/architecture-ir/src/identity.rs:247`, inputs at `:250-253`). Dropping the workspace
+   (`crates/architecture-ir/src/identity.rs:247@sha256:1b5bf97379795acd`, inputs at `:250-253`). Dropping the workspace
    from those inputs would mean dropping one input that makes a revision a statement about an
    *analysis* (§7.2's "what must stay unchanged").
 2. **The same text in two workspaces resolves against different manifests, and therefore produces
@@ -1079,9 +1079,9 @@ and it reports a refusal as a success with no data. The mitigation is timing, no
 document's position is that it must happen before Phase 5 wires one.
 
 **C-2 — Generated code must be regenerated and committed, and a stale artifact is a silent bug.**
-`crates/architecture-transport-grpc/src/generated.rs:3-10` compiles the four files at build time into
+`crates/architecture-transport-grpc/src/generated.rs:3-10@sha256:c1ddd1437bf09cd8` compiles the four files at build time into
 `OUT_DIR`, and the TypeScript side is generated into `src/lib/grpc/generated/` by `bun run proto:gen`
-(`proto/README.md:6-8, 178-182`). A `.proto` change therefore arrives as two diffs — Rust rebuilds
+(`proto/README.md:6-8, 178-182@sha256:e65de00ac38ae3d0`). A `.proto` change therefore arrives as two diffs — Rust rebuilds
 implicitly, TypeScript does not — so a slice that forgets the TypeScript regeneration passes its
 Rust tests and ships a contract the frontend cannot see. Every slice above states "regenerate and
 commit both" for this reason.
@@ -1091,7 +1091,7 @@ symbol and position queries, versions, file decisions and the diff all describe 
 *models* and nothing *produces*: no analyzer exists (`crates/architecture-ir/src/` is identity only),
 and the indexing coordinator does not build a graph (§2). A consumer built against `SL-1` will
 receive an empty graph, correctly and for a long time, because Phase 2 and Phase 3 are what populate
-it (`docs/bible/ROADMAP.md:97, 117`). This is a real risk of the proposal and the honest mitigation
+it (`docs/bible/ROADMAP.md:97, 117@sha256:19e6c65d7d9cea1f`). This is a real risk of the proposal and the honest mitigation
 is a stated one: the contract is published because its *shape* is decidable now, while the engine
 that fills it is scheduled work — the same way the four published files already describe sessions
 and configuration that the application layer implements below them. A
@@ -1128,11 +1128,11 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 
 | Claim | Evidence |
 | --- | --- |
-| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:214-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs:69`; no other caller |
+| `get_full_graph` is a stub, `#[allow(dead_code)]`, uncalled | `crates/architecture-application/src/application.rs:214-223`; 13 Tauri commands at `apps/desktop/src-tauri/src/lib.rs:69@sha256:4474149b4fc67cb5`; no other caller |
 | `get_warnings` returns an empty collection instead of failing | `application.rs:226-232` |
 | The domain models resolution but nothing builds a graph | `edge.rs:87-98, 159, 179, 199`; `graph.rs:123-144`; `indexing_coordinator.rs:245-264`; `architecture-ir/src/` holds `identity.rs` and `lib.rs` only |
-| No graph service is published | `proto/README.md:19-20, 54-58`; `crates/architecture-transport-grpc/src/generated.rs:3-5`; `proto/architecture/v1/` contains four files |
-| No request carries a correlation identifier | search for `request_id`/idempotency across `proto/architecture/v1/` returns only the pagination comment at `proto/architecture/v1/workspace.proto:44` |
+| No graph service is published | `proto/README.md:19-20, 54-58@sha256:f29e9661bf0fad9f`; `crates/architecture-transport-grpc/src/generated.rs:3-5@sha256:25600e9e25b423cc`; `proto/architecture/v1/` contains four files |
+| No request carries a correlation identifier | search for `request_id`/idempotency across `proto/architecture/v1/` returns only the pagination comment at `proto/architecture/v1/workspace.proto:44@sha256:b0ed91b22268d6d5` |
 | No request can name a revision | `snapshot_id` appears only at `indexing.proto:202, 323, 341, 367` (all response members) |
 | `ErrorDetail` is defined and never constructed | `common.proto:57-70`; zero `ErrorDetail` construction sites under `crates/` and `apps/` |
 | Failures arrive as status + `error-code`, with constant messages | `error_mapping.rs:7-16, 89-102`; RFC-001 §7.4 |
@@ -1140,8 +1140,8 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 | Six error families, 23 variants, 8 emitted codes | §6.3 table; `error_mapping.rs:38-47` |
 | Per-file decisions are computed and not retained | `snapshot.rs:14-36`; `indexing_coordinator.rs:208-242, 536-545, 612-627, 641` |
 | Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-204`; `snapshot.rs:159` |
-| The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60`; `crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57`; `crates/architecture-domain/src/architecture/snapshot.rs:178` |
-| Zero production gRPC clients | `crates/architecture-transport-grpc/tests/support/mod.rs:776-778`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; `src/lib/tauri/commands.ts:29` |
+| The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60@sha256:7d127718ec1b81d6`; `crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57@sha256:3d6a389adba47938`; `crates/architecture-domain/src/architecture/snapshot.rs:178@sha256:ffb8cf910af47625` |
+| Zero production gRPC clients | `crates/architecture-transport-grpc/tests/support/mod.rs:776-778@sha256:240dce0e09c92ee2`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; `src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635` |
 
 ## 13. Closing statement
 

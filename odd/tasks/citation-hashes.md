@@ -1,6 +1,6 @@
 # citation-hashes — every line citation carries the hash of what it expects to find
 
-Issue: #82. Branch: `feat/citation-hashes`.
+Issue: #82. Branch: `feat/citation-hash-backfill`.
 
 ## Specs
 
@@ -24,9 +24,21 @@ Issue: #82. Branch: `feat/citation-hashes`.
 
 | ID | Spec | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S1-S5, S7 | `scripts/check-docs.py` parses and verifies the hash; an emit mode produces the hashes; tests in `scripts/check_docs_test.py` | — |
-| T2 | S6, S8 | the backfill across the resolvable citations, in one commit, after #83 and #84 merge | — |
+| T1 | S1-S5, S7 | `scripts/check-docs.py` parses and verifies the hash; an emit mode produces the hashes; tests in `scripts/check_docs_test.py` | `a74b7d3` on `feat/citation-hashes`, merged as PR #85 |
+| T2 | S6, S8 | the backfill across the resolvable citations, in one commit, after #83 and #84 merge | `95b7bb6` |
 | T3 | S7 | enforcement: a citation without a hash becomes a finding | — |
+
+T1's commit is not on this branch: it lives on `feat/citation-hashes`, which carried the
+capability and merged as PR #85. T3 is pending — the next unit, on its own branch, and not
+part of this one.
+
+## Slice boundary
+
+The slice is 983 authored changed lines against the ~400-line review budget in
+`docs/WAY-OF-WORKING.md`, and it stays one commit anyway: S6 decided one script-generated
+mechanical commit, because splitting the backfill by document leaves the hole open exactly
+where it already hurt. 525 of those lines are `scripts/backfill-citation-hashes.py` itself;
+the rest is one line changed per citation. T3 is the next slice, on its own branch.
 
 ## Log
 
@@ -35,3 +47,7 @@ L1. «Vale, para el nuevo hueco del Gate: cada cita a una linea, debe llevar el 
 L2. El hueco medido: C3 verifica que la línea exista, no qué hay en ella. Caso 1, `Cargo.toml:17` cayó dentro del bloque de comentario de la retirada y la cita siguió resolviendo. Caso 2, más grave: la PR #81 insertó 60 líneas en RFC-001 y las 254 citas siguieron resolviendo, apuntando quién sabe a qué.
 
 L3. Backfill completo elegido por el usuario el 2026-12-10, entre tres opciones (completo, por documentos, sólo nuevas).
+
+L4. Rebased onto `89ddc27` (#93) before this record, and the rebase is the finding: merging #93 added thirteen citations in `odd/tasks/h16-fixtures.md`, and re-running `scripts/backfill-citation-hashes.py` on the rebased branch pinned them, 254 -> 267. The backfill runs to zero unhashed, not to the count of the day it was written. Gate on `95b7bb6`, `python3 scripts/check-docs.py`, exit code 0: 290 citation(s) resolved, 267 with a content hash verified, 0 carrying no hash yet, 23 too large to pin, 0 finding(s), 3 marked deliberate citation(s), enforced.
+
+L5. Junk finding. Commit `99ab758` had also committed five `.obsidian/` files, `.pi/rag/config.json` and `.pi/rag/rag.db`, a 12.8 MB binary. None of it is product: they are local editor and local tool state. They were dropped from the commit while staying on disk, and this unit adds the `.gitignore` rules that keep them out.

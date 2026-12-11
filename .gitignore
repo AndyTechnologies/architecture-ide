@@ -40,3 +40,10 @@ coverage
 
 # Engram store: runtime state, not source. Synced with `engram sync`, never committed.
 .engram/
+
+# Local editor and local tool state, never part of the product: `.obsidian/` is Obsidian's
+# workspace and plugin settings, `.pi/` is this machine's tool configuration and its RAG
+# index. That index, `.pi/rag/rag.db`, is a 12.8 MB binary the tool rebuilds from the tree;
+# it was committed once by accident (`99ab758`), and it must not enter the history again.
+.obsidian/
+.pi/
