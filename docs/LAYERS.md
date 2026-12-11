@@ -54,7 +54,7 @@ prueba.
 | 1 | `architecture-infrastructure` | Implementa los puertos que declara la capa 1: persistencia, filesystem, configuración, indexación y el backend `petgraph`. Es el motor concreto, no un adapter de transporte, y no conoce al consumidor. | `crates/architecture-infrastructure/Cargo.toml:13-15@sha256:6f714540a6a77ffc` (application, domain, ir; sin `architecture-models`, sin `architecture-transport-grpc`); `crates/architecture-infrastructure/src/indexing_coordinator.rs`, `src/graph/`; G4 |
 | 2 | `architecture-models` | Es exactamente lo que S3 describe como "definiciones extras tipo domain pero que solo aplican al transporte": DTOs, la conversión JSON de `MetadataMap` y el render RFC3339 de `Timestamp`. Es vocabulario de frontera, no el modelo interno. | `crates/architecture-models/src/models.rs`, `crates/architecture-models/src/metadata.rs`; `crates/architecture-models/Cargo.toml:7,16-20@sha256:58c15eab2deee21b` (domain; `architecture-ir` sólo como dev-dependency); G5 |
 | 2 | `architecture-transport-grpc` | Es la otra mitad de la capa: prepara todo el servidor para que otros consumidores lo usen —bind, seguridad, límites, apagado—, implementa los servicios protobuf, la conversión proto ↔ aplicación y el mapeo de errores a `tonic::Status`. | `crates/architecture-transport-grpc/src/server/`, `src/services/`, `src/conversion/`, `src/error_mapping.rs`; `crates/architecture-transport-grpc/Cargo.toml:7,20@sha256:50752173763a3692`; G6 |
-| 3 | `architecture-ide` (`apps/desktop`) | Es el frontend de hoy: S4 dice que trae su propia arquitectura interna y que el arranque actual es la app de Tauri. El crate anfitrión vive en `apps/desktop/src-tauri`; el webview se sirve desde `dist`, cuyas fuentes están en `src/` en la raíz del repositorio (ver §2.3). | `apps/desktop/src-tauri/Cargo.toml:22-29@sha256:8ce5c1805130533a`; `apps/desktop/src-tauri/src/composition.rs`; `apps/desktop/src-tauri/src/lib.rs:52@sha256:da2450d6adfa8fb4`; G7, G8 |
+| 3 | `architecture-ide` (`apps/desktop`) | Es el frontend de hoy: S4 dice que trae su propia arquitectura interna y que el arranque actual es la app de Tauri. El crate anfitrión vive en `apps/desktop/src-tauri`; el webview se sirve desde `dist`, cuyas fuentes están en `src/` en la raíz del repositorio (ver §2.3). | `apps/desktop/src-tauri/Cargo.toml:22-29@sha256:8ce5c1805130533a`; `apps/desktop/src-tauri/src/composition.rs`; `apps/desktop/src-tauri/src/lib.rs:20@sha256:da2450d6adfa8fb4`; G7, G8 |
 
 Ninguno de los siete se movió respecto de la lectura del owner: `architecture-ir` queda en la capa 0
 por la razón de §2.1 y `architecture-models` queda en la capa 2 por la razón de §2.2. Lo que el mapa
@@ -125,7 +125,7 @@ que aparezca ninguna crate de la capa 2.
 - El **crate anfitrión** `architecture-ide`, en `apps/desktop/src-tauri`. Es el composition root:
   construye los adapters, arranca el servidor gRPC en el mismo proceso y publica el endpoint y la
   credencial al WebView (`apps/desktop/src-tauri/src/composition.rs`,
-  `apps/desktop/src-tauri/src/bootstrap.rs`, `apps/desktop/src-tauri/src/lib.rs:65@sha256:27996cd55424fe5a`). Para
+  `apps/desktop/src-tauri/src/bootstrap.rs`, `apps/desktop/src-tauri/src/lib.rs:33@sha256:27996cd55424fe5a`). Para
   arrancar el servidor **enlaza** `architecture-transport-grpc`, y enlaza además las crates de las
   capas 0 y 1 para cablear el grafo de objetos (G7). Eso es una crate de capa 3 consumiendo capas
   inferiores: la dirección permitida.
@@ -138,10 +138,13 @@ La fila de la capa 3 nombra las dos piezas porque S4 nombra la app, no el direct
 La crate es una sola (`architecture-ide`); el frontend no es una crate y por eso no tiene fila
 propia.
 
-Medido, el cliente gRPC generado existe pero la UI de hoy sigue resolviendo sus acciones por la
-superficie de comandos Tauri (`src/lib/tauri/commands.ts:7,29@sha256:b69f93160a8f312c`). Qué superficie usa la UI es
-arquitectura interna de la capa 3: S4 dice que el frontend puede tener la suya, y este documento no
-la decide (§6).
+Medido, el cliente gRPC generado existe y la UI de hoy resuelve sus acciones contra el motor por el
+cable: el único lugar de `src/` que lo llama es `src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e`. La
+medición anterior —que la UI seguía resolviendo sus acciones por la superficie de comandos Tauri
+(`src/lib/tauri/commands.ts`)— era cierta cuando se escribió, el 2026-12-08, y dejó de serlo en F9
+(2026-12-11): `9445c73` borró ese archivo con el demo y `94b27a8` retiró los trece comandos del
+anfitrión. Qué superficie usa la UI es arquitectura interna de la capa 3: S4 dice que el frontend
+puede tener la suya, y este documento no la decide (§6).
 
 ## 3. La regla de dependencia
 
