@@ -34,12 +34,18 @@ tempfile = "3.8"
 # `architecture-infrastructure` may name it.
 petgraph = "0.8.3"
 
-# The parser RFC-003 §8.1 decided on, with the one grammar this slice ships. Only
+# The parser RFC-003 §8.1 decided on, with the grammars this slice ships. Only
 # `architecture-infrastructure` may name them: RFC-002 §8.8 keeps every parser,
 # grammar and language library out of the IR and out of the domain, and RFC-003 §7.2
 # keeps every parser type out of the frontend port.
+#
+# `tree-sitter-typescript` 0.23.2 is the version crates.io resolves today for a caret
+# requirement and it depends on `tree-sitter-language` 0.1, the same bridge the
+# `tree-sitter 0.27.2` engine and `tree-sitter-rust` 0.24.2 already use, so the second
+# grammar costs one crate and no engine change (RFC-003 §8.9, the TypeScript proof).
 tree-sitter = "0.27.2"
 tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
 
 # The gRPC transport family. These are the versions ADR-032 records as observed in
 # the F0.2 compatibility spike, and they are what crates.io resolves today for a

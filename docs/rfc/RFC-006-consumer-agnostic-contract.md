@@ -114,7 +114,7 @@ Three more facts sharpen it, and each corrects a premise worth stating precisely
    (`external` `:179`, `unresolved` `:199`, `resolved` `:159`) and three ready-made queries on the
    graph — `unresolved_edges` (`graph.rs:123-128`), `ambiguous_edges` (`:131-136`),
    `external_edges` (`:139-144`). But the indexing coordinator never builds a graph: it holds
-   sessions, tokens, a bus and a thread pool (`crates/architecture-infrastructure/src/indexing_coordinator.rs:247,249,255,257@sha256:9d2146417bb64105`)
+   sessions, tokens, a bus and a thread pool (`crates/architecture-infrastructure/src/indexing_coordinator.rs:247,249,255,257@sha256:9144f8c41e07ee02`)
    and mentions no graph at all. The only production-adjacent code that constructs an
    `ArchitectureEdge` is the shared contract suite (`crates/architecture-infrastructure/src/graph/contract_suite.rs:66@sha256:7402eb1db9f67dea`).
    `architecture-ir` is identity only — two files, `identity.rs` and `lib.rs`, 808 lines, no fact
@@ -251,7 +251,7 @@ structural rather than missing data.
 - **What exists.** Every admitted file gets a `SnapshotFileEntry` with `admitted: bool`,
   `classification: FileClassification` (nine values, `workspace/mod.rs:11-21`) and
   `skip_reason: Option<String>` (`snapshot.rs:31-35`). The decision is computed in
-  `snapshot_entry` (`crates/architecture-infrastructure/src/indexing_coordinator.rs:208@sha256:d5b1f92b757bfc59`).
+  `snapshot_entry` (`crates/architecture-infrastructure/src/indexing_coordinator.rs:208@sha256:094b6da60c796123`).
 - **What does not exist.** A *typed* skip reason. `skip_reason` is free text: the classifier's own
   reason when it has one, and otherwise `format!("not analyzed: {:?}", classification)`
   (`indexing_coordinator.rs:228-229`). The same decision is *also* rendered as warnings with

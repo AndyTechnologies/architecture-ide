@@ -202,10 +202,11 @@ pub(crate) fn diagnostic_warnings(
 }
 
 /// The `(id, version)` pairs the snapshot identity carries (RFC-003 §8.6): the four
-/// manifest adapters plus the Rust frontend, registered where adapters are registered.
+/// manifest adapters plus one pair per language frontend, registered where adapters are
+/// registered.
 ///
-/// The frontend pair is an identity input, so adding it — or bumping the frontend
-/// version — changes the `SnapshotId` of every run and no fact id.
+/// A frontend pair is an identity input, so adding it — or bumping its version —
+/// changes the `SnapshotId` of every run and no fact id.
 pub(crate) fn snapshot_adapter_versions() -> Vec<(String, String)> {
     vec![
         ("cargo".to_string(), "0.1.0".to_string()),
@@ -215,6 +216,10 @@ pub(crate) fn snapshot_adapter_versions() -> Vec<(String, String)> {
         (
             crate::language::rust::ID.to_string(),
             crate::language::rust::VERSION.to_string(),
+        ),
+        (
+            crate::language::typescript::ID.to_string(),
+            crate::language::typescript::VERSION.to_string(),
         ),
     ]
 }

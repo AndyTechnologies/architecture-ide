@@ -4957,7 +4957,7 @@ and `hash_global_config(&GlobalConfig::default())` is still
 `2e6911b24385271e9bbff954c9c877344d149f98599e67e8dbcd80f60808899f`. Both were captured
 from the pre-move implementation (`GlobalConfig::default().hash()`) **before** the type
 moved and are pinned by tests, because that digest feeds snapshot identity: a change there
-would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554@sha256:084a15bdc7a68078`
+would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554@sha256:81c288d2422e603a`
 is the one call site that changed, from `.hash()` to
 `config::hash_global_config(&GlobalConfig::default())`.
 

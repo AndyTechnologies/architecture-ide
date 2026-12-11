@@ -249,11 +249,11 @@ mod tests {
     }
 
     /// The snapshot's adapter axis, pinned (RFC-003 §8.6): the four manifest adapters
-    /// plus the Rust frontend. Registering the frontend pair is what makes its version
-    /// an identity input, so the list is asserted here instead of staying implicit in
-    /// the run that builds it.
+    /// plus one pair per language frontend. Registering a frontend pair is what makes
+    /// its version an identity input, so the list is asserted here instead of staying
+    /// implicit in the run that builds it.
     #[test]
-    fn test_snapshot_adapters_pin_the_rust_frontend_pair() {
+    fn test_snapshot_adapters_pin_the_frontend_pairs() {
         assert_eq!(
             snapshot_adapter_versions(),
             vec![
@@ -262,20 +262,16 @@ mod tests {
                 ("pnpm".to_string(), "0.1.0".to_string()),
                 ("typescript".to_string(), "0.1.0".to_string()),
                 ("rust-frontend".to_string(), "0.1.0".to_string()),
+                ("ts-frontend".to_string(), "0.1.0".to_string()),
             ]
         );
     }
 
-    /// The other half of the same rule: the pair is an identity input, so an inventory
+    /// The other half of the same rule: each pair is an identity input, so an inventory
     /// identified with it and without it is two different `SnapshotId` values.
     #[test]
     fn test_frontend_pair_participates_in_the_snapshot_id() {
         let full = snapshot_adapter_versions();
-        let without: Vec<(String, String)> = full
-            .iter()
-            .filter(|(id, _)| id != "rust-frontend")
-            .cloned()
-            .collect();
 
         let identify = |adapters: &[(String, String)]| {
             architecture_ir::identity::snapshot_id(&architecture_ir::identity::SnapshotIdentity {
@@ -288,7 +284,14 @@ mod tests {
             })
         };
 
-        assert_ne!(identify(&full), identify(&without));
+        for frontend in ["rust-frontend", "ts-frontend"] {
+            let without: Vec<(String, String)> = full
+                .iter()
+                .filter(|(id, _)| id != frontend)
+                .cloned()
+                .collect();
+            assert_ne!(identify(&full), identify(&without), "{frontend}");
+        }
     }
 
     #[test]

@@ -11,6 +11,10 @@
 - **Actualizado:** 2026-12-09 — G6 y G9 se re-corrieron sobre el árbol con la arista
   `transport-grpc → models` ya retirada (issue #40, Q1). Las demás salidas de §4 son las de la base y
   no cambian con este retiro.
+- **Actualizado:** 2026-12-10 — G4 se re-corrió otra vez sobre el árbol con la segunda gramática
+  (`tree-sitter-typescript`, RFC-003 §8.9, issue #63 T4): la salida de G4 lleva esa línea y su lista
+  esperada nombra las dos gramáticas. G3 no se movió: el frontend de TypeScript vive en la capa 1 y
+  `architecture-application` sigue sin nombrar ningún parser. Las demás salidas no cambian.
 - **Cómo se reproduce una salida de §4:** desde la raíz del repositorio, el mismo comando que figura
   en el gate, con las rutas relativas al clon: `cargo tree … | sed "s|$PWD/||g"`. `cargo tree` imprime
   la ruta absoluta de quien lo corre; sin ese `sed`, la salida citada depende del checkout. Las
@@ -250,8 +254,9 @@ cargo tree -p architecture-infrastructure --depth 1 -e normal
 
 Esperado: las crates del workspace que aparecen son `architecture-application`,
 `architecture-domain` y `architecture-ir`; no aparecen `architecture-models` ni
-`architecture-transport-grpc`. Las dos gramáticas de Tree-sitter aparecen acá y no en una capa
-inferior: es la implementación del frontend de lenguaje, y ningún tipo de parser cruza el puerto.
+`architecture-transport-grpc`. Entre las de terceros está `tree-sitter` con sus dos gramáticas,
+`tree-sitter-rust` y `tree-sitter-typescript`: es la única capa que las nombra (RFC-003 §8.1, §8.9;
+RFC-002 §8.8), no es una arista del workspace, y ningún tipo de parser cruza el puerto.
 
 Ejecutado (exit 0):
 
@@ -273,7 +278,8 @@ architecture-infrastructure v0.1.0 (crates/architecture-infrastructure)
 ├── thiserror v2.0.21
 ├── toml v0.8.23
 ├── tree-sitter v0.27.2
-└── tree-sitter-rust v0.24.2
+├── tree-sitter-rust v0.24.2
+└── tree-sitter-typescript v0.23.2
 ```
 
 ### G5 · La capa 2 no nombra ningún crate de la capa 1 — `architecture-models`
