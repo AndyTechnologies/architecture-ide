@@ -27,7 +27,7 @@
 - Rust domain crate/modules compile independently of Tauri imports where practical.
 - Core IDs, enums and DTO serialization have unit tests.
 - Canonical ordering has tests proving insertion/traversal order does not affect output.
-- Existing StatisticsDemo remains functional until superseded by a verified vertical slice.
+- Existing StatisticsDemo remains functional until superseded by a verified vertical slice. **Closed 2026-12-11 (`a06eda1` for #101, `9445c73` for the deletion):** this was an acceptance criterion of a phase that has closed, and it was met while it could be — the demo stayed functional until the verified slice that superseded it landed, which is the indexing progress the WebView consumes from the engine as a stream (#101), and it was then deleted in F9 with its hook, its typed `invoke` wrapper and its 26 tests. It states what Phase 0 accepted: it is a record, not a task, because there is no demo left to keep functional and nothing that tries to satisfy it can succeed.
 - Frontend and backend checks pass using Bun and Cargo scripts from the repository.
 - Renderer/SQLite/graph spikes have written conclusions, limitations and selected defaults.
 - No architecture-specific library leaks into canonical domain types.
