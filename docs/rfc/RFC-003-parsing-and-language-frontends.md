@@ -72,8 +72,8 @@ deliberate gap that a grammar bump can create.
 
 | Area | Verified fact | Evidence |
 | --- | --- | --- |
-| IR crate shape | four modules under `src/` — `attribute`, `canonical`, `fact`, `identity` — with `lib.rs` as the crate root: the IR-1 envelope plus the identity kernel, and nothing else | `crates/architecture-ir/src/lib.rs:25-28` |
-| IR crate dependencies | `serde`, `blake3`, `hex`, `thiserror` — no parser, no workspace crate | `crates/architecture-ir/Cargo.toml:6-9`; RFC-002 §7.2 |
+| IR crate shape | four modules under `src/` — `attribute`, `canonical`, `fact`, `identity` — with `lib.rs` as the crate root: the IR-1 envelope plus the identity kernel, and nothing else | `crates/architecture-ir/src/lib.rs:25-28@sha256:0ef7753913682e23` |
+| IR crate dependencies | `serde`, `blake3`, `hex`, `thiserror` — no parser, no workspace crate | `crates/architecture-ir/Cargo.toml:6-9@sha256:515449f59abfb69f`; RFC-002 §7.2 |
 | IR document exists (IR-1) | `FactSet { schema_version, scope, facts }`; `FactScope`; `FactId`; `Fact { class, scope_key, subject_key, mode, attributes }` | `fact.rs:276` (`FactSet`), `:82` (`FactScope`), `:97` (`FactId`), `:246` (`Fact`) |
 | Fact vocabulary exists | `FactClass` with six variants and pinned canonical tokens; `FactMode` with four | `fact.rs:154`, `:201` |
 | IR schema version | `IR_SCHEMA_VERSION: u32 = 1` | `fact.rs:67` |
@@ -84,9 +84,9 @@ deliberate gap that a grammar bump can create.
 | Snapshot identity axes | `SnapshotIdentity { workspace, files, config_hash, analyzer_version, adapters: &[(String, String)], schema_version }`; adapters are sorted by id before hashing | `identity.rs:225`, `:235`, `:265`, `:247` |
 | Parse state is already non-identity | the snapshot file entry's own doc comment: size, timestamps, language, **parse state** and skip reason "are metadata and are never identity inputs" | `identity.rs:189-195` |
 | **No parser anywhere** | `grep -rn 'tree_sitter\|tree-sitter' --include=*.toml --include=*.rs crates/ apps/` → empty | repository root |
-| Application ports | five traits: `SessionCoordinator`, `WorkspaceDiscovery`, `ManifestAdapter`, `ProjectConfigStore`, `GlobalConfigStore`. **None is a parser or a frontend** | `crates/architecture-application/src/ports.rs:79, 178, 221, 245, 267` |
-| Infrastructure already names the IR | `architecture-ir` is a declared dependency of `architecture-infrastructure` | `crates/architecture-infrastructure/Cargo.toml:15` |
-| Infrastructure already names the application | the adapter → port edge, same layer, allowed | `crates/architecture-infrastructure/Cargo.toml:13`; `docs/LAYERS.md` §2.2 |
+| Application ports | five traits: `SessionCoordinator`, `WorkspaceDiscovery`, `ManifestAdapter`, `ProjectConfigStore`, `GlobalConfigStore`. **None is a parser or a frontend** | `crates/architecture-application/src/ports.rs:79, 178, 221, 245, 267@sha256:7319705d80238c16` |
+| Infrastructure already names the IR | `architecture-ir` is a declared dependency of `architecture-infrastructure` | `crates/architecture-infrastructure/Cargo.toml:15@sha256:e6e1c3bb4b63013b` |
+| Infrastructure already names the application | the adapter → port edge, same layer, allowed | `crates/architecture-infrastructure/Cargo.toml:13@sha256:798ff5e71940d367`; `docs/LAYERS.md` §2.2 |
 | Layers | layer 0 `architecture-domain`, `architecture-ir`; layer 1 `architecture-application`, `architecture-infrastructure`; layer 2 forms and surface; layer 3 host | `docs/LAYERS.md` §2 |
 
 ### 3.2 Measured outside the repository
@@ -196,10 +196,10 @@ layering; it is what the existing documents require:
 
 - `docs/LAYERS.md` §2 puts `architecture-application` and `architecture-infrastructure` in
   layer 1, and §2.2/§3 permit the adapter → port edge the infrastructure crate already holds
-  (`crates/architecture-infrastructure/Cargo.toml:13`).
+  (`crates/architecture-infrastructure/Cargo.toml:13@sha256:798ff5e71940d367`).
 - RFC-002 §7.2 and §8.8 forbid parser, grammar and language-library dependencies in the IR
   and in Domain, and forbid the IR from knowing that a parser exists. The IR's dependency
-  table is `serde`, `blake3`, `hex`, `thiserror` (`crates/architecture-ir/Cargo.toml:6-9`).
+  table is `serde`, `blake3`, `hex`, `thiserror` (`crates/architecture-ir/Cargo.toml:6-9@sha256:515449f59abfb69f`).
 - RFC-001 §6.2 and ADR-031 own the crate graph. This document cites them and adds no edge:
   the only new edges it needs are `infrastructure → tree-sitter` and
   `infrastructure → tree-sitter-rust`, both inside layer 1.
@@ -417,7 +417,7 @@ node type that does not exist.
 
 RFC-002 leaves the namespace registry to the producers, and says so at the container:
 "the registry of namespaces belongs to the producers (RFC-003/RFC-004)"
-(`crates/architecture-ir/src/attribute.rs:29-33`). This is the RFC-003 half of that registry,
+(`crates/architecture-ir/src/attribute.rs:29-33@sha256:15fc97d47bd11288`). This is the RFC-003 half of that registry,
 and it is deliberately **one namespace and six keys**, because every attribute key is a schema
 surface even where the IR does not version it.
 
@@ -491,7 +491,7 @@ adapters axis — no new axis, no identity-scheme bump.**
 Mechanism, verified in the tree:
 
 - `SnapshotIdentity.adapters: &[(String, String)]` is the axis that already carries producer
-  versions (`crates/architecture-ir/src/identity.rs:235`), and `snapshot_id` sorts those pairs
+  versions (`crates/architecture-ir/src/identity.rs:235@sha256:7a30b40bdaff3cb1`), and `snapshot_id` sorts those pairs
   by id before hashing (`:265`).
 - Four producers already appear there: the manifest adapters `cargo`, `npm`, `pnpm` and
   `typescript` (RFC-002 §8.4). The Rust frontend joins them with its own id, so a frontend
@@ -573,7 +573,7 @@ Four properties are requirements:
 4. **It never enters identity** (FR-LF-008). The record is keyed by path and lives beside the
    facts, so it is not a term of `FactId`; and parse state is already excluded from the
    snapshot's file entries by the type's own documentation
-   (`crates/architecture-ir/src/identity.rs:189-195`). Changing a parse record therefore
+   (`crates/architecture-ir/src/identity.rs:189-195@sha256:33f9f5730fa22add`). Changing a parse record therefore
    changes neither a fact id nor the `SnapshotId`; a test asserts both directions.
 
 **What it costs, and what it does not.** The parse section is an **additive** change to the

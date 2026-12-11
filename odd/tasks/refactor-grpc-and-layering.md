@@ -898,7 +898,7 @@ untouched by this slice: `bun run test` exit 0 (26 tests, 3 files),
 
 **Two follow-ups for later slices, not touched here.**
 
-1. `crates/architecture-domain/src/architecture/mod.rs:8` carries
+1. `crates/architecture-domain/src/architecture/mod.rs:8@sha256:43a2f56e323ac9d5` carries
    `#![allow(dead_code, reason = "public API domain layer")]`. It is harmless now —
    the crate is a real dependency of `src-tauri` — but once 1.3 (models) and 1.4
    (infrastructure) and 1.6 (application) consume it, every public item should have
@@ -1499,7 +1499,7 @@ chrono v0.4.45
    (`AnalysisWarning.context`). `MetadataMap` does not exist and was not created;
    nothing about identity was touched.
 2. **One ambient clock read is still in the domain and is *not* `chrono`:**
-   `SourceSnapshot::new` (`crates/architecture-domain/src/architecture/snapshot.rs:127`)
+   `SourceSnapshot::new` (`crates/architecture-domain/src/architecture/snapshot.rs:127@sha256:75a87f3abd93d2fe`)
    calls `std::time::SystemTime::now()` for `created_at`, redundant work now that the
    caller derives the identity before constructing. It is outside this slice's
    mandate (`Workspace::new` was the named call site) and removing it means changing
@@ -1532,10 +1532,10 @@ in the normal graph a consumer of the domain compiles against. Identity was not 
 
 | File:line | Before | After |
 | --- | --- | --- |
-| `crates/architecture-domain/src/architecture/node.rs:241` | `extra: HashMap<String, serde_json::Value>` (`#[serde(flatten)]`) | `extra: MetadataMap` (still flattened) |
-| `crates/architecture-domain/src/architecture/session.rs:104` | `language_config: HashMap<String, serde_json::Value>` | `language_config: MetadataMap` |
-| `crates/architecture-domain/src/architecture/warnings.rs:142` | `context: HashMap<String, serde_json::Value>` | `context: MetadataMap` |
-| `crates/architecture-domain/src/architecture/warnings.rs:220` | `with_context(key: String, value: serde_json::Value)` | `with_context(key: String, value: MetadataValue)` |
+| `crates/architecture-domain/src/architecture/node.rs:241@sha256:47eafcd2bf5d0677` | `extra: HashMap<String, serde_json::Value>` (`#[serde(flatten)]`) | `extra: MetadataMap` (still flattened) |
+| `crates/architecture-domain/src/architecture/session.rs:104@sha256:fabc0a78ca07c566` | `language_config: HashMap<String, serde_json::Value>` | `language_config: MetadataMap` |
+| `crates/architecture-domain/src/architecture/warnings.rs:142@sha256:107c084e200b55ab` | `context: HashMap<String, serde_json::Value>` | `context: MetadataMap` |
+| `crates/architecture-domain/src/architecture/warnings.rs:220@sha256:522d2e6d3c33fafd` | `with_context(key: String, value: serde_json::Value)` | `with_context(key: String, value: MetadataValue)` |
 
 Line numbers are unchanged because each import replacement kept its line count. The
 `HashMap` import left all three modules.
@@ -2395,11 +2395,11 @@ src-tauri/src/infrastructure/mod.rs:103:    /// Moved here with `SessionManager`
 src-tauri/src/infrastructure/mod.rs:108:        let manager = SessionManager::new();
 ```
 
-plus documentation that *describes* it, none of it compiled: `docs/ARCHITECTURE.md:120`
-and `:133`, `docs/bible/DATA_PERSISTENCE_AND_IPC.md:202`,
-`docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md:158`, `:182` and `:308`,
-`docs/rfc/RFC-001-refactor-grpc.md:40`, `:114`, `:506` and `:536`,
-`docs/rfc/f0.2/BASELINE-AUDIT.md:128`, `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:28`, `:47`
+plus documentation that *describes* it, none of it compiled: `docs/ARCHITECTURE.md:120@sha256:c1fcdd9d1da7ccf5`
+and `:133`, `docs/bible/DATA_PERSISTENCE_AND_IPC.md:202@sha256:4738293edea911f3`,
+`docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md:158@sha256:272296bb6030c6e8`, `:182` and `:308`,
+`docs/rfc/RFC-001-refactor-grpc.md:40@sha256:b8ec48555607bc62`, `:114`, `:506` and `:536`,
+`docs/rfc/f0.2/BASELINE-AUDIT.md:128@sha256:16453d73cef1c088`, `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:28@sha256:2c5c681407ae43e8`, `:47`
 and `:159`, and this document's own plan lines (`:246`, `:275`, `:2126`, `:2233`).
 
 Every **Rust** hit was inside the file about to be deleted: its module doc, the struct,
@@ -2525,10 +2525,10 @@ now 167 (168 − `test_session_manager`).
 
 **Carried forward — three items, none blocking the green gate.**
 
-1. **Stale present-tense prose about `SessionManager`.** `docs/ARCHITECTURE.md:120` and
+1. **Stale present-tense prose about `SessionManager`.** `docs/ARCHITECTURE.md:120@sha256:c1fcdd9d1da7ccf5` and
    `:133` still describe it as the component that runs indexing on a dedicated thread,
-   `docs/bible/DATA_PERSISTENCE_AND_IPC.md:202` still describes its channel map, and
-   `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md:158`, `:182` and `:308` still describe
+   `docs/bible/DATA_PERSISTENCE_AND_IPC.md:202@sha256:4738293edea911f3` still describes its channel map, and
+   `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md:158@sha256:272296bb6030c6e8`, `:182` and `:308` still describe
    its behaviour. They are now false in the present tense. This slice's edit surface was
    two Rust paths and this log, so they were not edited; the fix is a documentation-only
    pass (F10 owns the documentation phase).
@@ -2594,7 +2594,7 @@ Every hunk is one of exactly two kinds:
 One consequence: the `crate::error::AppError` spellings (13 call sites) are unchanged.
 The host passed that path through `src-tauri/src/lib.rs`'s `mod error` re-export (L20), so
 the crate reproduces the same shim privately at
-`crates/architecture-application/src/lib.rs:49` (`pub(crate) mod error { pub use
+`crates/architecture-application/src/lib.rs:49@sha256:e454dde30742d2e8` (`pub(crate) mod error { pub use
 architecture_infrastructure::error::AppError; }`). It is `pub(crate)` deliberately:
 `AppError` is infrastructure's type and not this crate's public contract, so nothing new
 is exported. F4 replaces it with the application-level error S5 requires.
@@ -2609,7 +2609,7 @@ needs `FileWalker`, `Hasher`, `ConfigStore`, `TaskExecutor` and `SessionStore` i
 `architecture_application::ports`, which do not exist yet.
 
 The sentence recorded verbatim, in the crate documentation at
-`crates/architecture-application/src/lib.rs:12-16`, and restated in condensed form as
+`crates/architecture-application/src/lib.rs:12-16@sha256:4bfc8f7bdd6dbe30`, and restated in condensed form as
 the comment above the new dependency in `crates/architecture-application/Cargo.toml`:
 
 > The dependency on `architecture-infrastructure` in this crate is TEMPORARY:
@@ -2949,11 +2949,11 @@ build and none of which this slice was allowed to edit:
 3. `README.md:95`, `:168`, `:170`, `:248`, `:253` still describe the host as living at the
    repository root and the workspace as `crates/*` + `src-tauri`. F10's documentation pass
    owns these, as it owns the prose L21 and L22 carried.
-4. `src/lib/tauri/types.ts:3` points at `src-tauri/src/models/mod.rs`, a file that moved in
+4. `src/lib/tauri/types.ts:3@sha256:cc527f7103201b38` points at `src-tauri/src/models/mod.rs`, a file that moved in
    slice 1.3; the comment is doubly stale.
-5. Historical prose that names the pre-split paths on purpose — `apps/desktop/src-tauri/src/lib.rs:23`,
-   `crates/architecture-application/Cargo.toml:9`, `crates/architecture-application/src/lib.rs:25,30,46`,
-   `crates/architecture-application/src/application.rs:7`, `crates/architecture-models/src/models.rs:3` —
+5. Historical prose that names the pre-split paths on purpose — `apps/desktop/src-tauri/src/lib.rs:23@sha256:12f44027ba28084b`,
+   `crates/architecture-application/Cargo.toml:9@sha256:f00a94003db8a144`, `crates/architecture-application/src/lib.rs:25,30,46@sha256:6b8df700f3ee46e2`,
+   `crates/architecture-application/src/application.rs:7@sha256:4bc47d33ab28a8a5`, `crates/architecture-models/src/models.rs:3@sha256:4c6306d2a6a0fad9` —
    was left alone: each records where a file came from, and rewriting them would erase the
    audit trail those sentences exist to preserve.
 
@@ -2977,7 +2977,7 @@ substitutions.**
 | --- | --- | --- |
 | `eslint.config.js:8` | ignores `"src-tauri/target"` and `"src-tauri/gen"`, and no root `target` | `"apps/desktop/src-tauri/target"`, `"apps/desktop/src-tauri/gen"` **and** `"target"` |
 | `vite.config.ts:27-28` | the comment above the watch ignore said `` `src-tauri` `` | the comment names `apps/desktop/src-tauri` and records that the `**/` prefix is what lets the pattern match the nested path; the pattern itself is untouched |
-| `src/lib/tauri/types.ts:2-5` | "Matches the Rust DTOs in src-tauri/src/models/mod.rs exactly." | names `StatisticsSummaryDTO` in `apps/desktop/src-tauri/src/legacy_statistics.rs` and `AppErrorIpc` in `crates/architecture-infrastructure/src/error.rs` |
+| `src/lib/tauri/types.ts:2-5@sha256:62495d759c79988f` | "Matches the Rust DTOs in src-tauri/src/models/mod.rs exactly." | names `StatisticsSummaryDTO` in `apps/desktop/src-tauri/src/legacy_statistics.rs` and `AppErrorIpc` in `crates/architecture-infrastructure/src/error.rs` |
 | `README.md` workspace section, dependency-direction paragraph, migration-state paragraph and repository tree | host at `src-tauri` in the root and `members = ["crates/*", "src-tauri"]` | `apps/desktop/src-tauri` everywhere, including the member line |
 
 Two of these needed a factual correction, not a substitution:
@@ -3472,7 +3472,7 @@ returning a workspace whose projects are already populated.
 
 **(c) `ApplicationError`, and how the commands map it.**
 
-`crates/architecture-application/src/error.rs:24` declares `NotFound { message }`,
+`crates/architecture-application/src/error.rs:24@sha256:acb6e64739fecf8d` declares `NotFound { message }`,
 `InvalidState { message }` and `Port { message }` — use cases, not mechanisms — with a
 hand-written `Display` (`not found: …`, `invalid state: …`, and the adapter message
 unchanged for `Port`) and a hand-written `Error` impl. No `thiserror`, no new dependency.
@@ -3483,7 +3483,7 @@ The two graph stubs keep returning "not implemented yet" (now `InvalidState`), b
 RFC-002 still defers `GraphService` out of F6.
 
 The command layer keeps returning `AppErrorIpc` and gained one mapping, in the host
-(`apps/desktop/src-tauri/src/commands/mod.rs:23`): every `ApplicationError` variant maps
+(`apps/desktop/src-tauri/src/commands/mod.rs:23@sha256:5b889f642757bca3`): every `ApplicationError` variant maps
 to `AppErrorIpc::Internal { message }` with the message carried unchanged. That one-way
 mapping is deliberate, not an oversight: the wire codes belong to this compatibility
 channel, `AppErrorIpc` lives in `architecture-infrastructure` (which this slice does not
@@ -3622,7 +3622,7 @@ A focused `cargo test -p architecture-ide --lib` was run to exercise the new hos
    `README.md:164` and `README.md:282` still say `architecture-application` carries a
    temporary dependency that "F4 elimina"; both sentences are now false. They are outside
    the F4 edit surface and were left for F10, which already owns the documentation pass.
-   `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:158` and `docs/rfc/f0.2/ERROR-BOUNDARIES.md:142` are
+   `docs/rfc/f0.2/DEPENDENCY-GRAPH.md:158@sha256:ea18724e057a26f6` and `docs/rfc/f0.2/ERROR-BOUNDARIES.md:142@sha256:5f5163395abdda6d` are
    audit records of the pre-F4 state and read correctly as history.
    **Amended by L28:** `README.md` is corrected in all three places that asserted the
    temporary edge (the crate-table row, the dependency-direction paragraph and the
@@ -3649,7 +3649,7 @@ dependency added, removed or moved; `architecture-domain`, `architecture-infrast
 
 **(a) The one new port method, and its adapter.**
 
-`crates/architecture-application/src/ports.rs:120`:
+`crates/architecture-application/src/ports.rs:120@sha256:604cdaa30094c477`:
 
 ```text
 fn resolve_root(&self, root_path: PathBuf) -> Result<PathBuf, PortError>;
@@ -3669,7 +3669,7 @@ documentation rather than implied:
    must resolve to the root the registry already holds; comparing raw paths would have
    registered a second workspace for the same directory, which is the opposite regression.
 
-The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127`)
+The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127@sha256:6eb22849f6ebc125`)
 and it delegates to the service call the open itself starts with:
 
 ```text
@@ -3694,7 +3694,7 @@ detection on either path, which is what the regression was about.
 
 **(b) The reordered `open_workspace`.**
 
-`crates/architecture-application/src/application.rs:66`:
+`crates/architecture-application/src/application.rs:66@sha256:c759a80a68330c61`:
 
 ```text
 let root = state.discovery.resolve_root(root_path)?;
@@ -3843,7 +3843,7 @@ host, which is the only crate that names both layers.
    `<os temp>/architecture-ide-composition-reopen-<pid>-<nanos>` and removes it with
    `fs::remove_dir_all`; nothing is created inside the worktree and `git status` shows no
    scratch path.
-4. **`docs/rfc/f0.2/DEPENDENCY-GRAPH.md:158`** and **`ERROR-BOUNDARIES.md:142`** were left
+4. **`docs/rfc/f0.2/DEPENDENCY-GRAPH.md:158@sha256:ea18724e057a26f6`** and **`ERROR-BOUNDARIES.md:142`** were left
    untouched: they are audit records of the pre-F4 state, as L27(h)(3) already ruled.
 
 No commit, no push, no branch change; nothing was staged, no install and no destructive
@@ -4675,7 +4675,7 @@ afterwards agree on the final state while the terminal stays its own last payloa
 
 | Gate | Result |
 | --- | --- |
-| `cargo check --workspace --all-targets` | **fails**, one error, not in this slice: `crates/architecture-transport-grpc/tests/support/mod.rs:202` `impl SessionCoordinator for FakeCoordinator` is missing `watch_session`. That file is in the transport crate, which this slice was told not to touch; the fix is one method returning `Err(WatchError::SessionNotFound { .. })`, or any watch fake the transport prefers, added in F6b-2 when it consumes the method for real |
+| `cargo check --workspace --all-targets` | **fails**, one error, not in this slice: `crates/architecture-transport-grpc/tests/support/mod.rs:202@sha256:16a467fda3736d79` `impl SessionCoordinator for FakeCoordinator` is missing `watch_session`. That file is in the transport crate, which this slice was told not to touch; the fix is one method returning `Err(WatchError::SessionNotFound { .. })`, or any watch fake the transport prefers, added in F6b-2 when it consumes the method for real |
 | `cargo test -p architecture-application -p architecture-infrastructure` | pass: 16 + 135 + 4 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **fails on the same one error**; `cargo clippy -p architecture-application -p architecture-infrastructure -p architecture-ide --all-targets -- -D warnings` passes |
 | `cargo fmt --all -- --check` | pass |
@@ -4945,7 +4945,7 @@ and `hash_global_config(&GlobalConfig::default())` is still
 `2e6911b24385271e9bbff954c9c877344d149f98599e67e8dbcd80f60808899f`. Both were captured
 from the pre-move implementation (`GlobalConfig::default().hash()`) **before** the type
 moved and are pinned by tests, because that digest feeds snapshot identity: a change there
-would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554`
+would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554@sha256:e3b0c44298fc1c14`
 is the one call site that changed, from `.hash()` to
 `config::hash_global_config(&GlobalConfig::default())`.
 
@@ -5637,8 +5637,8 @@ The banner of `docs/bible/DOMAIN_MODEL.md` said DR-002 moved `ManifestAdapter` t
 `architecture-application::ports` and that the move was still open, citing
 `crates/architecture-domain/src/project/mod.rs`, line 242. That line no longer exists: DR-002 was executed
 on 2026-12-08 (`164678f`, L37), the port is at
-`crates/architecture-application/src/ports.rs:221`, the four adapters and their `ManifestRegistry`
-at `crates/architecture-infrastructure/src/manifest.rs:436`, and nothing of the dead reference
+`crates/architecture-application/src/ports.rs:221@sha256:0beb7dcd38a86450`, the four adapters and their `ManifestRegistry`
+at `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, and nothing of the dead reference
 remains. The banner keeps its shape and its voice: only the fact changed.
 
 **(e) The rule that prevents the third time.**
@@ -5679,7 +5679,7 @@ between `68bd3de` and `8f19da9`:
 
 | Cell | Clause as restored from `68bd3de` | Why it is false today | Corrected to |
 | --- | --- | --- | --- |
-| `ADR-030` | "DR-002 … is decided and still unexecuted — open item in the ADR's Follow-up" | DR-002 was executed in `164678f` (L37) | executed on 2026-12-08, naming `crates/architecture-application/src/ports.rs:221` and `crates/architecture-infrastructure/src/manifest.rs:436` |
+| `ADR-030` | "DR-002 … is decided and still unexecuted — open item in the ADR's Follow-up" | DR-002 was executed in `164678f` (L37) | executed on 2026-12-08, naming `crates/architecture-application/src/ports.rs:221@sha256:0beb7dcd38a86450` and `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb` |
 | `ADR-031` | "Open: the transport→domain edge and the unexecuted DR-002 port move, both tabulated in the ADR" | the transport→domain edge was ratified on 2026-12-08 (ADR-031 row 3, "Closed 2026-12-08"; `crates/architecture-transport-grpc/Cargo.toml` declares `architecture-domain`) and DR-002 was executed | the edge is declared and limited to domain public value types (2026-12-08), and DR-002 executed with the port and the registry named |
 
 The other three were left byte-identical, because nothing they claim moved in the interval. What
@@ -5690,7 +5690,7 @@ file.
 
 | Cell | Clause checked | Evidence |
 | --- | --- | --- |
-| `ADR-032` | three services over `proto/`; `protoc` an external requirement; the transport depends on domain; `ConfigService` two scoped RPCs; business IPC stays F9 | `grep -n '^service ' proto/architecture/v1/*.proto` → `ConfigService`, `IndexingService`, `WorkspaceService`; `crates/architecture-transport-grpc/build.rs:7-14`; the transport `Cargo.toml` lists `architecture-domain`; `service ConfigService` declares only `GetConfig` and `UpdateConfig`; `src/lib/tauri/commands.ts` still carries the business commands |
+| `ADR-032` | three services over `proto/`; `protoc` an external requirement; the transport depends on domain; `ConfigService` two scoped RPCs; business IPC stays F9 | `grep -n '^service ' proto/architecture/v1/*.proto` → `ConfigService`, `IndexingService`, `WorkspaceService`; `crates/architecture-transport-grpc/build.rs:7-14@sha256:f8f5cb43f850a85b`; the transport `Cargo.toml` lists `architecture-domain`; `service ConfigService` declares only `GetConfig` and `UpdateConfig`; `src/lib/tauri/commands.ts` still carries the business commands |
 | `ADR-033` | the listener half is in `main`; the client layer under `src/lib/grpc/` is not built | `server/mod.rs:291` (`accept_http1(true)`), `:293` (`cors_layer` applied outside `GrpcWebLayer` at `:295`); `tauri.conf.json` `connect-src` ends `http://127.0.0.1:*`; `diff <(git ls-tree -r --name-only 68bd3de -- src/lib/grpc \| sort) <(find src/lib/grpc -type f \| sort)` → identical, and the tree is `generated/` plus `generated.test.ts` only |
 | `ADR-034` | loopback `:0`; 32-byte CSPRNG token compared in constant time; explicit Origin/Host rejection; shutdown invalidates the credential; three items owed | `server/settings.rs:123,259` (`127.0.0.1:0`); `server/token.rs:29` (`TOKEN_BYTES = 32`) and `:159` (`constant_time_eq`); `middleware/security.rs:93,112`; `server/mod.rs:331`; the owed list is unchanged — `settings.rs:40` still calls the per-platform list unobserved, `grep -rn 'concurrency_limit\|max_connection\|max_stream' crates/architecture-transport-grpc/src` prints nothing, and ADR-034 row 4 records the drain as not built |
 

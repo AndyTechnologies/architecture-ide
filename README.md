@@ -176,7 +176,7 @@ y construido de lo propuesto y no construido.
 
 - `architecture-application::graph_service` es un stub: las proyecciones y el grafo completo devuelven
   `InvalidState("not implemented yet")` y `get_warnings` una colección vacía
-  (`crates/architecture-application/src/application.rs:199`). Por eso `GraphService` todavía no está
+  (`crates/architecture-application/src/application.rs:199@sha256:3c8881be5acb2462`). Por eso `GraphService` todavía no está
   en el contrato (`proto/README.md`, "Why `graph.proto` is absent").
 - La arista `architecture-transport-grpc → architecture-models` está declarada y todavía sin
   consumidor, registrada como tal en el log (L32, punto (d)). Nota del 2026-12-10: este punto ya no

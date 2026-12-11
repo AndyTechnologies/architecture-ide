@@ -40,7 +40,7 @@ grep -rn --exclude-dir={.git,target,node_modules,vendor} 'symlinks' crates apps 
 ```
 
 So H16 is not "ten fixtures need a verdict and one is fine". It is eleven, including the
-one the task believed was consumed. `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md:203`
+one the task believed was consumed. `docs/bible/PHASE-01-IMPLEMENTATION-REPORT.md:203@sha256:deddbca7e267ffe5`
 already said so in the record: all eleven "are **not** read by any Rust test" — every Rust
 test builds its own workspace in a `tempfile::TempDir`.
 
@@ -89,14 +89,14 @@ it.
 
 | Fixture | Document and anchor | What the consumer must assert |
 | --- | --- | --- |
-| `malformed-source` | `docs/rfc/RFC-003-parsing-and-language-frontends.md:154` (FR-LF-006), `:172` (NFR-LF-005), `:663` (LF-3); `docs/bible/ROADMAP.md:116` | Indexing the package yields facts from `valid.rs`, a `Partial` parse record with byte ranges for `malformed.rs`, exit success, and every other file identical to a run without it |
-| `rust-workspace` | `docs/bible/ROADMAP.md:114`; `docs/rfc/RFC-003-parsing-and-language-frontends.md:663` | Per-crate ownership, the three packages, `api -> core` and `cli -> core` path dependencies, and `use core::Config` resolving to the sibling crate rather than staying an unresolved reference |
-| `typescript-monorepo` | `docs/bible/ROADMAP.md:119` (Phase 2b work) and `:128` (its acceptance bullet); `docs/rfc/RFC-003-parsing-and-language-frontends.md:667` (LF-7) | Three workspace packages, `ui -> core` and `api -> core` from both `package.json` and `tsconfig.json` references, and one snapshot that is stable twice |
-| `mixed-language-project` | `docs/bible/ROADMAP.md:128` ("Mixed-language and mixed-manifest workspaces work"); `docs/rfc/RFC-003-parsing-and-language-frontends.md:162` (FR-LF-014), `:667` | Two projects from one root, one Cargo package and one npm package in a subdirectory, Rust and TSX files owned by their own project, and no cross-language edge that the syntax cannot prove |
-| `javascript-project` | `docs/bible/ROADMAP.md:119` (JavaScript and JSX grammars) | CommonJS `require` of `lodash` and `axios` become imports with a package entity, `module.exports` exposes three symbols, ranges are present |
+| `malformed-source` | `docs/rfc/RFC-003-parsing-and-language-frontends.md:154@sha256:6e341fd8a01fdc15` (FR-LF-006), `:172` (NFR-LF-005), `:663` (LF-3); `docs/bible/ROADMAP.md:116@sha256:002e582c5fef0ae9` | Indexing the package yields facts from `valid.rs`, a `Partial` parse record with byte ranges for `malformed.rs`, exit success, and every other file identical to a run without it |
+| `rust-workspace` | `docs/bible/ROADMAP.md:114@sha256:678e82295ec6a53a`; `docs/rfc/RFC-003-parsing-and-language-frontends.md:663@sha256:4e89f962d59567b0` | Per-crate ownership, the three packages, `api -> core` and `cli -> core` path dependencies, and `use core::Config` resolving to the sibling crate rather than staying an unresolved reference |
+| `typescript-monorepo` | `docs/bible/ROADMAP.md:119@sha256:ada0f38aacf3fec3` (Phase 2b work) and `:128` (its acceptance bullet); `docs/rfc/RFC-003-parsing-and-language-frontends.md:667@sha256:61004c8c426abe54` (LF-7) | Three workspace packages, `ui -> core` and `api -> core` from both `package.json` and `tsconfig.json` references, and one snapshot that is stable twice |
+| `mixed-language-project` | `docs/bible/ROADMAP.md:128@sha256:bd50542d03a2bbf9` ("Mixed-language and mixed-manifest workspaces work"); `docs/rfc/RFC-003-parsing-and-language-frontends.md:162@sha256:b32c230627bd0bce` (FR-LF-014), `:667` | Two projects from one root, one Cargo package and one npm package in a subdirectory, Rust and TSX files owned by their own project, and no cross-language edge that the syntax cannot prove |
+| `javascript-project` | `docs/bible/ROADMAP.md:119@sha256:ada0f38aacf3fec3` (JavaScript and JSX grammars) | CommonJS `require` of `lodash` and `axios` become imports with a package entity, `module.exports` exposes three symbols, ranges are present |
 
 One caveat that belongs with the KEEPs, not hidden in a risk list:
-`docs/bible/TESTING_PERFORMANCE_SECURITY.md:31` (the fixture catalogue) is the document that actually specifies
+`docs/bible/TESTING_PERFORMANCE_SECURITY.md:31@sha256:bbeefe9fd08bfc3f` (the fixture catalogue) is the document that actually specifies
 integration fixtures over checked-in workspaces, and its catalogue lists **24 categories**
 with mostly different names — `rust-workspace-multiple-crates`,
 `rust-nested-manifests`, `ts-project-references`, `pnpm-monorepo`,
@@ -114,7 +114,7 @@ is also renamed into that catalogue is a documentation decision, not a fixtures 
 | Fixture | Open criterion | What a test would assert, and what happens today |
 | --- | --- | --- |
 | `ignored-files` | `PHASE-01-DISCOVERY.md:42` — "Ignore precedence is explicit and fixture-tested … the `tests/fixtures/ignored-files` fixture is not read by any Rust test" | A file matched by `.gitignore`, by `.ignore` and by `.archide.ignore` is excluded with `ExcludedByIgnoreRule`, and a negated pattern in a later file wins. Today `.gitignore` and custom patterns are tested (`walker_tests.rs:179`), but **no test ever writes a `.ignore` file** and `ignore.rs` carries no `#[cfg(test)]` at all, so the middle layer of the documented precedence chain is untested |
-| `nested-projects` | `PHASE-01-DISCOVERY.md:36` — "Nested manifests are associated with the correct project/package scope" | `outer/inner` and `outer/another` are attributed to their own directories. Today this assertion would **fail**: all four adapters hardcode `root_path` to `"."` (`crates/architecture-infrastructure/src/manifest.rs:62`, `:105`, `:204`, `:228`, `:333`, `:408`), which is why the existing test only counts projects |
+| `nested-projects` | `PHASE-01-DISCOVERY.md:36` — "Nested manifests are associated with the correct project/package scope" | `outer/inner` and `outer/another` are attributed to their own directories. Today this assertion would **fail**: all four adapters hardcode `root_path` to `"."` (`crates/architecture-infrastructure/src/manifest.rs:62@sha256:98e441153afb8fec`, `:105`, `:204`, `:228`, `:333`, `:408`), which is why the existing test only counts projects |
 | `multiple-manifests` | Same criterion as above | Three projects, three packages, `service-a -> shared` and `service-b -> shared` as declared path dependencies, each attributed to its own directory — also failing today for the same reason |
 
 The two nested-manifest fixtures are the only checked-in trees with that shape, and
@@ -133,7 +133,7 @@ first step of that test is to complete the fixture, and that step is inside
 | `symlinks` | Two link entries: a directory link and a file link, plus the referent of `PARSER-EVIDENCE.md:66` in the §3 corpus arithmetic | Both policies are already tested against links created at test time (`walker_tests.rs:241` `test_symlink_not_followed_by_default`, `walker_tests.rs:423` `test_symlink_entry_reported_as_not_followed`), which is portable and costs two `std::os::unix::fs::symlink` calls. The committed file link is also broken — `src/symlink_to_lib.rs` points at `src/lib.rs` from inside `src/`, so it resolves to `src/src/lib.rs`, which does not exist — so as committed it never demonstrated the "file symlink to a real file" case its README claims |
 
 Deleting `symlinks` has one documentation cost, and it is not in a fixture: the §3 corpus
-arithmetic in `docs/rfc/rfc-003/PARSER-EVIDENCE.md:66` and `:68` explains the gap between 109 and
+arithmetic in `docs/rfc/rfc-003/PARSER-EVIDENCE.md:66@sha256:954e42867eb96190` and `:68` explains the gap between 109 and
 111 files by naming `tests/fixtures/symlinks/linked_src` as a followed directory symlink.
 Those numbers stay true of the dated tree `dbd3d93` they were measured on, but the path
 stops existing in the current tree. Same for `tests/fixtures/malformed-source/src/malformed.rs`

@@ -5,11 +5,11 @@
 - **Date:** 2026-12-06
 - **Accepted:** 2026-12-08 — F6 built the single listener with both mandatory flags and
   F7 published the endpoint to the WebView. Measured:
-  `crates/architecture-transport-grpc/src/server/mod.rs:291` `.accept_http1(true)`,
+  `crates/architecture-transport-grpc/src/server/mod.rs:291@sha256:be4b374b195c3307` `.accept_http1(true)`,
   `:295` `.layer(tonic_web::GrpcWebLayer::new())`, with the `CorsLayer` outside it at
   `:294` and the order documented at `:250-263`; the explicit Origin/Host rejection is
-  `crates/architecture-transport-grpc/src/middleware/security.rs:85`; both CSP
-  strings carry the loopback wildcard (`apps/desktop/src-tauri/tauri.conf.json:25` for
+  `crates/architecture-transport-grpc/src/middleware/security.rs:85@sha256:b252000e4c4345e0`; both CSP
+  strings carry the loopback wildcard (`apps/desktop/src-tauri/tauri.conf.json:25@sha256:090215ea3932f9a9` for
   `csp`, `:35` for `devCsp`). The amendments are the rows of "Amendments measured on
   2026-12-08" below.
 - **Decision owners:** architecture-ide maintainers
@@ -22,7 +22,7 @@
 The desktop UI runs in a platform WebView (Linux WebKitGTK, macOS WKWebView,
 Windows WebView2). A browser context speaks HTTP/1.1 well, but native gRPC needs
 HTTP/2 with trailers, which a WebView `fetch`/XHR path cannot be assumed to
-provide. The frontend today has a single `invoke` (`src/lib/tauri/commands.ts:31-34`)
+provide. The frontend today has a single `invoke` (`src/lib/tauri/commands.ts:31-34@sha256:b9a0d74977d791ba`)
 and no streaming consumer, so there is no existing client to preserve beyond that
 one call. The frontend must reach the local server whose endpoint is injected by
 the host, and the WebView's CSP currently allows only `ipc:` and
@@ -71,11 +71,11 @@ the host, and the WebView's CSP currently allows only `ipc:` and
 
 | # | Decision in this ADR | Built | Evidence | Owed |
 | --- | --- | --- | --- | --- |
-| 1 | Decision 1: gRPC-Web over HTTP/1.1, server-streaming only | Server side implemented | `crates/architecture-transport-grpc/src/server/mod.rs:291,294,295`; `proto/architecture/v1/indexing.proto:56` is the only streaming RPC and it is server streaming | Confirmed for the server; the client does not exist yet (row 2) |
+| 1 | Decision 1: gRPC-Web over HTTP/1.1, server-streaming only | Server side implemented | `crates/architecture-transport-grpc/src/server/mod.rs:291,294,295@sha256:034c9ea4c38a142f`; `proto/architecture/v1/indexing.proto:56@sha256:aa17599c94fda663` is the only streaming RPC and it is server streaming | Confirmed for the server; the client does not exist yet (row 2) |
 | 2 | Decision 2: the frontend gains one client layer under `src/lib/grpc/` — `client.ts`, `workspace.ts`, `config.ts`, `indexing.ts`, `errors.ts`, `types.ts` | **Not implemented.** Only the generated types are committed | `ls src/lib/grpc` → `generated`, `generated.test.ts`; none of the six files exists | **Not claimed.** This is F8, and F8 is explicitly not authorized by `docs/rfc/RFC-001-refactor-grpc.md` §1, §13 |
 | 3 | Decision 3: streaming consumers keep `lastSeenSeq` and reconnect from `lastSeenSeq + 1` | **Not implemented** — it is a client rule and there is no client | `ls src/lib/grpc/generated` contains the generated messages only; `grep -rn lastSeenSeq src` prints nothing | **Not claimed.** Depends on row 2; the resume semantics themselves are proved server-side (`crates/architecture-transport-grpc/tests/indexing_stream.rs`, the resume case at `:221-233`) |
-| 4 | Decisions 4–8: CSP in both strings, one listener, both flags mandatory, CORS not authorization, no two-listener fallback | Implemented | `apps/desktop/src-tauri/tauri.conf.json:25,35`; `server/mod.rs:250-263,291,294,295`; `middleware/security.rs:11` names `PERMISSION_DENIED` for a foreign `Host`/Origin, and `:171-207` tests it | Confirmed, no action |
-| 5 | Decision 9: no new product UI | Holds | no feature component consumes a transport client; the single remaining `invoke` is `src/lib/tauri/commands.ts:29` | Confirmed, no action |
+| 4 | Decisions 4–8: CSP in both strings, one listener, both flags mandatory, CORS not authorization, no two-listener fallback | Implemented | `apps/desktop/src-tauri/tauri.conf.json:25,35@sha256:4b74368b1e34a905`; `server/mod.rs:250-263,291,294,295`; `middleware/security.rs:11` names `PERMISSION_DENIED` for a foreign `Host`/Origin, and `:171-207` tests it | Confirmed, no action |
+| 5 | Decision 9: no new product UI | Holds | no feature component consumes a transport client; the single remaining `invoke` is `src/lib/tauri/commands.ts:29@sha256:4f14727e51d9e635` | Confirmed, no action |
 
 ## Alternatives considered
 
@@ -133,6 +133,6 @@ the host, and the WebView's CSP currently allows only `ipc:` and
   unimplemented.
 - The D6 outcome is recorded here from the spike (`GRPC-WEB-COMPATIBILITY.md`
   §5). Of what F6 owed, the explicit Origin/Host rejection is implemented
-  (`crates/architecture-transport-grpc/src/middleware/security.rs:85`); the
+  (`crates/architecture-transport-grpc/src/middleware/security.rs:85@sha256:b252000e4c4345e0`); the
   connection limits and the ordered shutdown are still owed and are tabulated in
   ADR-034 rows 3 and 4.
