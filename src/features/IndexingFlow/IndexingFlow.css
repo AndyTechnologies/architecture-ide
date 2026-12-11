@@ -1,0 +1,148 @@
+/* IndexingFlow component styles */
+
+.indexing-flow {
+  max-width: 640px;
+  margin: 0 auto 2rem;
+  padding: 1.5rem;
+  font-family: inherit;
+}
+
+.indexing-header {
+  margin-bottom: 1.5rem;
+  text-align: center;
+}
+
+.indexing-header h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: inherit;
+}
+
+.indexing-header p {
+  margin: 0;
+  color: #666;
+  font-size: 0.9rem;
+}
+
+.indexing-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.indexing-form label {
+  flex: 0 0 100%;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.indexing-form input {
+  flex: 1 1 20rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.indexing-form button {
+  padding: 0.6rem 1rem;
+  border: none;
+  border-radius: 6px;
+  background: #2f6feb;
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.indexing-form button:disabled {
+  background: #9bb4e4;
+  cursor: not-allowed;
+}
+
+.indexing-phase {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.indexing-phase[data-phase="failed"] {
+  color: #b3261e;
+}
+
+.indexing-workspace {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+}
+
+.indexing-progress {
+  margin-bottom: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+.indexing-progress p {
+  margin: 0 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.indexing-progress p:last-child {
+  margin-bottom: 0;
+}
+
+.indexing-events {
+  margin: 0 0 0.75rem;
+  padding-left: 1.5rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+
+.indexing-terminal {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+}
+
+.indexing-error {
+  padding: 0.75rem 1rem;
+  border-left: 4px solid #b3261e;
+  background: #fdecea;
+  color: #5c1a16;
+  border-radius: 4px;
+}
+
+.indexing-error h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.indexing-error p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .indexing-header p {
+    color: #aaa;
+  }
+
+  .indexing-form input {
+    border-color: #555;
+    background: #1f1f1f;
+    color: inherit;
+  }
+
+  .indexing-progress {
+    border-color: #444;
+  }
+
+  .indexing-error {
+    background: #3a1c1a;
+    color: #f8d7d4;
+  }
+}
