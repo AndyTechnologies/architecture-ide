@@ -21,7 +21,7 @@ correct work followed by a stale copy of the same sentence a few lines away.
 
 | Form | Example in this repository | What decides it |
 | --- | --- | --- |
-| **path:line** | `crates/architecture-application/src/ports.rs:221`; `docs/bible/DECISIONS.md:37` | The file exists and the line exists at the commit the document names. `python3 scripts/check-docs.py` check C3. |
+| **path:line@sha256** | `crates/architecture-application/src/ports.rs:221@sha256:0beb7dcd38a86450`; `docs/bible/DECISIONS.md:37@sha256:5f26083af7f4ebf4` | The file exists, the line exists, and the line still reads what the citation declares: the sha256 of the cited content, carried inside the citation, is what `python3 scripts/check-docs.py` check C3 compares against the tree. A citation the gate can pin and that carries no hash is a finding, and `scripts/backfill-citation-hashes.py` is what writes them. Both examples pass the gate as this is written; a hash is true of the line as it reads, so copying one is a claim you re-check.
 | **a count** | "119 tests", "35 rows, 12 ADR files", "the 13 relation kinds", "six library crates" | Re-run the count with the command that produced it. Counts rot silently and then get quoted onward. |
 | **a membership** | this crate lives in that layer; this document is in the RFC series; this port is in `application` | The owning table, read at the named commit: `docs/LAYERS.md` §2, `docs/rfc/RFC-SERIES-MAP.md` §3, `crates/architecture-application/src/ports.rs`. |
 | **an existence** | "no code under `src/` uses that crate"; "the file is not on `main`" | A bounded, anchored search, plus the ref it was run on. Existence claims are the ones a merged PR most often leaves behind. |

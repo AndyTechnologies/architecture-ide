@@ -14,9 +14,12 @@ about the tree: it is a defect in this script, and it writes nothing further.
 
 This is the one-shot migration of issue #82, T2: it appends `@sha256:<16 hex>` to
 every citation that resolves, names at most 8 lines and carries no hash yet. After it
-ran, `python3 scripts/check-docs.py --emit-citation-hashes` prints nothing, and the
-gate verifies 254 hashes instead of counting them as missing. Enforcement (a missing
-hash is a finding) is T3 and is deliberately NOT this script's business.
+ran, `python3 scripts/check-docs.py --emit-citation-hashes` prints nothing and the gate
+verifies 267 hashes instead of counting them as missing — the count on `95b7bb6`, where
+the backfill landed; it is however many citations the gate can pin, so read it off the
+run rather than from this sentence. Enforcement (a missing hash is a finding) is T3,
+landed as `4cb6a9d`, and it is deliberately not this script's business: the gate is
+what reports a citation carrying no hash, and this script is what writes it.
 
 Why it imports the gate instead of hashing on its own
 
@@ -28,8 +31,11 @@ Why it imports the gate instead of hashing on its own
   document walk, the historical banner test, the fence tracking, the citation pattern,
   the line expansion and the pin threshold — from `scripts/check-docs.py`, and it
   fails closed if the two ever disagree: before writing, it compares its own plan
-  token by token against the gate's `--emit-citation-hashes` output, and after writing
-  it re-runs the gate and checks that every hash it wrote verifies.
+  token by token against the gate's own `unhashed` list — the list
+  `--emit-citation-hashes` prints, obtained by calling `check_citations` instead of
+  running the flag — and after writing it calls `check_citations` again and refuses to
+  report success unless nothing is left carrying no hash, the verified count grew by
+  exactly the number of hashes it wrote, and the number of findings did not grow.
 
   The cost of importing a hyphenated filename is importlib and a module name; the cost
   of the alternative (editing the gate to expose a "backfill for me" mode) is a gate

@@ -26,11 +26,14 @@ Issue: #82. Branch: `feat/citation-hash-backfill`.
 | --- | --- | --- | --- |
 | T1 | S1-S5, S7 | `scripts/check-docs.py` parses and verifies the hash; an emit mode produces the hashes; tests in `scripts/check_docs_test.py` | `a74b7d3` on `feat/citation-hashes`, merged as PR #85 |
 | T2 | S6, S8 | the backfill across the resolvable citations, in one commit, after #83 and #84 merge | `95b7bb6` |
-| T3 | S7 | enforcement: a citation without a hash becomes a finding | — |
+| T3 | S7 | enforcement: a citation without a hash becomes a finding | `4cb6a9d` on `feat/citation-hash-enforce` |
 
 T1's commit is not on this branch: it lives on `feat/citation-hashes`, which carried the
-capability and merged as PR #85. T3 is pending — the next unit, on its own branch, and not
-part of this one.
+capability and merged as PR #85. T3 landed on this branch as `4cb6a9d`: a citation the gate
+can pin and that carries no hash is a finding, and the commit that follows it touches the five
+surfaces the change made false or incomplete — `docs/WAY-OF-WORKING.md` §8,
+`scripts/backfill-citation-hashes.py`'s docstring, the `verify-documentation` and `claims`
+skills, and this record — so the rule and the sentences about it are reviewable apart.
 
 ## Slice boundary
 
@@ -38,7 +41,7 @@ The slice is 983 authored changed lines against the ~400-line review budget in
 `docs/WAY-OF-WORKING.md`, and it stays one commit anyway: S6 decided one script-generated
 mechanical commit, because splitting the backfill by document leaves the hole open exactly
 where it already hurt. 525 of those lines are `scripts/backfill-citation-hashes.py` itself;
-the rest is one line changed per citation. T3 is the next slice, on its own branch.
+the rest is one line changed per citation. T3 is the slice that followed, on `feat/citation-hash-enforce`.
 
 ## Log
 
@@ -51,3 +54,5 @@ L3. Backfill completo elegido por el usuario el 2026-12-10, entre tres opciones 
 L4. Rebased onto `89ddc27` (#93) before this record, and the rebase is the finding: merging #93 added thirteen citations in `odd/tasks/h16-fixtures.md`, and re-running `scripts/backfill-citation-hashes.py` on the rebased branch pinned them, 254 -> 267. The backfill runs to zero unhashed, not to the count of the day it was written. Gate on `95b7bb6`, `python3 scripts/check-docs.py`, exit code 0: 290 citation(s) resolved, 267 with a content hash verified, 0 carrying no hash yet, 23 too large to pin, 0 finding(s), 3 marked deliberate citation(s), enforced.
 
 L5. Junk finding. Commit `99ab758` had also committed five `.obsidian/` files, `.pi/rag/config.json` and `.pi/rag/rag.db`, a 12.8 MB binary. None of it is product: they are local editor and local tool state. They were dropped from the commit while staying on disk, and this unit adds the `.gitignore` rules that keep them out.
+
+L6. T3 (S7) cierra el hueco que L2 midió: desde `4cb6a9d` una cita que el gate puede fijar y que no trae hash es un hallazgo con código de salida 1, y el contenido de las líneas citadas se compara contra el hash declarado (S1, S2). L2 queda como lo que fue, la medición de antes: el gate de ese día verificaba que la línea existiera y nada más. Sobre el árbol de esta rama, después del commit que corrige las frases, `python3 scripts/check-docs.py` sale 0: 290 citation(s) resolved, 267 with a content hash verified, 0 carrying no hash yet, 23 too large to pin, 0 finding(s), 3 marked deliberate citation(s), enforced.
