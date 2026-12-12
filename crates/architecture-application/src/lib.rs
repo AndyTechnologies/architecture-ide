@@ -4,9 +4,11 @@
 //! orchestrates domain values through injected ports and owns no concrete
 //! adapter, no framework and no transport encoding.
 //!
-//! Dependency direction (S1): `architecture-domain` only. It must never depend
-//! on `architecture-transport-grpc`, nor on `tauri`, `petgraph`, `tonic`,
-//! `prost` or `rayon`, and since F4 it no longer depends on
+//! Dependency direction (S1): `architecture-domain`, plus the IR edge RFC-002 §7.2
+//! grants this crate for the IR → `ArchitectureGraph` assembler and, since RFC-003
+//! §7.2, for the fact vocabulary the `ports::LanguageFrontend` seam returns. It must
+//! never depend on `architecture-transport-grpc`, nor on `tauri`, `petgraph`, `tonic`,
+//! `prost`, `rayon` or any parser, and since F4 it no longer depends on
 //! `architecture-infrastructure` either: the temporary edge F1.6 introduced so the
 //! move of the old `src-tauri/src/application/mod.rs` could stay mechanical is
 //! gone (log entry L27).
@@ -28,7 +30,10 @@
 //! caller sits below rather than above: DR-002 places manifest discovery and
 //! interpretation in this layer, so the infrastructure discovery adapter implements
 //! this crate's trait over the concrete parsers and owns the registry that holds them,
-//! which is a runtime container rather than a domain value. Two methods have a
+//! which is a runtime container rather than a domain value. [`ports::LanguageFrontend`]
+//! is the second: RFC-003 §7.2 puts the parser behind a port in layer 1, its consumer is
+//! the indexer pass that extracts per file, and the implementation is Infrastructure.
+//! Two methods have a
 //! consumer outside this crate.
 //! [`ports::SessionCoordinator::run_indexing`] is a blocking operation: the transport
 //! calls it inside `spawn_blocking`, so the async runtime is never blocked, and the

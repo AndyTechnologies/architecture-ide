@@ -45,6 +45,14 @@ serde_json = { workspace = true }
 serde_yaml = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
+# The parser RFC-003 §8.1 decided on, with the Rust grammar: both live behind
+# `language::rust`'s `LanguageFrontend` implementation, so no grammar handle, node or
+# query capture reaches a port signature (RFC-003 §7.2, RFC-002 §8.8).
+tree-sitter = { workspace = true }
+tree-sitter-rust = { workspace = true }
+# The second grammar, RFC-003 §8.9's TypeScript frontend. Same rule: named here and
+# nowhere else in the workspace.
+tree-sitter-typescript = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -5,6 +5,11 @@ edition.workspace = true
 
 [dependencies]
 architecture-domain = { path = "../architecture-domain" }
+# The IR edge RFC-002 §7.2 grants this crate — "architecture-application ... (and owns
+# the IR → ArchitectureGraph assembler, DR-001 option O2)". Since RFC-003 §7.2 the
+# `ports::LanguageFrontend` seam returns IR fact vocabulary, so the port needs the
+# vocabulary and never a parser type (RFC-002 §8.8).
+architecture-ir = { path = "../architecture-ir" }
 # `architecture-infrastructure` is deliberately absent: application declares the
 # ports and the host's composition root (`apps/desktop/src-tauri/src/composition.rs`)
 # selects the adapters. The temporary edge F1.6 introduced so the move of the

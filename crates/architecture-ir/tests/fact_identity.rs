@@ -19,6 +19,7 @@ use architecture_ir::fact::{
     Fact, FactClass, FactId, FactIdentity, FactMode, FactScope, FactSet, fact_id,
 };
 use architecture_ir::identity::{Digest, IDENTITY_SCHEME_VERSION};
+use architecture_ir::symbol::SymbolKind;
 use std::collections::BTreeSet;
 
 /// The workspace every fixture fact is scoped to. `FactScope::workspace` is the
@@ -280,6 +281,37 @@ fn mode_attributes_and_evidence_are_not_identity_inputs() {
         .expect("the fixture fact carries evidence");
 
     assert_eq!(first.iter().next(), second.iter().next());
+}
+
+/// The symbol kind is **not** a `FactId` input either, and §8.7's `FactId` row is the
+/// reason: its inputs are the class and the two canonical keys. Two declarations of
+/// one module that share a name and differ only in kind therefore share a fact id,
+/// which is the collapse §8.7's separate `SymbolId` row (container, symbol kind, name,
+/// ordinal) exists to break. Carrying the kind must not move this id.
+#[test]
+fn the_symbol_kind_is_not_a_fact_id_input() {
+    let symbol = |kind| {
+        Fact::new_symbol(
+            kind,
+            SCOPE_KEY,
+            "crate::Point",
+            FactMode::Extracted,
+            AttributeMap::new(),
+            BTreeSet::from([syntax_evidence()]),
+        )
+        .expect("a symbol fact with its kind is legal")
+    };
+
+    let structure = symbol(SymbolKind::Struct);
+    let function = symbol(SymbolKind::Function);
+
+    assert_ne!(structure, function);
+    assert_ne!(structure.canonical_bytes(), function.canonical_bytes());
+    assert_eq!(structure.id(WORKSPACE), function.id(WORKSPACE));
+    assert_eq!(
+        fact_id(&structure.identity(WORKSPACE)),
+        fact_id(&function.identity(WORKSPACE))
+    );
 }
 
 /// The derivation is the documented layout and nothing else, so it is pinned byte by

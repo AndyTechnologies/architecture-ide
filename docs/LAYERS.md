@@ -11,6 +11,10 @@
 - **Actualizado:** 2026-12-09 — G6 y G9 se re-corrieron sobre el árbol con la arista
   `transport-grpc → models` ya retirada (issue #40, Q1). Las demás salidas de §4 son las de la base y
   no cambian con este retiro.
+- **Actualizado:** 2026-12-10 — G4 se re-corrió otra vez sobre el árbol con la segunda gramática
+  (`tree-sitter-typescript`, RFC-003 §8.9, issue #63 T4): la salida de G4 lleva esa línea y su lista
+  esperada nombra las dos gramáticas. G3 no se movió: el frontend de TypeScript vive en la capa 1 y
+  `architecture-application` sigue sin nombrar ningún parser. Las demás salidas no cambian.
 - **Cómo se reproduce una salida de §4:** desde la raíz del repositorio, el mismo comando que figura
   en el gate, con las rutas relativas al clon: `cargo tree … | sed "s|$PWD/||g"`. `cargo tree` imprime
   la ruta absoluta de quien lo corre; sin ese `sed`, la salida citada depende del checkout. Las
@@ -50,7 +54,7 @@ prueba.
 | --- | --- | --- | --- |
 | 0 | `architecture-domain` | Define los tipos y las reglas del negocio —los value objects del grafo, los identificadores, el contrato `ArchitectureGraphRepository`— y no depende de ninguna capa superior, que es exactamente S1. | `crates/architecture-domain/src/lib.rs`; `crates/architecture-domain/Cargo.toml` (una sola dependencia normal, `serde`); G1 |
 | 0 | `architecture-ir` | Es la rama de identidad de la fuente de la verdad: deriva las identidades canónicas (nodo, arista, snapshot, warning) a partir de primitivas y es una hoja. Existe separada para que `architecture-domain` no cargue `blake3` ni `hex`. | `crates/architecture-ir/src/lib.rs`; `crates/architecture-ir/Cargo.toml` (`serde`, `blake3`, `hex`, `thiserror`, ningún crate del workspace); G2 |
-| 1 | `architecture-application` | Declara los casos de uso y los puertos técnicos; orquesta valores del dominio a través de puertos inyectados y no nombra al consumidor ni al transporte. Es el núcleo de S2 en su mitad de contrato. | `crates/architecture-application/src/ports.rs:79,178,221,245,267@sha256:7319705d80238c16` (los cinco puertos, incluido `ManifestAdapter`, que se movió desde el dominio el 2026-12-08, log L37); `crates/architecture-application/Cargo.toml:7@sha256:2993baf3a6d385fe` (sólo `architecture-domain`); G3 |
+| 1 | `architecture-application` | Declara los casos de uso y los puertos técnicos; orquesta valores del dominio a través de puertos inyectados y no nombra al consumidor ni al transporte. Es el núcleo de S2 en su mitad de contrato. | `crates/architecture-application/src/ports.rs:79,178,221,245,267,404@sha256:cf5f710d7426a6b8` (los cinco puertos, incluido `ManifestAdapter`, que se movió desde el dominio el 2026-12-08, log L37, y `:404` `LanguageFrontend`, el puerto que RFC-003 §7.2 declara en esta capa); `crates/architecture-application/Cargo.toml:7,12@sha256:ff9885753a4c94ee` (`architecture-domain`, y la arista a `architecture-ir` que RFC-002 §7.2 ya permitía porque el ensamblador es de Application); G3 |
 | 1 | `architecture-infrastructure` | Implementa los puertos que declara la capa 1: persistencia, filesystem, configuración, indexación y el backend `petgraph`. Es el motor concreto, no un adapter de transporte, y no conoce al consumidor. | `crates/architecture-infrastructure/Cargo.toml:13-15@sha256:6f714540a6a77ffc` (application, domain, ir; sin `architecture-models`, sin `architecture-transport-grpc`); `crates/architecture-infrastructure/src/indexing_coordinator.rs`, `src/graph/`; G4 |
 | 2 | `architecture-models` | Es exactamente lo que S3 describe como "definiciones extras tipo domain pero que solo aplican al transporte": DTOs, la conversión JSON de `MetadataMap` y el render RFC3339 de `Timestamp`. Es vocabulario de frontera, no el modelo interno. | `crates/architecture-models/src/models.rs`, `crates/architecture-models/src/metadata.rs`; `crates/architecture-models/Cargo.toml:7,16-20@sha256:58c15eab2deee21b` (domain; `architecture-ir` sólo como dev-dependency); G5 |
 | 2 | `architecture-transport-grpc` | Es la otra mitad de la capa: prepara todo el servidor para que otros consumidores lo usen —bind, seguridad, límites, apagado—, implementa los servicios protobuf, la conversión proto ↔ aplicación y el mapeo de errores a `tonic::Status`. | `crates/architecture-transport-grpc/src/server/`, `src/services/`, `src/conversion/`, `src/error_mapping.rs`; `crates/architecture-transport-grpc/Cargo.toml:7,20@sha256:50752173763a3692`; G6 |
@@ -227,14 +231,17 @@ Comando:
 cargo tree -p architecture-application --depth 1 -e normal
 ```
 
-Esperado: `architecture-domain` solo; sin `architecture-models`, sin `architecture-infrastructure`,
-sin `architecture-transport-grpc`, sin `tauri`.
+Esperado: `architecture-domain` y `architecture-ir`; sin `architecture-models`, sin
+`architecture-infrastructure`, sin `architecture-transport-grpc`, sin `tauri`, y sin ningún parser.
+La arista al IR es la que RFC-002 §7.2 permite y que RFC-003 §7.2 usa desde que el puerto
+`LanguageFrontend` devuelve vocabulario de hechos.
 
 Ejecutado (exit 0):
 
 ```text
-architecture-application v0.1.0 (crates/architecture-application)
-└── architecture-domain v0.1.0 (crates/architecture-domain)
+architecture-application v0.1.0 (/home/zero/Projects/architecture-ide/architecture-ide/crates/architecture-application)
+├── architecture-domain v0.1.0 (/home/zero/Projects/architecture-ide/architecture-ide/crates/architecture-domain)
+└── architecture-ir v0.1.0 (/home/zero/Projects/architecture-ide/architecture-ide/crates/architecture-ir)
 ```
 
 ### G4 · La capa 1 no nombra ningún crate de la capa 2 — `architecture-infrastructure`
@@ -247,7 +254,9 @@ cargo tree -p architecture-infrastructure --depth 1 -e normal
 
 Esperado: las crates del workspace que aparecen son `architecture-application`,
 `architecture-domain` y `architecture-ir`; no aparecen `architecture-models` ni
-`architecture-transport-grpc`.
+`architecture-transport-grpc`. Entre las de terceros está `tree-sitter` con sus dos gramáticas,
+`tree-sitter-rust` y `tree-sitter-typescript`: es la única capa que las nombra (RFC-003 §8.1, §8.9;
+RFC-002 §8.8), no es una arista del workspace, y ningún tipo de parser cruza el puerto.
 
 Ejecutado (exit 0):
 
@@ -267,7 +276,10 @@ architecture-infrastructure v0.1.0 (crates/architecture-infrastructure)
 ├── serde_json v1.0.154
 ├── serde_yaml v0.9.34+deprecated
 ├── thiserror v2.0.21
-└── toml v0.8.23
+├── toml v0.8.23
+├── tree-sitter v0.27.2
+├── tree-sitter-rust v0.24.2
+└── tree-sitter-typescript v0.23.2
 ```
 
 ### G5 · La capa 2 no nombra ningún crate de la capa 1 — `architecture-models`
@@ -441,7 +453,7 @@ Un revisor reconoce una violación por la arista, no por el diagrama. Las formas
   acaso".
 - **Un comentario que declara una arista que el manifiesto no tiene.** El manifiesto manda para la
   compilación, pero el comentario desinforma al revisor. Caso medido hoy:
-  `crates/architecture-application/src/lib.rs:7-8@sha256:d9c9f75a30a9e45d` dice "`architecture-domain` y
+  `crates/architecture-application/src/lib.rs:7-8@sha256:900763f2efa0d7a4` dice "`architecture-domain` y
   `architecture-models` only", y el manifiesto declara `architecture-domain` solo
   (`crates/architecture-application/Cargo.toml:7@sha256:2993baf3a6d385fe`). Ver Q2.
 - **Un gate verde que no prueba la regla.** `cargo tree --depth 1` no ve aristas de desarrollo ni
@@ -475,7 +487,7 @@ Un revisor reconoce una violación por la arista, no por el diagrama. Las formas
   G6 y G9 se re-corrieron sin la arista (§4); ADR-031 y `docs/rfc/f0.2/DEPENDENCY-GRAPH.md` §3
   registran el retiro con fecha.
 - **Q2 — Un comentario de `architecture-application` declara una arista que el manifiesto no tiene.**
-  `crates/architecture-application/src/lib.rs:7-8@sha256:d9c9f75a30a9e45d` dice que la dirección permitida es
+  `crates/architecture-application/src/lib.rs:7-8@sha256:900763f2efa0d7a4` dice que la dirección permitida es
   "`architecture-domain` y `architecture-models` only", mientras
   `crates/architecture-application/Cargo.toml:7@sha256:2993baf3a6d385fe` declara `architecture-domain` solo. Bajo la regla de
   §3, `models` está en la capa 2 y `application` en la 1: esa arista sería 1 → 2 y no está permitida.

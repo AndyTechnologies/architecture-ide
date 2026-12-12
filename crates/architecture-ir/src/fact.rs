@@ -48,8 +48,9 @@
 //! it: [`crate::entity::entity_id`] takes an entity kind and a canonical coordinate,
 //! [`crate::symbol::symbol_id`] takes a container, a symbol kind, a name and an
 //! ordinal, and [`crate::relation::relation_id`] takes two fact digests and a kind
-//! reference, core or extended. A [`Fact`] carries none of those, which is why they are
-//! not derivable from it.
+//! reference, core or extended. A [`Fact`] carries none of those — it now carries a
+//! symbol kind, but no container entity id, no declared name on its own and no
+//! ordinal — which is why they are still not derivable from it.
 //!
 //! | Not derived here | Blocked by | Why the fact model cannot mint it |
 //! | --- | --- | --- |
@@ -75,6 +76,8 @@
 //! facts                        8-byte count, then per entry in FactId byte order:
 //!     id                       32 raw bytes
 //!     class                    length-prefixed canonical token
+//!     symbol_kind              presence flag, then the length-prefixed canonical
+//!                              kind token when the class is `symbol` (§8.2)
 //!     scope_key                length-prefixed UTF-8
 //!     subject_key              length-prefixed UTF-8
 //!     mode                     length-prefixed canonical token
@@ -91,6 +94,24 @@
 //! §8.1 property 3 is enforced before the document is written — [`Fact::new`] rejects
 //! a fact with no evidence and [`FactSet::insert`] rejects one that bypassed it —
 //! never repaired while the document is written.
+//!
+//! # The symbol kind (§8.2, §8.7)
+//!
+//! A fact carries `symbol_kind: Option<SymbolKind>` and the field is set exactly when
+//! its class is [`FactClass::Symbol`]: a symbol is a declaration *with a kind*, so
+//! the kind is part of the assertion and not an optional annotation. Both construction
+//! paths reject the two ways to disagree with that — a `Symbol` fact with no kind and
+//! any other class carrying one — and a `Symbol` fact is built with
+//! [`Fact::new_symbol`], because [`Fact::new`] has no kind to give it.
+//!
+//! It is **not** a `FactId` input: §8.7's row lists the class and the two canonical
+//! keys, and the separate `SymbolId` row is what distinguishes two declarations of one
+//! name by their kind.
+//!
+//! The field is additive, so it does not bump [`IR_SCHEMA_VERSION`]: §8.6's rule is
+//! that only a removal, a rename or a change of meaning does. It does change the
+//! canonical **bytes** of every document, exactly as §8.1 records for an added
+//! section, so the golden fixture was regenerated from the implementation.
 //!
 //! # Identity encoding
 //!
@@ -113,6 +134,7 @@ use crate::attribute::AttributeMap;
 use crate::canonical::{CanonicalEncode, CanonicalEncoder};
 use crate::evidence::Evidence;
 use crate::identity::{Digest, IDENTITY_SCHEME_VERSION};
+use crate::symbol::SymbolKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -128,7 +150,8 @@ use std::fmt;
 /// It is bumped **only** on an incompatible change to the fact shape — a removal, a
 /// rename or a change of meaning — by the owner of the IR schema. An additive change
 /// does not bump it. A metadata shape change is a schema-version event inside this
-/// axis (§8.12 invariant 4), not a fifth version.
+/// axis (§8.12 invariant 4), not a fifth version. The symbol kind is such an addition:
+/// it changed the bytes of every document and left this number alone.
 pub const IR_SCHEMA_VERSION: u32 = 2;
 
 /// Domain separator of the document encoding.
@@ -360,6 +383,15 @@ pub enum FactError {
         /// The mode of the evidence record that disagrees.
         evidence: FactMode,
     },
+    /// A `Symbol` fact carries no symbol kind, so it does not say what was declared.
+    #[error("a symbol fact requires a symbol kind")]
+    MissingSymbolKind,
+    /// A fact of another class carries a symbol kind, which is a symbol's alone.
+    #[error("a fact of class {class:?} cannot carry a symbol kind")]
+    UnexpectedSymbolKind {
+        /// The class that carried the kind.
+        class: FactClass,
+    },
 }
 
 /// A fact of the IR (§8.1).
@@ -375,14 +407,22 @@ pub enum FactError {
 /// subject's canonical key. Neither is an absolute path, a line number or an address,
 /// which §8.7 prohibits as identity inputs.
 ///
-/// Build it with [`Fact::new`], which enforces §8.1 property 3. The fields are public
-/// and the struct literal still compiles, which is deliberate — a reader or a decoder
-/// has to be able to write a fact it has already validated — but a producer takes
-/// `new` unless it has a reason it can state.
+/// `symbol_kind` is set exactly when `class` is [`FactClass::Symbol`] (§8.2): a symbol
+/// is a declaration with a kind, so the kind belongs to the assertion. It is not a
+/// `FactId` input.
+///
+/// Build it with [`Fact::new`], which enforces §8.1 property 3, or with
+/// [`Fact::new_symbol`] when the class is `Symbol`. The fields are public and the
+/// struct literal still compiles, which is deliberate — a reader or a decoder has to
+/// be able to write a fact it has already validated — but a producer takes one of the
+/// constructors unless it has a reason it can state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fact {
     /// The class this fact belongs to.
     pub class: FactClass,
+    /// What kind of declaration a `Symbol` fact asserts, and `None` for every other
+    /// class (§8.2).
+    pub symbol_kind: Option<SymbolKind>,
     /// Canonical scope key: a workspace-relative path or a package coordinate.
     pub scope_key: String,
     /// Canonical subject key of the assertion.
@@ -400,13 +440,15 @@ pub struct Fact {
 }
 
 impl Fact {
-    /// Build a fact, rejecting one that carries no evidence (§8.1 property 3).
+    /// Build a fact, rejecting one that carries no evidence (§8.1 property 3) and one
+    /// of the five classes a symbol kind does not belong to.
     ///
-    /// This is the documented construction path: a fact is *attributed* or it is not a
-    /// fact, and §8.4 requires at least one record. Nothing else is validated here,
-    /// because nothing else can be wrong: the class and the mode are closed enums,
-    /// the attribute map is already finite-and-ordered, and each [`Evidence`] enforced
-    /// its own rules when it was built.
+    /// This is the documented construction path for everything but a `Symbol`: a fact
+    /// is *attributed* or it is not a fact, and §8.4 requires at least one record.
+    /// Nothing else is validated here, because nothing else can be wrong: the class
+    /// and the mode are closed enums, the attribute map is already finite-and-ordered,
+    /// and each [`Evidence`] enforced its own rules when it was built. A `Symbol` fact
+    /// takes [`Fact::new_symbol`] — there is no symbol without a kind (§8.2).
     pub fn new(
         class: FactClass,
         scope_key: impl Into<String>,
@@ -415,9 +457,55 @@ impl Fact {
         attributes: AttributeMap,
         evidence: BTreeSet<Evidence>,
     ) -> Result<Self, FactError> {
+        Self::build(
+            class,
+            None,
+            scope_key,
+            subject_key,
+            mode,
+            attributes,
+            evidence,
+        )
+    }
+
+    /// Build a `Symbol` fact of `kind` (§8.2).
+    ///
+    /// The class is `Symbol` by construction, because that is the only class a kind
+    /// belongs to; every other rule is [`Fact::new`]'s.
+    pub fn new_symbol(
+        kind: SymbolKind,
+        scope_key: impl Into<String>,
+        subject_key: impl Into<String>,
+        mode: FactMode,
+        attributes: AttributeMap,
+        evidence: BTreeSet<Evidence>,
+    ) -> Result<Self, FactError> {
+        Self::build(
+            FactClass::Symbol,
+            Some(kind),
+            scope_key,
+            subject_key,
+            mode,
+            attributes,
+            evidence,
+        )
+    }
+
+    /// The one construction path, so no caller can spell a fact the rules forbid.
+    fn build(
+        class: FactClass,
+        symbol_kind: Option<SymbolKind>,
+        scope_key: impl Into<String>,
+        subject_key: impl Into<String>,
+        mode: FactMode,
+        attributes: AttributeMap,
+        evidence: BTreeSet<Evidence>,
+    ) -> Result<Self, FactError> {
         require_evidence(mode, &evidence)?;
+        require_symbol_kind(class, symbol_kind)?;
         Ok(Self {
             class,
+            symbol_kind,
             scope_key: scope_key.into(),
             subject_key: subject_key.into(),
             mode,
@@ -470,9 +558,26 @@ fn require_evidence(mode: FactMode, evidence: &BTreeSet<Evidence>) -> Result<(),
     Ok(())
 }
 
+/// §8.2: the kind is set exactly when the class is a symbol. Two producers disagreeing
+/// with that is not a refinement of the assertion, so it is refused.
+fn require_symbol_kind(class: FactClass, kind: Option<SymbolKind>) -> Result<(), FactError> {
+    match (class, kind) {
+        (FactClass::Symbol, None) => Err(FactError::MissingSymbolKind),
+        (FactClass::Symbol, Some(_)) | (_, None) => Ok(()),
+        (class, Some(_)) => Err(FactError::UnexpectedSymbolKind { class }),
+    }
+}
+
 impl CanonicalEncode for Fact {
     fn encode_canonical(&self, encoder: &mut CanonicalEncoder) {
         self.class.encode_canonical(encoder);
+        match self.symbol_kind {
+            Some(kind) => {
+                encoder.push_bool(true);
+                kind.encode_canonical(encoder);
+            }
+            None => encoder.push_bool(false),
+        }
         encoder.push_str(&self.scope_key);
         encoder.push_str(&self.subject_key);
         self.mode.encode_canonical(encoder);
@@ -524,7 +629,8 @@ impl FactSet {
     /// §8.1 property 3 is enforced here as well as in [`Fact::new`], because the
     /// fields are public and a struct literal can bypass the constructor: a fact with
     /// no evidence is rejected, and the rejection is total — the document is left
-    /// exactly as it was, not half-written.
+    /// exactly as it was, not half-written. §8.2's symbol kind is enforced the same
+    /// way and for the same reason.
     ///
     /// # Merging into a recorded id
     ///
@@ -540,6 +646,7 @@ impl FactSet {
     /// fact exactly one mode and one assertion cannot be both extracted and declared.
     pub fn insert(&mut self, id: FactId, fact: Fact) -> Result<Option<Fact>, FactError> {
         require_evidence(fact.mode, &fact.evidence)?;
+        require_symbol_kind(fact.class, fact.symbol_kind)?;
 
         let Some(stored) = self.facts.get_mut(&id) else {
             self.facts.insert(id, fact);
@@ -712,6 +819,7 @@ mod tests {
                 FactId::from_bytes([byte; 32]),
                 Fact {
                     class: FactClass::Entity,
+                    symbol_kind: None,
                     scope_key: format!("scope-{byte}"),
                     subject_key: "subject".to_string(),
                     mode: FactMode::Extracted,
@@ -735,6 +843,7 @@ mod tests {
     fn every_fact_field_participates_in_the_encoding() {
         let base = Fact {
             class: FactClass::Entity,
+            symbol_kind: None,
             scope_key: "scope".to_string(),
             subject_key: "subject".to_string(),
             mode: FactMode::Extracted,
@@ -746,6 +855,7 @@ mod tests {
         let variants = [
             Fact {
                 class: FactClass::Symbol,
+                symbol_kind: Some(crate::symbol::SymbolKind::Function),
                 ..base.clone()
             },
             Fact {
@@ -776,6 +886,126 @@ mod tests {
         for variant in &variants {
             assert_ne!(base_bytes, variant.canonical_bytes());
         }
+    }
+
+    /// The kind itself reaches the bytes: two `Symbol` facts with the same keys and
+    /// different kinds are different documents, which is the whole point of carrying
+    /// it (§8.2, §8.7).
+    #[test]
+    fn the_symbol_kind_participates_in_the_encoding() {
+        let fact = |kind| {
+            Fact::new_symbol(
+                kind,
+                "scope",
+                "subject",
+                FactMode::Extracted,
+                AttributeMap::new(),
+                BTreeSet::from([evidence()]),
+            )
+            .expect("a symbol fact with its kind is legal")
+        };
+
+        assert_ne!(
+            fact(crate::symbol::SymbolKind::Struct).canonical_bytes(),
+            fact(crate::symbol::SymbolKind::Function).canonical_bytes()
+        );
+        assert_ne!(
+            fact(crate::symbol::SymbolKind::Struct).canonical_bytes(),
+            Fact {
+                symbol_kind: None,
+                ..fact(crate::symbol::SymbolKind::Struct)
+            }
+            .canonical_bytes()
+        );
+    }
+
+    /// A `Symbol` fact without a kind is not a fact of the class §8.2 defines, and the
+    /// constructor refuses it instead of letting the kind default to something.
+    #[test]
+    fn a_symbol_fact_requires_its_kind() {
+        assert_eq!(
+            Fact::new(
+                FactClass::Symbol,
+                "scope",
+                "subject",
+                FactMode::Extracted,
+                AttributeMap::new(),
+                BTreeSet::from([evidence()]),
+            ),
+            Err(FactError::MissingSymbolKind)
+        );
+
+        let fact = Fact::new_symbol(
+            crate::symbol::SymbolKind::Struct,
+            "scope",
+            "subject",
+            FactMode::Extracted,
+            AttributeMap::new(),
+            BTreeSet::from([evidence()]),
+        )
+        .expect("a symbol fact with its kind is legal");
+        assert_eq!(fact.class, FactClass::Symbol);
+        assert_eq!(fact.symbol_kind, Some(crate::symbol::SymbolKind::Struct));
+    }
+
+    /// The kind is a symbol's alone: a fact of any other class carrying one is a
+    /// producer error, and `insert` refuses it before it can reach the document.
+    #[test]
+    fn only_a_symbol_fact_carries_a_symbol_kind() {
+        for class in [
+            FactClass::Entity,
+            FactClass::Declaration,
+            FactClass::Relation,
+            FactClass::Resolution,
+            FactClass::Attribute,
+        ] {
+            let mut set = FactSet::new(FactScope {
+                workspace: "/workspace".to_string(),
+                snapshot: Digest::from_bytes([0x11; 32]),
+            });
+            let rejected = set.insert(
+                FactId::from_bytes([0x99; 32]),
+                Fact {
+                    class,
+                    symbol_kind: Some(crate::symbol::SymbolKind::Field),
+                    scope_key: "scope".to_string(),
+                    subject_key: "subject".to_string(),
+                    mode: FactMode::Extracted,
+                    attributes: AttributeMap::new(),
+                    evidence: BTreeSet::from([evidence()]),
+                },
+            );
+
+            assert_eq!(rejected, Err(FactError::UnexpectedSymbolKind { class }));
+            assert!(
+                set.is_empty(),
+                "the rejection leaves the document unchanged"
+            );
+        }
+    }
+
+    /// A `Symbol` fact that bypassed the constructor is refused by the document too.
+    #[test]
+    fn a_recorded_symbol_fact_without_a_kind_is_rejected() {
+        let mut set = FactSet::new(FactScope {
+            workspace: "/workspace".to_string(),
+            snapshot: Digest::from_bytes([0x11; 32]),
+        });
+        let rejected = set.insert(
+            FactId::from_bytes([0x99; 32]),
+            Fact {
+                class: FactClass::Symbol,
+                symbol_kind: None,
+                scope_key: "scope".to_string(),
+                subject_key: "subject".to_string(),
+                mode: FactMode::Extracted,
+                attributes: AttributeMap::new(),
+                evidence: BTreeSet::from([evidence()]),
+            },
+        );
+
+        assert_eq!(rejected, Err(FactError::MissingSymbolKind));
+        assert!(set.is_empty());
     }
 
     /// A second, different record: the evidence set is part of the document, so a fact

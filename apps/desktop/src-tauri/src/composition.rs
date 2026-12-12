@@ -23,13 +23,14 @@
 
 use architecture_application::AppState;
 use architecture_application::ports::{
-    GlobalConfigStore as GlobalConfigStorePort, PortError, ProjectConfigStore, SessionCoordinator,
-    WorkspaceDiscovery,
+    FrontendRegistry as FrontendRegistryPort, GlobalConfigStore as GlobalConfigStorePort,
+    PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
 };
 use architecture_domain::{IgnoreConfig, ProjectRef, Workspace};
 use architecture_infrastructure::config::{GlobalConfig, GlobalConfigStore, ProjectConfig};
 use architecture_infrastructure::error::AppError;
 use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
+use architecture_infrastructure::language::registry::FrontendRegistry;
 use architecture_infrastructure::manifest::{ManifestRegistry, register_default_adapters};
 use architecture_infrastructure::workspace_discovery::WorkspaceDiscoveryService;
 use architecture_transport_grpc::server::{GrpcServer, ServerSettings};
@@ -49,6 +50,8 @@ pub struct AppComposition {
     pub coordinator: Arc<IndexingCoordinator>,
     /// The single manifest registry instance discovery and indexing share.
     pub manifest_registry: Arc<ManifestRegistry>,
+    /// The frontend registry the run selects a language frontend from (RFC-003 §7.3).
+    pub frontend_registry: Arc<dyn FrontendRegistryPort>,
 }
 
 /// Build the whole object graph once, at bootstrap.
@@ -57,10 +60,17 @@ pub fn build() -> AppComposition {
     register_default_adapters(&mut registry);
     let manifest_registry = Arc::new(registry);
 
+    // The frontends the run reads source files with. RFC-003 §7.3 puts the registry here
+    // and not in the coordinator: nothing constructs its own frontend, and application
+    // names the port without ever naming a grammar.
+    let frontend_registry: Arc<dyn FrontendRegistryPort> =
+        Arc::new(FrontendRegistry::with_defaults());
+
     // One registry instance for both sides: discovery resolves manifests through it
     // and the coordinator runs over it, exactly as before the inversion.
-    let coordinator = Arc::new(IndexingCoordinator::with_registry(
+    let coordinator = Arc::new(IndexingCoordinator::with_adapters(
         manifest_registry.clone(),
+        frontend_registry.clone(),
     ));
 
     let discovery: Arc<dyn WorkspaceDiscovery> = Arc::new(DiscoveryAdapter {
@@ -89,6 +99,7 @@ pub fn build() -> AppComposition {
         state,
         coordinator,
         manifest_registry,
+        frontend_registry,
     }
 }
 
@@ -236,6 +247,56 @@ mod tests {
             composition.manifest_registry.as_ref(),
             composition.coordinator.manifest_registry()
         ));
+    }
+
+    /// RFC-003 §7.3: the frontend registry is built here and injected, and the run reads
+    /// source files with exactly that instance — one registry, one set of frontends, no
+    /// global and no construction inside the coordinator.
+    #[test]
+    fn test_composition_injects_one_frontend_registry_into_the_run() {
+        let root = scratch_dir("frontends");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "pub struct Point { pub x: u32 }\n").unwrap();
+        fs::write(
+            root.join("src/app.ts"),
+            "export function greet(name: string): string {\n  return name;\n}\n",
+        )
+        .unwrap();
+
+        let composition = build();
+        assert!(
+            Arc::ptr_eq(
+                &composition.frontend_registry,
+                &composition.coordinator.frontend_registry()
+            ),
+            "the run must use the registry the composition root built"
+        );
+
+        let workspace =
+            workspace_service::open_workspace(&composition.state, root.clone()).unwrap();
+        let session_id = architecture_application::indexing_service::start_indexing(
+            &composition.state,
+            workspace.id.clone(),
+            IndexingConfig::default(),
+        )
+        .expect("a session through the application port");
+        composition.coordinator.run_indexing(&session_id).unwrap();
+
+        // Pass 2 read both files with the injected frontends and held what they asserted.
+        let extraction = composition
+            .coordinator
+            .extraction(&session_id)
+            .expect("a completed run holds its facts");
+        assert!(extraction.parses.contains_key("src/lib.rs"));
+        assert!(extraction.parses.contains_key("src/app.ts"));
+        assert_eq!(extraction.unclaimed, 0);
+        assert!(
+            extraction.facts.len() > 2,
+            "both files assert more than their module entity: {}",
+            extraction.facts.len()
+        );
+
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

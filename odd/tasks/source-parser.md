@@ -113,8 +113,28 @@ Scope: a Tree-sitter syntax frontend behind an IR fact contract. The reference r
 - **T4** — TypeScript frontend behind the same port, as the neutrality proof; a contract
   change needed to admit it is the finding that the design is not language-neutral.
   Spec: S4.
-- **T5** — Indexer passes 1 and 2 over the port: physical structure, per-file extraction.
-  Resolution stays out of scope. Spec: S6.
+- **T6** — The symbol kind on a fact. Both frontends emit symbols and neither can say
+  which kind, so `SymbolId`'s third input (§8.7: container, symbol kind, declared name,
+  ordinal) does not exist and a `struct Point` and a `fn Point` in one module are one
+  symbol. `Fact` gains `symbol_kind: Option<SymbolKind>`, set exactly when the class is
+  `Symbol` and rejected otherwise, carried by both frontends and encoded additively — no
+  schema bump, because §8.6's rule is additive ⇒ minor and the byte change is the same one
+  §8.1 already documents for an added section; the golden is regenerated, not edited.
+  Spec: S5, S7.
+- **T5** — Indexer passes 1 and 2 over the port. Measured starting point: `run_indexing`
+  goes discovery → hashing → snapshot → verify → complete, `LanguageFrontend` is
+  constructed only by tests, no language detection exists (two hardcoded extension lists
+  that do not consult `descriptors()`), and nothing in the pipeline holds a `FactSet`.
+  Scope: a frontend-registry port in `architecture-application` (RFC-003 §7.3 wants the
+  registry built in `apps/desktop` and injected), an implementation in infrastructure over
+  the two frontends, and a pass 2 inside `run_indexing` that selects a frontend per
+  admitted source file by extension, calls `extract` with the run's scope keys, accumulates
+  the facts in a run-scoped `FactSet` and surfaces each file's parse status through the
+  session — a `Failed` parse becomes a warning, `Partial` is counted, and a file no
+  frontend claims is skipped without a warning. The facts are **held by the run and
+  reported, not persisted**: `DR-LF-02` has not amended RFC-002 for the `parses` section
+  and IR-9 has no assembler, so persisting would invent both. Resolution stays out of
+  scope. Spec: S6.
 
 ## Slice boundary
 
@@ -264,3 +284,67 @@ onward as the next one.
   mode of its own evidence records can no longer disagree (`FactError::EvidenceModeMismatch`),
   because §8.1 property 6 gives one classifier per fact. Recorded here because the review
   that found the evidence-merge defect named this as the next one of the same family.
+- **L11** — 2026-12-09, T3 landed. The port is `LanguageFrontend` in
+  `architecture-application::ports` and the implementation is
+  `architecture-infrastructure::language::rust` on `tree-sitter 0.27.2` +
+  `tree-sitter-rust 0.24.2` (workspace pins, per RFC-003 §8.1). The IR edge in
+  `architecture-application` is approved by RFC-002 §7.2's own sentence that the assembler
+  lives in Application; `docs/LAYERS.md` G3/G4 and RFC-002 §7.2/§7.3 carry dated
+  corrections with freshly executed `cargo tree` output, so the documents and the tree
+  stop contradicting. Fixtures live in `crates/architecture-infrastructure/tests/fixtures/rust/`.
+  Measured: 25 application + 150 infrastructure + 6 frontend + 4 precedent tests pass twice
+  unchanged; clippy `-D warnings`, `cargo fmt --all --check` and `check-docs.py` all clean;
+  `cargo tree -p architecture-application --edges normal` shows no parser. Consequences
+  recorded rather than hidden: the snapshot adapter axis gains `("rust-frontend","0.1.0")`,
+  so every subsequent `SnapshotId` changes while fact ids do not (§8.6), and two tests make
+  that visible. Gaps named for the next slice: a `Fact` still carries no symbol kind, so
+  `SymbolId` cannot distinguish a struct from a function of the same name; two `use` lines
+  of one module importing the same package collapse onto one relation key, so `rust:glob`
+  is not yet trustworthy; and RFC-002 §8.1 says `FactSet` carries `parses` while the IR
+  does not have the field, because `DR-LF-02` is still a request.
+- **L12** — 2026-12-09, T4 landed and the neutrality claim survived contact: the
+  `LanguageFrontend` port, `architecture-ir` and `language/rust.rs` were **not touched** to
+  admit TypeScript (`git diff --name-only` on those paths: zero files). The frontend is
+  `language::typescript` on `tree-sitter-typescript 0.23.2`, id `ts-frontend`, version
+  `0.1.0`, emitting the same four kinds through RFC-002 §8.10's equivalence table, with
+  the `ts:` namespace closed at `ts:type_only`, `ts:inline_module` and
+  `ts:unresolved_reference`. The proof is a test with 13 rows, each pairing an existing
+  unmodified Rust fixture with a TypeScript one and asserting both the RFC expectation and
+  `ts_set == rust_set`. Measured: 25 + 157 + 6 + 9 + 4 tests, two runs with identical
+  totals; clippy, `fmt --all --check` and `check-docs.py` clean; no parser reachable from
+  `architecture-application` or `architecture-ir`. The snapshot adapter axis gains a sixth
+  pair, so every `SnapshotId` changes again while fact ids do not. Gaps carried forward,
+  unchanged: no symbol kind on a fact, relation ends in the subject key until IR-5, and no
+  `parses` section until RFC-002 amends for `DR-LF-02`.
+- **L13** — 2026-12-09, T6 landed, and its own risk list produced the defect that mattered:
+  with the kind expressible but absent from the subject key, two declarations of one name
+  still shared a `FactId` and the evidence merge unioned them into one fact asserting two
+  different things. The subject key now carries the kind
+  (`symbol:<kind>:<container>::<name>`), a `Declares` end that names a just-emitted
+  declaration moves with it, and both frontends go to `0.2.0` because what they emit
+  changed — §8.6 makes the extractor set a versioning axis exactly so that is not hidden.
+  Regression tests in both languages: a struct and a function of the same name are two
+  facts, two ids, two kinds, no merge. Measured: 279 tests across the three crates, two runs
+  with identical counts; clippy, `fmt --all --check` and `check-docs.py` clean. The IR
+  document golden moved once, regenerated by its helper (`ef5394e7…`, 2084 bytes), and
+  `fact_id_golden` did not move: the kind is not a `FactId` input. Still open and stated:
+  ends the syntax cannot resolve stay untagged paths, and `FactSet::insert` does not police
+  a caller-supplied id that puts two kinds on one fact, because the frontends can no longer
+  produce one.
+- **L14** — 2026-12-09, T5 landed: the indexer actually parses. A `FrontendRegistry` port
+  selects a frontend by descriptor-claimed extension, infrastructure implements it over
+  both frontends, and `apps/desktop` builds and injects it once (RFC-003 §7.3). Pass 2 runs
+  inside `run_indexing` after the snapshot id is derived and before the snapshot is sealed,
+  accumulating one run-scoped `FactSet` and one parse record per canonical path; `Failed`
+  is a `ParserError` warning, `Partial` is counted, unclaimed source is skipped unread. The
+  facts are held and reported, never persisted, because `DR-LF-02` has not amended RFC-002
+  and IR-9 has no assembler. Measured: 26 application + 161 infrastructure + 49 transport +
+  34 desktop tests, infrastructure run twice with identical totals; clippy `-D warnings`,
+  `fmt --all --check` and `check-docs.py` clean; `cargo tree -p architecture-application`
+  still finds no parser. Two pre-existing or inherited defects surfaced and were fixed or
+  named: a `run_indexing` session copy that rolled the published status back to `Pending`
+  (fixed with `advance()`), and the facts-in-memory boundary that a later step must persist
+  once the parse section exists. Still open: no package coordinates reach a frontend, so a
+  package import stays unresolved; `.tsx`/`.js`/`.jsx` are source to the walker and claimed
+  by nobody; pass 2 re-reads each claimed file.
+

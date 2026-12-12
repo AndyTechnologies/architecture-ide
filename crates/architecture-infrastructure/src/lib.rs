@@ -44,6 +44,9 @@
 //! `graph::contract_suite` is the reusable Level A suite every backend must satisfy,
 //! which is why it names the trait and never a storage type.
 //!
+//! `language` holds the frontends RFC-003 puts behind `ports::LanguageFrontend`; it is
+//! the only module in the workspace that names a parser or a grammar (RFC-002 §8.8).
+//!
 //! `session_bus` is the adapter behind `SessionCoordinator::watch_session`: it owns
 //! the sequence counter, the 256-event replay ring and the subscriber registry that
 //! `docs/rfc/f0.2/STREAMING-PROTOCOL.md` specifies, so the protocol's concurrency
@@ -56,6 +59,7 @@ pub mod graph;
 pub mod hashing;
 pub mod ignore;
 pub mod indexing_coordinator;
+pub mod language;
 pub mod manifest;
 pub mod persistence;
 pub mod session_bus;
