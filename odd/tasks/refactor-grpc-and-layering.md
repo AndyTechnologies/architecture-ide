@@ -2594,7 +2594,7 @@ Every hunk is one of exactly two kinds:
 One consequence: the `crate::error::AppError` spellings (13 call sites) are unchanged.
 The host passed that path through `src-tauri/src/lib.rs`'s `mod error` re-export (L20), so
 the crate reproduces the same shim privately at
-`crates/architecture-application/src/lib.rs:49@sha256:e454dde30742d2e8` (`pub(crate) mod error { pub use
+`crates/architecture-application/src/lib.rs:49@sha256:c76c0b5e03659ef2` (`pub(crate) mod error { pub use
 architecture_infrastructure::error::AppError; }`). It is `pub(crate)` deliberately:
 `AppError` is infrastructure's type and not this crate's public contract, so nothing new
 is exported. F4 replaces it with the application-level error S5 requires.
@@ -2609,7 +2609,7 @@ needs `FileWalker`, `Hasher`, `ConfigStore`, `TaskExecutor` and `SessionStore` i
 `architecture_application::ports`, which do not exist yet.
 
 The sentence recorded verbatim, in the crate documentation at
-`crates/architecture-application/src/lib.rs:12-16@sha256:4bfc8f7bdd6dbe30`, and restated in condensed form as
+`crates/architecture-application/src/lib.rs:12-16@sha256:2474e7ea812c8df3`, and restated in condensed form as
 the comment above the new dependency in `crates/architecture-application/Cargo.toml`:
 
 > The dependency on `architecture-infrastructure` in this crate is TEMPORARY:
@@ -2955,7 +2955,7 @@ build and none of which this slice was allowed to edit:
    correction and of a deletion, and the path is named without a line.
 5. Historical prose that names the pre-split paths on purpose — the `mod error` re-export's doc
    comment in `apps/desktop/src-tauri/src/lib.rs` (line 23 when this slice read it),
-   `crates/architecture-application/Cargo.toml:9@sha256:f00a94003db8a144`, `crates/architecture-application/src/lib.rs:25,30,46@sha256:6b8df700f3ee46e2`,
+   `crates/architecture-application/Cargo.toml:9@sha256:9d065a594fb0b423`, `crates/architecture-application/src/lib.rs:25,30,46@sha256:db6aee2619f26b8b`,
    `crates/architecture-application/src/application.rs:7@sha256:4bc47d33ab28a8a5`, `crates/architecture-models/src/models.rs:3@sha256:4c6306d2a6a0fad9` —
    was left alone: each records where a file came from, and rewriting them would erase the
    audit trail those sentences exist to preserve. **F9, 2026-12-11 (`94b27a8`):** the `mod error`
@@ -3681,7 +3681,7 @@ documentation rather than implied:
    must resolve to the root the registry already holds; comparing raw paths would have
    registered a second workspace for the same directory, which is the opposite regression.
 
-The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127@sha256:6eb22849f6ebc125`)
+The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127@sha256:2c2a9b4603ae455a`)
 and it delegates to the service call the open itself starts with:
 
 ```text
@@ -4957,7 +4957,7 @@ and `hash_global_config(&GlobalConfig::default())` is still
 `2e6911b24385271e9bbff954c9c877344d149f98599e67e8dbcd80f60808899f`. Both were captured
 from the pre-move implementation (`GlobalConfig::default().hash()`) **before** the type
 moved and are pinned by tests, because that digest feeds snapshot identity: a change there
-would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554@sha256:e3b0c44298fc1c14`
+would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:554@sha256:de70608469e2befe`
 is the one call site that changed, from `.hash()` to
 `config::hash_global_config(&GlobalConfig::default())`.
 

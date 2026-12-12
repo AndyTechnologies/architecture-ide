@@ -5,12 +5,14 @@
 //! construction order, and that a non-finite float cannot reach the encoding at
 //! all (RFC-002 §8.12 invariant 2, FR-IR-017).
 //!
-//! The fixture is deliberately hostile to insertion order: its three facts are
+//! The fixture is deliberately hostile to insertion order: its four facts are
 //! inserted in an order that is **not** their id order, every attribute map —
 //! including the nested one — is inserted in an order that is not its key order, and
 //! every evidence set (§8.4) is filled in an order that is not its record order. An
 //! implementation that let insertion order (or a `HashMap`) reach the bytes would
-//! fail `equal_fact_sets_encode_to_identical_bytes` and the pinned hash.
+//! fail `equal_fact_sets_encode_to_identical_bytes` and the pinned hash. One of the
+//! four is a `Symbol` fact, so the symbol kind's presence flag and token (§8.2) are
+//! pinned by the golden both ways.
 //!
 //! The pinned digest, the pinned byte count and the golden document are
 //! **regenerated** from the implementation and never edited by hand: the
@@ -24,6 +26,8 @@ use architecture_ir::fact::{
     Fact, FactClass, FactError, FactId, FactMode, FactScope, FactSet, IR_SCHEMA_VERSION,
 };
 use architecture_ir::identity::Digest;
+use architecture_ir::symbol::SymbolKind;
+use std::collections::BTreeSet;
 
 /// One fixture fact before it is turned into a [`Fact`]: the content is declared
 /// once, and the construction order is a parameter, so the two builders below
@@ -31,6 +35,7 @@ use architecture_ir::identity::Digest;
 struct FixtureFact {
     id_byte: u8,
     class: FactClass,
+    symbol_kind: Option<SymbolKind>,
     scope_key: &'static str,
     subject_key: &'static str,
     mode: FactMode,
@@ -66,6 +71,7 @@ fn fixture_facts() -> Vec<FixtureFact> {
         FixtureFact {
             id_byte: 0x7f,
             class: FactClass::Entity,
+            symbol_kind: None,
             scope_key: "crates/architecture-ir/src/lib.rs",
             subject_key: "crate:architecture_ir",
             mode: FactMode::Extracted,
@@ -110,6 +116,7 @@ fn fixture_facts() -> Vec<FixtureFact> {
         FixtureFact {
             id_byte: 0x01,
             class: FactClass::Declaration,
+            symbol_kind: None,
             scope_key: "Cargo.toml",
             subject_key: "package:architecture-ir",
             mode: FactMode::Declared,
@@ -152,8 +159,32 @@ fn fixture_facts() -> Vec<FixtureFact> {
             ],
         },
         FixtureFact {
+            id_byte: 0x24,
+            class: FactClass::Symbol,
+            // The one fact of the fixture that carries §8.2's symbol kind, so the
+            // presence flag and the kind token are pinned by the golden both ways.
+            symbol_kind: Some(SymbolKind::Struct),
+            scope_key: "crates/architecture-ir/src/fact.rs",
+            subject_key: "crates/architecture-ir/src/fact.rs::Fact",
+            mode: FactMode::Extracted,
+            attributes: vec![("rust:visibility", AttributeValue::from("public"))],
+            evidence: vec![FixtureEvidence {
+                kind: EvidenceKind::Syntax,
+                path: "crates/architecture-ir/src/fact.rs",
+                start: (56, 0),
+                end: (57, 1),
+                producer_id: "rust-frontend",
+                producer_version: "0.1.0",
+                mode: FactMode::Extracted,
+                content_byte: 0xd1,
+                rule: None,
+                inputs: &[],
+            }],
+        },
+        FixtureFact {
             id_byte: 0x42,
             class: FactClass::Relation,
+            symbol_kind: None,
             scope_key: "crates/architecture-ir/src/lib.rs",
             subject_key: "rel:imports:serde",
             mode: FactMode::Inferred,
@@ -233,14 +264,26 @@ fn fact(fixture: &FixtureFact, reversed: bool) -> Fact {
         attributes.reverse();
         records.reverse();
     }
-    Fact::new(
-        fixture.class,
-        fixture.scope_key,
-        fixture.subject_key,
-        fixture.mode,
-        attribute_map(&attributes),
-        records.iter().map(evidence).collect(),
-    )
+    let attributes = attribute_map(&attributes);
+    let evidence = records.iter().map(evidence).collect();
+    match fixture.symbol_kind {
+        Some(kind) => Fact::new_symbol(
+            kind,
+            fixture.scope_key,
+            fixture.subject_key,
+            fixture.mode,
+            attributes,
+            evidence,
+        ),
+        None => Fact::new(
+            fixture.class,
+            fixture.scope_key,
+            fixture.subject_key,
+            fixture.mode,
+            attributes,
+            evidence,
+        ),
+    }
     .expect("a fixture fact carries evidence")
 }
 
@@ -281,9 +324,12 @@ fn fixture_insertion_order_differs_from_fact_id_order() {
     let set = fact_set_inserted_unsorted();
     let keys: Vec<FactId> = set.facts.keys().copied().collect();
 
-    // Inserted as 0x7f, 0x01, 0x42; iterated in id byte order.
-    assert_eq!(keys, vec![fact_id(0x01), fact_id(0x42), fact_id(0x7f)]);
-    assert_eq!(set.len(), 3);
+    // Inserted as 0x7f, 0x01, 0x24, 0x42; iterated in id byte order.
+    assert_eq!(
+        keys,
+        vec![fact_id(0x01), fact_id(0x24), fact_id(0x42), fact_id(0x7f)]
+    );
+    assert_eq!(set.len(), 4);
 }
 
 /// The evidence half of the same hostility: the unsorted builder fills a fact's
@@ -361,6 +407,7 @@ fn a_fact_without_evidence_is_rejected_and_leaves_the_set_unchanged() {
         FactId::from_bytes([0x99; 32]),
         Fact {
             class: FactClass::Entity,
+            symbol_kind: None,
             scope_key: "crates/architecture-ir/src/lib.rs".to_string(),
             subject_key: "crate:architecture_ir".to_string(),
             mode: FactMode::Extracted,
@@ -381,6 +428,73 @@ fn a_fact_without_evidence_is_rejected_and_leaves_the_set_unchanged() {
     assert!(set.get(&FactId::from_bytes([0x99; 32])).is_none());
 }
 
+/// §8.2's symbol kind holds on the document as well as on the constructor: a `Symbol`
+/// fact with no kind is not a symbol fact, and a kind on any other class is a
+/// producer error. Both rejections are total.
+#[test]
+fn a_symbol_kind_is_required_by_a_symbol_fact_and_refused_by_every_other_class() {
+    let mut set = fact_set_inserted_unsorted();
+    let before_bytes = set.canonical_bytes();
+    let before_len = set.len();
+
+    let symbol_without_kind = Fact {
+        class: FactClass::Symbol,
+        symbol_kind: None,
+        scope_key: "crates/architecture-ir/src/fact.rs".to_string(),
+        subject_key: "crates/architecture-ir/src/fact.rs::Fact".to_string(),
+        mode: FactMode::Extracted,
+        attributes: AttributeMap::new(),
+        evidence: BTreeSet::from([evidence(&FixtureEvidence {
+            kind: EvidenceKind::Syntax,
+            path: "crates/architecture-ir/src/fact.rs",
+            start: (0, 0),
+            end: (1, 0),
+            producer_id: "rust-frontend",
+            producer_version: "0.1.0",
+            mode: FactMode::Extracted,
+            content_byte: 0xd2,
+            rule: None,
+            inputs: &[],
+        })]),
+    };
+    assert_eq!(
+        set.insert(FactId::from_bytes([0x98; 32]), symbol_without_kind),
+        Err(FactError::MissingSymbolKind)
+    );
+
+    let entity_with_kind = Fact {
+        class: FactClass::Entity,
+        symbol_kind: Some(SymbolKind::Field),
+        scope_key: "crates/architecture-ir/src/lib.rs".to_string(),
+        subject_key: "crate:architecture_ir".to_string(),
+        mode: FactMode::Extracted,
+        attributes: AttributeMap::new(),
+        evidence: BTreeSet::from([evidence(&FixtureEvidence {
+            kind: EvidenceKind::Syntax,
+            path: "crates/architecture-ir/src/lib.rs",
+            start: (0, 0),
+            end: (1, 0),
+            producer_id: "rust-frontend",
+            producer_version: "0.1.0",
+            mode: FactMode::Extracted,
+            content_byte: 0xd3,
+            rule: None,
+            inputs: &[],
+        })]),
+    };
+    assert_eq!(
+        set.insert(FactId::from_bytes([0x97; 32]), entity_with_kind),
+        Err(FactError::UnexpectedSymbolKind {
+            class: FactClass::Entity
+        })
+    );
+
+    assert_eq!(set.len(), before_len);
+    assert_eq!(set.canonical_bytes(), before_bytes);
+    assert!(set.get(&FactId::from_bytes([0x98; 32])).is_none());
+    assert!(set.get(&FactId::from_bytes([0x97; 32])).is_none());
+}
+
 /// The hash of a known `FactSet` is pinned. A mismatch means the canonical
 /// encoding changed: either the layout was edited without a schema-version bump,
 /// or an unordered container leaked into the bytes. The value is the BLAKE3 digest
@@ -391,7 +505,7 @@ fn a_fact_without_evidence_is_rejected_and_leaves_the_set_unchanged() {
 fn fact_set_golden_hash_is_pinned() {
     assert_eq!(
         fact_set_inserted_unsorted().canonical_hash().to_hex(),
-        "7b60ce88b7d81e274df90b957a796291698701191ede64bad72c218c4dc8e3ba"
+        "ef5394e708f5f439d3d3b2c7e9ab87eb1499d4f22129ad2c11aff6c345a9e7de"
     );
 }
 
@@ -404,7 +518,7 @@ fn fact_set_golden_hash_is_pinned() {
 fn golden_document_bytes_are_pinned() {
     let bytes = fact_set_inserted_unsorted().canonical_bytes();
 
-    assert_eq!(bytes.len(), 1695);
+    assert_eq!(bytes.len(), 2084);
     assert_eq!(
         hex::encode(&bytes),
         include_str!("fixtures/fact-set.golden.hex").trim()

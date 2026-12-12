@@ -215,6 +215,7 @@ fn a_fact_and_its_evidence_cannot_disagree_about_the_mode() {
     let mut set = FactSet::new(scope());
     let mismatched = Fact {
         class: FactClass::Entity,
+        symbol_kind: None,
         scope_key: SCOPE_KEY.to_string(),
         subject_key: SUBJECT_KEY.to_string(),
         mode: FactMode::Extracted,
