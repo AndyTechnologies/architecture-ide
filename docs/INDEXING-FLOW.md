@@ -11,19 +11,17 @@ arquitectónica. Todavía no ensambla ni persiste el grafo definitivo.
 
 ```mermaid
 flowchart TD
- A[Frontend: pulsar Indexar] --> B[Host Tauri / Rust]
- B --> C[Puerto SessionCoordinator]
- C --> D[IndexingCoordinator]
- D --> E[Walker]
- D --> F[Hashing]
- D --> G[Registry]
- G --> H[LanguageFrontend / Tree-sitter]
- E --> I[Snapshot + Facts]
+ A["Frontend: pulsar Indexar"] --> B["Host Tauri / Rust"]
+ B --> C["Puerto SessionCoordinator"]
+ C --> D["IndexingCoordinator"]
+ D --> E["Walker"]
+ D --> F["Hashing"]
+ D --> G["Registry"]
+ G --> H["LanguageFrontend / Tree-sitter"]
+ E --> I["Snapshot + Facts"]
  F --> I
  H --> I
- I -. pendiente .-> J[Ensamblador y persistencia]
- classDef pending stroke:#d97706,stroke-dasharray:5 5;
- class J pending;
+ I -.-> J["Ensamblador y persistencia (pendiente)"]
 ```
 
 El coordinador es el director de orquesta: delega el recorrido, la identificación y el análisis.
@@ -46,11 +44,11 @@ mi-proyecto/
 
 ```mermaid
 flowchart TD
- W[Walker: discover_and_classify] --> S[Código fuente: .rs]
- W --> M[Manifiesto: Cargo.toml]
- W --> O[Otro: README.md]
- W --> B[Binario: logo.png]
- W --> R[Diagnósticos y clasificaciones especiales]
+ W["Walker: discover_and_classify"] --> S["Código fuente: .rs"]
+ W --> M["Manifiesto: Cargo.toml"]
+ W --> O["Otro: README.md"]
+ W --> B["Binario: logo.png"]
+ W --> R["Diagnósticos y clasificaciones especiales"]
 ```
 
 El Walker recorre carpetas con las reglas de exclusión y devuelve `DiscoveryResult`, con archivos
@@ -62,15 +60,15 @@ advertencias. Aquí todavía no se analiza el código.
 
 ```mermaid
 flowchart TD
- A[main.rs] --> H1[BLAKE3: a81f29c...]
- B[user.rs] --> H2[BLAKE3: b93d17e...]
- C[service.rs] --> H3[BLAKE3: c72a45b...]
- H1 --> I[Inventario ordenado de SnapshotFileEntry]
+ A["main.rs"] --> H1["BLAKE3: a81f29c..."]
+ B["user.rs"] --> H2["BLAKE3: b93d17e..."]
+ C["service.rs"] --> H3["BLAKE3: c72a45b..."]
+ H1 --> I["Inventario ordenado de SnapshotFileEntry"]
  H2 --> I
  H3 --> I
- I --> S[SnapshotId]
- K[Configuración, esquema y versiones de adaptadores] --> S
- S --> F[FactScope: workspace + snapshot]
+ I --> S["SnapshotId"]
+ K["Configuración, esquema y versiones de adaptadores"] --> S
+ S --> F["FactScope: workspace + snapshot"]
 ```
 
 El hash identifica el contenido; el SnapshotId identifica el estado del proyecto y su configuración
@@ -88,13 +86,13 @@ la pasada 2 relee los archivos reclamados, pues el hashing descarta el contenido
 
 ```mermaid
 flowchart TD
- A[Archivo fuente] --> R[FrontendRegistry: select]
- R -->|.rs| B[RustFrontend]
- R -->|.ts| C[TypeScriptFrontend]
- R -->|.tsx / .js / .jsx| D[Sin frontend: unclaimed]
- B --> T[Tree-sitter]
+ A["Archivo fuente"] --> R["FrontendRegistry: select"]
+ R -->|".rs"| B["RustFrontend"]
+ R -->|".ts"| C["TypeScriptFrontend"]
+ R -->|".tsx / .js / .jsx"| D["Sin frontend: unclaimed"]
+ B --> T["Tree-sitter"]
  C --> T
- T --> E[Extracted: facts + parse]
+ T --> E["Extracted: facts + parse"]
 ```
 
 El registry selecciona por las extensiones declaradas. El coordinador lee el texto solo si existe un
@@ -120,13 +118,13 @@ mod users {
 
 ```mermaid
 flowchart TD
- A[source_file] --> B[mod_item: users]
- B --> C[struct_item: User]
- B --> D[impl_item: User]
- C --> E[field_declaration: id]
- C --> F[field_declaration: name]
- D --> G[function_item: save]
- G --> H[call_expression: database::insert]
+ A["source_file"] --> B["mod_item: users"]
+ B --> C["struct_item: User"]
+ B --> D["impl_item: User"]
+ C --> E["field_declaration: id"]
+ C --> F["field_declaration: name"]
+ D --> G["function_item: save"]
+ G --> H["call_expression: database::insert"]
 ```
 
 Árbol sintáctico simplificado: se omiten nodos intermedios. Tree-sitter reconoce la sintaxis; el
@@ -140,12 +138,12 @@ en un módulo o struct; los métodos de un `impl` se asocian al tipo, no al mód
 
 ```mermaid
 flowchart TD
- A[walk: archivo] --> B[users: nuevo contenedor]
- B --> C[User: nuevo contenedor]
- C --> D[id: campo de User]
- C --> E[name: campo de User]
- B --> F[impl User]
- F --> G[save: método asociado a User]
+ A["walk: archivo"] --> B["users: nuevo contenedor"]
+ B --> C["User: nuevo contenedor"]
+ C --> D["id: campo de User"]
+ C --> E["name: campo de User"]
+ B --> F["impl User"]
+ F --> G["save: método asociado a User"]
 ```
 
 | Paso | Nodo | Contenedor al entrar | Resultado |
@@ -168,10 +166,10 @@ se extrajo la información.
 
 ```mermaid
 flowchart TD
- U[Entidad: users] -->|Declares| S[Struct: User]
- S -->|Declares| I[Field: id]
- S -->|Declares| N[Field: name]
- S -. asociación conceptual .-> F[Function: save]
+ U["Entidad: users"] -->|Declares| S["Struct: User"]
+ S -->|Declares| I["Field: id"]
+ S -->|Declares| N["Field: name"]
+ S -.-> F["Function: save (asociación conceptual)"]
 ```
 
 Este grafo es conceptual: no presupone que los extremos sin resolver tengan ya una identidad
@@ -187,12 +185,12 @@ un conflicto de modo se reporta como advertencia.
 
 ```mermaid
 flowchart TD
- A[Tree-sitter parse] --> B{Resultado}
- B --> C[Complete: análisis completo]
- B --> D[Partial: conserva hechos sanos y rangos de error]
- B --> E[Failed: análisis fallido]
- E --> F[Warning ParserError]
- C --> G[Continuar con otros archivos]
+ A["Tree-sitter parse"] --> B{"Resultado"}
+ B --> C["Complete: análisis completo"]
+ B --> D["Partial: conserva hechos sanos y rangos de error"]
+ B --> E["Failed: análisis fallido"]
+ E --> F["Warning ParserError"]
+ C --> G["Continuar con otros archivos"]
  D --> G
  F --> G
 ```
@@ -220,25 +218,19 @@ y la enmienda de RFC-002 para la sección de parseo (`DR-LF-02`).
 
 ```mermaid
 flowchart LR
- subgraph A[user.rs]
- U[User] --> S[save]
- end
- subgraph B[database.rs]
- I[insert]
- end
- S -. Calls: pendiente de resolución .-> I
+ A["user.rs: User.save"] -.-> B["database.rs: insert (Calls, pendiente de resolución)"]
 ```
 
 ## 10. Propuesta de evolución
 
 ```mermaid
 flowchart TD
- A[Walker: qué archivos existen] --> B[Parser: qué contiene cada archivo]
- B --> C[Facts: entidades y relaciones detectadas]
- C -.-> D[Resolver: a qué entidad apunta cada referencia]
- D -.-> E[Assembler: representación arquitectónica]
- E -.-> F[Persistence: guardar resultado]
- F -.-> G[Visualization: mostrar grafo]
+ A["Walker: qué archivos existen"] --> B["Parser: qué contiene cada archivo"]
+ B --> C["Facts: entidades y relaciones detectadas"]
+ C -.-> D["Resolver: a qué entidad apunta cada referencia"]
+ D -.-> E["Assembler: representación arquitectónica"]
+ E -.-> F["Persistence: guardar resultado"]
+ F -.-> G["Visualization: mostrar grafo"]
 ```
 
 Mantener el resolver separado del parser: resolver una referencia puede requerir información de
