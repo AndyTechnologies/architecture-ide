@@ -58,6 +58,7 @@ fn coordinator_with(frontends: Arc<dyn FrontendRegistry>) -> IndexingCoordinator
 fn run_facts(coordinator: &IndexingCoordinator, session: &SessionId, path: &str) -> Vec<Fact> {
     let extraction = coordinator
         .extraction(session)
+        .unwrap()
         .expect("a completed run holds the facts it extracted");
     let mut facts: Vec<Fact> = extraction
         .facts
@@ -101,6 +102,7 @@ fn frontend_facts(
 fn parse_status(coordinator: &IndexingCoordinator, session: &SessionId, path: &str) -> ParseStatus {
     coordinator
         .extraction(session)
+        .unwrap()
         .expect("a completed run holds its parse records")
         .parses
         .get(path)
@@ -149,13 +151,16 @@ fn a_rust_and_a_typescript_file_yield_their_facts_and_complete_parses() {
         );
     }
 
-    let extraction = coordinator.extraction(&session).expect("held facts");
+    let extraction = coordinator
+        .extraction(&session)
+        .unwrap()
+        .expect("held facts");
     assert_eq!(extraction.parses.len(), 2, "both files were read");
     assert_eq!(extraction.unclaimed, 0, "both files were claimed");
 
     // The counts reach the session, the run's own observable channel: a failure is a
     // warning, but a partial parse is only ever a number and has to be reported somewhere.
-    let state = coordinator.get_session(&session).unwrap();
+    let state = coordinator.get_session(&session).unwrap().unwrap();
     assert_eq!(state.progress.status, IndexingStatus::Completed);
     assert_eq!(
         state.progress.message.as_deref(),
@@ -192,7 +197,7 @@ fn a_malformed_source_file_is_partial_and_still_contributes_facts() {
         !run_facts(&coordinator, &session, "src/broken.rs").is_empty(),
         "a partial parse still contributes the facts of what it read"
     );
-    let warnings = coordinator.get_session(&session).unwrap().warnings;
+    let warnings = coordinator.get_session(&session).unwrap().unwrap().warnings;
     assert!(
         warnings
             .iter()
@@ -213,7 +218,10 @@ fn a_source_file_no_frontend_claims_is_skipped_without_a_warning() {
 
     let session = index(&coordinator, &root);
 
-    let extraction = coordinator.extraction(&session).expect("held facts");
+    let extraction = coordinator
+        .extraction(&session)
+        .unwrap()
+        .expect("held facts");
     assert!(
         extraction.parses.contains_key("src/lib.rs"),
         "the claimed file was read"
@@ -223,7 +231,7 @@ fn a_source_file_no_frontend_claims_is_skipped_without_a_warning() {
         "no frontend claims Python, so nothing was read"
     );
     assert_eq!(extraction.unclaimed, 1);
-    let warnings = coordinator.get_session(&session).unwrap().warnings;
+    let warnings = coordinator.get_session(&session).unwrap().unwrap().warnings;
     assert!(
         warnings
             .iter()
@@ -231,7 +239,12 @@ fn a_source_file_no_frontend_claims_is_skipped_without_a_warning() {
         "a file no frontend claims is skipped silently"
     );
     assert_eq!(
-        coordinator.get_session(&session).unwrap().progress.status,
+        coordinator
+            .get_session(&session)
+            .unwrap()
+            .unwrap()
+            .progress
+            .status,
         IndexingStatus::Completed
     );
 }
@@ -336,7 +349,10 @@ fn a_file_classified_as_non_source_is_never_handed_to_a_frontend() {
         [] as [String; 0],
         "a text file is classified as non-source and never reaches a frontend"
     );
-    let extraction = coordinator.extraction(&session).expect("held facts");
+    let extraction = coordinator
+        .extraction(&session)
+        .unwrap()
+        .expect("held facts");
     assert!(extraction.parses.is_empty());
     assert_eq!(extraction.unclaimed, 1, "the Rust file is unclaimed here");
 }
@@ -364,7 +380,7 @@ fn a_failed_parse_becomes_a_warning_that_names_the_file() {
         parse_status(&coordinator, &session, "src/bad.rs"),
         ParseStatus::Failed { .. }
     ));
-    let session_state = coordinator.get_session(&session).unwrap();
+    let session_state = coordinator.get_session(&session).unwrap().unwrap();
     let failed: Vec<_> = session_state
         .warnings
         .iter()

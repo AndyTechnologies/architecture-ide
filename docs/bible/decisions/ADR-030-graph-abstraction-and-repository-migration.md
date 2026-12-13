@@ -131,7 +131,7 @@ removed during the migration.
 
   **Closed 2026-12-08.** The measurement above was correct on the day it was taken and
   the move landed afterwards, the same day (issue #37; `164678f`; log entry L37): the port is
-  `crates/architecture-application/src/ports.rs:221@sha256:0beb7dcd38a86450` and `ManifestRegistry` is
+  `crates/architecture-application/src/ports.rs:231@sha256:0beb7dcd38a86450` and `ManifestRegistry` is
   `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`. The Context sentence is
   therefore no longer literally true and no longer waits on an unexecuted move: the
   crate has no `ManifestAdapter`, and its only trait is `ArchitectureGraphRepository`

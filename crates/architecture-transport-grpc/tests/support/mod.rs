@@ -312,16 +312,16 @@ impl SessionCoordinator for FakeCoordinator {
         Err(PortError::new("indexing is not part of F6a"))
     }
 
-    fn get_session(&self, _session_id: &SessionId) -> Option<IndexingSession> {
-        None
+    fn get_session(&self, _session_id: &SessionId) -> Result<Option<IndexingSession>, PortError> {
+        Ok(None)
     }
 
-    fn list_sessions(&self) -> Vec<IndexingSession> {
-        Vec::new()
+    fn list_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Ok(Vec::new())
     }
 
-    fn list_active_sessions(&self) -> Vec<IndexingSession> {
-        Vec::new()
+    fn list_active_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Ok(Vec::new())
     }
 
     /// Every session this fake knows about is missing, because it owns none — the
@@ -507,29 +507,31 @@ impl SessionCoordinator for ScriptedCoordinator {
         self.start_session(workspace_id, config)
     }
 
-    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession> {
-        self.inner
+    fn get_session(&self, session_id: &SessionId) -> Result<Option<IndexingSession>, PortError> {
+        Ok(self
+            .inner
             .lock()
             .unwrap()
             .sessions
             .iter()
             .find(|session| &session.id == session_id)
-            .cloned()
+            .cloned())
     }
 
-    fn list_sessions(&self) -> Vec<IndexingSession> {
-        self.inner.lock().unwrap().sessions.clone()
+    fn list_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Ok(self.inner.lock().unwrap().sessions.clone())
     }
 
-    fn list_active_sessions(&self) -> Vec<IndexingSession> {
-        self.inner
+    fn list_active_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Ok(self
+            .inner
             .lock()
             .unwrap()
             .sessions
             .iter()
             .filter(|session| !session.is_terminal())
             .cloned()
-            .collect()
+            .collect())
     }
 
     /// Record the run and leave the session non-terminal: the fake has no pipeline,
