@@ -59,13 +59,16 @@ impl WorkspaceServiceApi for WorkspaceService {
 
     /// Close a workspace. Idempotent by contract: the application's boolean — "was
     /// anything closed" — is not part of the wire response and is deliberately not
-    /// converted into one.
+    /// converted into one. An *unreadable* registry is not idempotent success, so the
+    /// poison is reported as `INTERNAL` rather than answered as a close that happened
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
     async fn close_workspace(
         &self,
         request: Request<CloseWorkspaceRequest>,
     ) -> Result<Response<CloseWorkspaceResponse>, Status> {
         let workspace_id = conversion::workspace_id(&request.into_inner().workspace_id)?;
-        workspace_service::close_workspace(&self.state, &workspace_id);
+        workspace_service::close_workspace(&self.state, &workspace_id)
+            .map_err(|error| error_mapping::application_status(&error))?;
         Ok(Response::new(CloseWorkspaceResponse {}))
     }
 
@@ -74,7 +77,8 @@ impl WorkspaceServiceApi for WorkspaceService {
         &self,
         _request: Request<ListWorkspacesRequest>,
     ) -> Result<Response<ListWorkspacesResponse>, Status> {
-        let workspaces = workspace_service::list_workspaces(&self.state);
+        let workspaces = workspace_service::list_workspaces(&self.state)
+            .map_err(|error| error_mapping::application_status(&error))?;
         Ok(Response::new(conversion::list_workspaces_response(
             &workspaces,
         )))

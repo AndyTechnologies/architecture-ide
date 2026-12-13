@@ -69,8 +69,8 @@ mod tests {
         let coordinator = IndexingCoordinator::new();
 
         // Should start with no sessions
-        assert_eq!(coordinator.list_sessions().len(), 0);
-        assert_eq!(coordinator.list_active_sessions().len(), 0);
+        assert_eq!(coordinator.list_sessions().unwrap().len(), 0);
+        assert_eq!(coordinator.list_active_sessions().unwrap().len(), 0);
     }
 
     #[test]
@@ -87,7 +87,7 @@ mod tests {
 
         assert!(!session_id.0.is_empty());
 
-        let sessions = coordinator.list_sessions();
+        let sessions = coordinator.list_sessions().unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, session_id);
         assert_eq!(sessions[0].workspace_id, workspace_id);
@@ -136,16 +136,24 @@ mod tests {
         let session_id = coordinator
             .start_session(workspace_id, IndexingConfig::default())
             .unwrap();
-        let started_at = coordinator.get_session(&session_id).unwrap().started_at;
+        let started_at = coordinator
+            .get_session(&session_id)
+            .unwrap()
+            .unwrap()
+            .started_at;
         assert!(started_at.as_millis() > 0);
         assert_eq!(
-            coordinator.get_session(&session_id).unwrap().completed_at,
+            coordinator
+                .get_session(&session_id)
+                .unwrap()
+                .unwrap()
+                .completed_at,
             None
         );
 
         coordinator.cancel_session(&session_id).unwrap();
 
-        let cancelled = coordinator.get_session(&session_id).unwrap();
+        let cancelled = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(cancelled.started_at, started_at);
         assert!(
             cancelled
@@ -172,10 +180,10 @@ mod tests {
 
         assert_ne!(session1, session2);
 
-        let sessions = coordinator.list_sessions();
+        let sessions = coordinator.list_sessions().unwrap();
         assert_eq!(sessions.len(), 2);
 
-        let active = coordinator.list_active_sessions();
+        let active = coordinator.list_active_sessions().unwrap();
         assert_eq!(active.len(), 2);
     }
 
@@ -192,7 +200,7 @@ mod tests {
         // Cancel the session
         coordinator.cancel_session(&session_id).unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert!(session.is_terminal());
         assert_eq!(
             session.progress.status,
@@ -200,7 +208,7 @@ mod tests {
         );
 
         // Active sessions should not include cancelled
-        assert_eq!(coordinator.list_active_sessions().len(), 0);
+        assert_eq!(coordinator.list_active_sessions().unwrap().len(), 0);
     }
 
     #[test]
@@ -228,12 +236,12 @@ mod tests {
         let retry_id = coordinator.retry_session(&session_id).unwrap();
 
         assert_ne!(retry_id, session_id);
-        let retried = coordinator.get_session(&retry_id).unwrap();
+        let retried = coordinator.get_session(&retry_id).unwrap().unwrap();
         assert_eq!(retried.workspace_id, workspace_id);
         assert!(!retried.is_terminal());
 
         // The original session keeps its terminal state.
-        let original = coordinator.get_session(&session_id).unwrap();
+        let original = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             original.progress.status,
             architecture_domain::IndexingStatus::Cancelled
@@ -362,7 +370,7 @@ mod tests {
         let result = coordinator.run_indexing(&session_id);
         assert!(result.is_ok());
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Completed
@@ -388,7 +396,7 @@ mod tests {
         let result = coordinator.run_indexing(&session_id);
         assert!(result.is_ok());
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Completed
@@ -429,8 +437,8 @@ mod tests {
         assert!(result2.is_ok());
 
         // Both should complete
-        let s1 = coordinator.get_session(&session1).unwrap();
-        let s2 = coordinator.get_session(&session2).unwrap();
+        let s1 = coordinator.get_session(&session1).unwrap().unwrap();
+        let s2 = coordinator.get_session(&session2).unwrap().unwrap();
         assert_eq!(
             s1.progress.status,
             architecture_domain::IndexingStatus::Completed
@@ -474,7 +482,7 @@ mod tests {
         let started = Instant::now();
         let mut finished = None;
         while started.elapsed() < Duration::from_secs(60) {
-            if let Some(session) = coordinator.get_session(&session_id) {
+            if let Some(session) = coordinator.get_session(&session_id).unwrap() {
                 assert!(
                     session.progress.processed_files >= last_processed,
                     "progress regressed from {} to {}",
@@ -545,7 +553,7 @@ mod tests {
             .unwrap();
 
         assert!(coordinator.remove_session(&session_id).unwrap());
-        assert!(coordinator.get_session(&session_id).is_none());
+        assert!(coordinator.get_session(&session_id).unwrap().is_none());
         assert!(coordinator.cancel_session(&session_id).is_err());
         assert!(!coordinator.remove_session(&session_id).unwrap());
 
@@ -580,7 +588,7 @@ mod tests {
         }
 
         // The rejected attempt must not register a session.
-        assert_eq!(coordinator.list_sessions().len(), 1);
+        assert_eq!(coordinator.list_sessions().unwrap().len(), 1);
 
         // Once the first session is terminal a new one is allowed.
         coordinator.cancel_session(&first).unwrap();
@@ -588,7 +596,7 @@ mod tests {
             .start_session(workspace_id, config)
             .expect("starting after the first session became terminal");
         assert_ne!(second, first);
-        assert_eq!(coordinator.list_sessions().len(), 2);
+        assert_eq!(coordinator.list_sessions().unwrap().len(), 2);
     }
 
     #[test]
@@ -611,7 +619,7 @@ mod tests {
             )
             .unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Cancelled
@@ -642,6 +650,7 @@ mod tests {
         loop {
             let session = coordinator
                 .get_session(&session_id)
+                .unwrap()
                 .expect("the session must stay registered while indexing runs");
             if session.progress.processed_files > 0 {
                 assert!(
@@ -660,7 +669,7 @@ mod tests {
         coordinator.cancel_session(&session_id).unwrap();
         handle.join().unwrap().unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Cancelled
@@ -678,7 +687,7 @@ mod tests {
                 Some("late update".into()),
             )
             .unwrap();
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Cancelled
@@ -726,7 +735,7 @@ mod tests {
 
         coordinator.run_indexing(&session_id).unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Completed
@@ -773,7 +782,7 @@ mod tests {
 
         coordinator.run_indexing(&session_id).unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         let excluded: Vec<_> = session
             .warnings
             .by_code(architecture_domain::WarningCode::ExcludedByIgnoreRule);
@@ -805,7 +814,7 @@ mod tests {
             .start_session(workspace_id.clone(), quick_config())
             .unwrap();
         coordinator.run_indexing(&first_session).unwrap();
-        let first = coordinator.get_session(&first_session).unwrap();
+        let first = coordinator.get_session(&first_session).unwrap().unwrap();
 
         let first_ids: Vec<String> = first
             .warnings
@@ -823,7 +832,7 @@ mod tests {
             .start_session(workspace_id, quick_config())
             .unwrap();
         coordinator.run_indexing(&second_session).unwrap();
-        let second = coordinator.get_session(&second_session).unwrap();
+        let second = coordinator.get_session(&second_session).unwrap().unwrap();
 
         let second_ids: Vec<String> = second
             .warnings
@@ -857,6 +866,7 @@ mod tests {
         loop {
             let session = coordinator
                 .get_session(&session_id)
+                .unwrap()
                 .expect("the session must stay registered while indexing runs");
             if session.progress.warning_count > 0 {
                 assert!(
@@ -875,7 +885,7 @@ mod tests {
         coordinator.cancel_session(&session_id).unwrap();
         handle.join().unwrap().unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Cancelled
@@ -1157,7 +1167,7 @@ mod session_stream_tests {
                 .any(|event| matches!(event.payload, SessionEventPayload::Delta(_)))
         );
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         let terminal = events.last().unwrap();
         assert!(terminal.payload.is_terminal());
         match &terminal.payload {
@@ -1214,7 +1224,7 @@ mod session_stream_tests {
         // always did.
         coordinator.run_indexing(&session_id).unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert!(session.is_terminal());
         assert_eq!(
             session.progress.status,
@@ -1291,7 +1301,7 @@ mod session_stream_tests {
         let mut watch = coordinator.watch_session(&session_id, 0).unwrap();
         coordinator.run_indexing(&session_id).unwrap();
 
-        let session = coordinator.get_session(&session_id).unwrap();
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
         assert_eq!(
             session.progress.status,
             architecture_domain::IndexingStatus::Completed,

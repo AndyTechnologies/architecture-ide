@@ -113,6 +113,7 @@ impl IndexingService {
         session_id: &SessionId,
     ) -> Result<crate::generated::IndexingSession, Status> {
         indexing_service::get_session_status(&self.state, session_id)
+            .map_err(|error| error_mapping::application_status(&error))?
             .map(|session| conversion::session_to_proto(&session))
             .ok_or_else(error_mapping::session_not_readable)
     }
@@ -142,13 +143,16 @@ impl IndexingServiceApi for IndexingService {
         }))
     }
 
-    /// Read one session. An unknown identifier is `NOT_FOUND`, not an empty response.
+    /// Read one session. An unknown identifier is `NOT_FOUND`, not an empty response, and
+    /// a store nobody can read is `INTERNAL` rather than the same `NOT_FOUND`
+    /// (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
     async fn get_indexing_session(
         &self,
         request: Request<GetIndexingSessionRequest>,
     ) -> Result<Response<GetIndexingSessionResponse>, Status> {
         let session_id = conversion::session_id(&request.into_inner().session_id)?;
         let session = indexing_service::get_session_status(&self.state, &session_id)
+            .map_err(|error| error_mapping::application_status(&error))?
             .ok_or_else(error_mapping::session_not_found)?;
         Ok(Response::new(GetIndexingSessionResponse {
             session: Some(conversion::session_to_proto(&session)),
@@ -161,7 +165,8 @@ impl IndexingServiceApi for IndexingService {
         request: Request<ListIndexingSessionsRequest>,
     ) -> Result<Response<ListIndexingSessionsResponse>, Status> {
         let workspace_id = workspace_conversion::workspace_id(&request.into_inner().workspace_id)?;
-        let sessions = indexing_service::list_sessions_for_workspace(&self.state, &workspace_id);
+        let sessions = indexing_service::list_sessions_for_workspace(&self.state, &workspace_id)
+            .map_err(|error| error_mapping::application_status(&error))?;
         Ok(Response::new(ListIndexingSessionsResponse {
             sessions: conversion::sessions_to_proto(&sessions),
         }))

@@ -23,6 +23,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
+/// The name the workspaces registry's poison reports.
+///
+/// A static name, not a path: it identifies the lock in a log, and the transport answers
+/// the client a constant for it (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §3.1 and §4).
+const WORKSPACES_LOCK: &str = "workspaces";
+
 /// Application state shared across commands.
 #[derive(Clone)]
 pub struct AppState {
@@ -79,7 +85,9 @@ pub mod workspace_service {
         let already_open = state
             .workspaces
             .read()
-            .unwrap()
+            .map_err(|_| ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK,
+            })?
             .values()
             .find(|candidate| candidate.root_path == root)
             .cloned();
@@ -96,32 +104,66 @@ pub mod workspace_service {
         state
             .workspaces
             .write()
-            .unwrap()
+            .map_err(|_| ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK,
+            })?
             .insert(workspace_id, workspace.clone());
         Ok(workspace)
     }
 
     /// Get workspace by ID.
-    pub fn get_workspace(state: &AppState, workspace_id: &WorkspaceId) -> Option<Workspace> {
-        state.workspaces.read().unwrap().get(workspace_id).cloned()
+    ///
+    /// The answer is a `Result` because the registry's lock can be poisoned, and a map
+    /// nobody can read is not an empty one: `Ok(None)` means "not open", a poison means
+    /// the question could not be asked (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
+    pub fn get_workspace(
+        state: &AppState,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Option<Workspace>, ApplicationError> {
+        Ok(state
+            .workspaces
+            .read()
+            .map_err(|_| ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK,
+            })?
+            .get(workspace_id)
+            .cloned())
     }
 
     /// List all open workspaces, ordered by canonical root path.
-    pub fn list_workspaces(state: &AppState) -> Vec<Workspace> {
-        let mut workspaces: Vec<Workspace> =
-            state.workspaces.read().unwrap().values().cloned().collect();
+    ///
+    /// A poisoned registry is reported rather than answered with an empty list: "nothing
+    /// is open" and "the registry could not be read" are different claims.
+    pub fn list_workspaces(state: &AppState) -> Result<Vec<Workspace>, ApplicationError> {
+        let mut workspaces: Vec<Workspace> = state
+            .workspaces
+            .read()
+            .map_err(|_| ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK,
+            })?
+            .values()
+            .cloned()
+            .collect();
         workspaces.sort_by(|left, right| left.root_path.cmp(&right.root_path));
-        workspaces
+        Ok(workspaces)
     }
 
     /// Close a workspace.
-    pub fn close_workspace(state: &AppState, workspace_id: &WorkspaceId) -> bool {
-        state
+    ///
+    /// `false` means "nothing was removed", which is a different claim from "the registry
+    /// could not be written", so the latter is the typed poison failure.
+    pub fn close_workspace(
+        state: &AppState,
+        workspace_id: &WorkspaceId,
+    ) -> Result<bool, ApplicationError> {
+        Ok(state
             .workspaces
             .write()
-            .unwrap()
+            .map_err(|_| ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK,
+            })?
             .remove(workspace_id)
-            .is_some()
+            .is_some())
     }
 }
 
@@ -141,8 +183,14 @@ pub mod indexing_service {
     }
 
     /// Get session status.
-    pub fn get_session_status(state: &AppState, session_id: &SessionId) -> Option<IndexingSession> {
-        state.coordinator.get_session(session_id)
+    ///
+    /// `Ok(None)` is "no such session"; a poisoned map in the adapter arrives as the
+    /// port's failure and is reported as one, never as an absent session.
+    pub fn get_session_status(
+        state: &AppState,
+        session_id: &SessionId,
+    ) -> Result<Option<IndexingSession>, ApplicationError> {
+        Ok(state.coordinator.get_session(session_id)?)
     }
 
     /// Cancel an indexing session.
@@ -162,8 +210,8 @@ pub mod indexing_service {
     }
 
     /// List all sessions.
-    pub fn list_sessions(state: &AppState) -> Vec<IndexingSession> {
-        state.coordinator.list_sessions()
+    pub fn list_sessions(state: &AppState) -> Result<Vec<IndexingSession>, ApplicationError> {
+        Ok(state.coordinator.list_sessions()?)
     }
 
     /// List every session of one workspace, terminal and active alike.
@@ -178,19 +226,21 @@ pub mod indexing_service {
     pub fn list_sessions_for_workspace(
         state: &AppState,
         workspace_id: &WorkspaceId,
-    ) -> Vec<IndexingSession> {
-        state
+    ) -> Result<Vec<IndexingSession>, ApplicationError> {
+        Ok(state
             .coordinator
-            .list_sessions()
+            .list_sessions()?
             .into_iter()
             .filter(|session| &session.workspace_id == workspace_id)
-            .collect()
+            .collect())
     }
 
     /// Get active (non-terminal) sessions.
     #[allow(dead_code)]
-    pub fn list_active_sessions(state: &AppState) -> Vec<IndexingSession> {
-        state.coordinator.list_active_sessions()
+    pub fn list_active_sessions(
+        state: &AppState,
+    ) -> Result<Vec<IndexingSession>, ApplicationError> {
+        Ok(state.coordinator.list_active_sessions()?)
     }
 }
 
@@ -260,7 +310,7 @@ pub mod config_service {
         state: &AppState,
         workspace_id: &WorkspaceId,
     ) -> Result<PathBuf, ApplicationError> {
-        workspace_service::get_workspace(state, workspace_id)
+        workspace_service::get_workspace(state, workspace_id)?
             .map(|workspace| workspace.root_path)
             .ok_or_else(|| ApplicationError::NotFound {
                 message: format!("workspace not open: {}", workspace_id.0),
@@ -367,7 +417,9 @@ mod tests {
             "the session must live in the injected coordinator port"
         );
         assert_eq!(
-            indexing_service::get_session_status(&state, &session_id).map(|session| session.id),
+            indexing_service::get_session_status(&state, &session_id)
+                .unwrap()
+                .map(|session| session.id),
             Some(session_id)
         );
         assert!(
@@ -392,7 +444,9 @@ mod tests {
             "an adapter failure must arrive as a port error: {error}"
         );
         assert!(
-            workspace_service::list_workspaces(&state).is_empty(),
+            workspace_service::list_workspaces(&state)
+                .unwrap()
+                .is_empty(),
             "a failed open must not register a workspace"
         );
     }
@@ -409,7 +463,9 @@ mod tests {
             "unexpected error: {error}"
         );
         assert!(
-            workspace_service::list_workspaces(&state).is_empty(),
+            workspace_service::list_workspaces(&state)
+                .unwrap()
+                .is_empty(),
             "a failed open must not register a workspace"
         );
     }
@@ -431,9 +487,11 @@ mod tests {
             opened.projects[0].id,
             ProjectId::from_manifest_path(&workspace_id, "Cargo.toml")
         );
-        assert_eq!(workspace_service::list_workspaces(&state).len(), 1);
+        assert_eq!(workspace_service::list_workspaces(&state).unwrap().len(), 1);
         assert_eq!(
-            workspace_service::get_workspace(&state, &workspace_id).map(|workspace| workspace.id),
+            workspace_service::get_workspace(&state, &workspace_id)
+                .unwrap()
+                .map(|workspace| workspace.id),
             Some(workspace_id)
         );
     }
@@ -458,7 +516,7 @@ mod tests {
 
         assert_eq!(first, second);
         assert_eq!(second.projects, vec![first_project]);
-        assert_eq!(workspace_service::list_workspaces(&state).len(), 1);
+        assert_eq!(workspace_service::list_workspaces(&state).unwrap().len(), 1);
     }
 
     #[test]
@@ -491,7 +549,7 @@ mod tests {
             "a reopen must still resolve the root, which is what the dedup compares"
         );
         assert_eq!(
-            workspace_service::list_workspaces(&state).len(),
+            workspace_service::list_workspaces(&state).unwrap().len(),
             1,
             "a reopen must not register a second workspace"
         );
@@ -514,7 +572,7 @@ mod tests {
             vec![PathBuf::from("/fake/alpha"), PathBuf::from("/fake/beta")],
             "a root that is not registered yet must be discovered"
         );
-        assert_eq!(workspace_service::list_workspaces(&state).len(), 2);
+        assert_eq!(workspace_service::list_workspaces(&state).unwrap().len(), 2);
     }
 
     #[test]
@@ -528,8 +586,8 @@ mod tests {
         let alpha =
             workspace_service::open_workspace(&state, PathBuf::from("/workspaces/alpha")).unwrap();
 
-        let first = workspace_service::list_workspaces(&state);
-        let second = workspace_service::list_workspaces(&state);
+        let first = workspace_service::list_workspaces(&state).unwrap();
+        let second = workspace_service::list_workspaces(&state).unwrap();
         let ids = |workspaces: &[Workspace]| -> Vec<WorkspaceId> {
             workspaces
                 .iter()
@@ -728,7 +786,9 @@ mod tests {
 
         // The application service and the status query share one coordinator port.
         assert_eq!(
-            indexing_service::get_session_status(&state, &session_id).map(|session| session.id),
+            indexing_service::get_session_status(&state, &session_id)
+                .unwrap()
+                .map(|session| session.id),
             Some(session_id)
         );
     }
@@ -748,7 +808,9 @@ mod tests {
             "cancel must reach the injected coordinator port"
         );
         assert_eq!(
-            indexing_service::list_active_sessions(&state).len(),
+            indexing_service::list_active_sessions(&state)
+                .unwrap()
+                .len(),
             0,
             "a cancelled session is terminal"
         );
@@ -756,9 +818,11 @@ mod tests {
         let retried = indexing_service::retry_session(&state, &session_id).unwrap();
         assert_eq!(coordinator.retried(), vec![session_id.clone()]);
         assert_ne!(retried, session_id, "a retry starts a new session");
-        assert_eq!(indexing_service::list_sessions(&state).len(), 2);
+        assert_eq!(indexing_service::list_sessions(&state).unwrap().len(), 2);
         assert_eq!(
-            indexing_service::list_active_sessions(&state).len(),
+            indexing_service::list_active_sessions(&state)
+                .unwrap()
+                .len(),
             1,
             "only the retried session is active"
         );
@@ -785,7 +849,8 @@ mod tests {
         indexing_service::cancel_session(&state, &first_alpha).unwrap();
         let second_alpha = indexing_service::retry_session(&state, &first_alpha).unwrap();
 
-        let alpha_sessions = indexing_service::list_sessions_for_workspace(&state, &alpha.id);
+        let alpha_sessions =
+            indexing_service::list_sessions_for_workspace(&state, &alpha.id).unwrap();
         let alpha_ids: Vec<SessionId> = alpha_sessions
             .iter()
             .map(|session| session.id.clone())
@@ -799,13 +864,14 @@ mod tests {
         );
         assert_eq!(
             indexing_service::list_sessions_for_workspace(&state, &beta.id)
+                .unwrap()
                 .iter()
                 .map(|session| session.id.clone())
                 .collect::<Vec<_>>(),
             vec![first_beta]
         );
         assert_eq!(
-            indexing_service::list_sessions(&state).len(),
+            indexing_service::list_sessions(&state).unwrap().len(),
             3,
             "the unscoped listing still answers every session"
         );
@@ -814,6 +880,7 @@ mod tests {
                 &state,
                 &WorkspaceId::new("/fake/none".to_string())
             )
+            .unwrap()
             .is_empty(),
             "a workspace with no session answers with an empty listing"
         );
@@ -844,6 +911,85 @@ mod tests {
             coordinator.ran(),
             vec![session_id],
             "a refused run must not be recorded as a run"
+        );
+    }
+
+    /// Take the registry's guard and drop it from a panicking thread, which poisons it.
+    ///
+    /// This is the only way a `std::sync::RwLock` is poisoned, and the test can do it
+    /// here because the map is declared in this file. No accessor is added for it: a
+    /// helper that exists so a test can inject a poison is a way to satisfy the lock
+    /// rule by adding code instead of by fixing the acquisition.
+    fn poison_registry(state: &AppState) {
+        let map = Arc::clone(&state.workspaces);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = map.write().expect("a fresh registry is not poisoned");
+            panic!("a thread panicked while it held the workspace registry");
+        }))
+        .is_err();
+        assert!(
+            panicked,
+            "the guard must be alive when the thread panics, or nothing is poisoned"
+        );
+    }
+
+    /// A poisoned registry is a typed failure on every entry point that reads it, and it
+    /// is never answered as "no workspace": an unreadable map and an empty one are
+    /// different claims (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
+    #[test]
+    fn test_a_poisoned_workspace_registry_is_a_typed_failure() {
+        let (state, _, _, _) = fake_state();
+        let workspace_id = workspace("/fake/workspace", Vec::new()).id;
+        poison_registry(&state);
+
+        assert_eq!(
+            workspace_service::get_workspace(&state, &workspace_id).unwrap_err(),
+            ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK
+            }
+        );
+        assert_eq!(
+            workspace_service::list_workspaces(&state).unwrap_err(),
+            ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK
+            }
+        );
+        assert_eq!(
+            workspace_service::close_workspace(&state, &workspace_id).unwrap_err(),
+            ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK
+            }
+        );
+        assert_eq!(
+            workspace_service::open_workspace(&state, PathBuf::from("/fake/workspace"))
+                .unwrap_err(),
+            ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK
+            }
+        );
+        // The use case that resolves a workspace before reading the project config
+        // reports the same condition instead of inventing "not found".
+        assert_eq!(
+            config_service::get_project_config(&state, &workspace_id).unwrap_err(),
+            ApplicationError::Poisoned {
+                lock: WORKSPACES_LOCK
+            }
+        );
+    }
+
+    /// The mapping a poison must not be confused with: a healthy registry still answers
+    /// `Ok(None)` for a workspace it never registered, and `Ok(false)` for a close that
+    /// removed nothing.
+    #[test]
+    fn test_an_unregistered_workspace_is_not_a_poison() {
+        let (state, _, _, _) = fake_state();
+        let unknown = WorkspaceId::new("/fake/never-opened".to_string());
+
+        assert_eq!(workspace_service::get_workspace(&state, &unknown), Ok(None));
+        assert_eq!(workspace_service::list_workspaces(&state), Ok(Vec::new()));
+        assert_eq!(
+            workspace_service::close_workspace(&state, &unknown),
+            Ok(false)
         );
     }
 }

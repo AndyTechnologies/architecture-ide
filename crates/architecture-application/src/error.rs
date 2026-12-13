@@ -32,6 +32,23 @@ pub enum ApplicationError {
     /// An adapter failed. The message is the adapter's, kept verbatim so the
     /// caller sees exactly what it saw before the ports existed.
     Port { message: String },
+    /// A lock this layer owns was poisoned: a thread panicked while it held the guard,
+    /// so the map behind it may be half-written and no value read from it can be
+    /// trusted.
+    ///
+    /// It is its own variant and not [`Self::Port`] because the state is this layer's
+    /// own, and it is neither of the other two: a poisoned registry is not an absent
+    /// workspace ([`Self::NotFound`]) and not a state the use case cannot serve
+    /// ([`Self::InvalidState`]), and it is never answered with an empty value —
+    /// `docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5 fixes that a poisoned store is neither
+    /// missing nor empty. The transport maps it to `INTERNAL` with code `internal`
+    /// (§3.1), the one row a poisoned store already has.
+    Poisoned {
+        /// The name of the lock that was poisoned. It is local detail — for the log,
+        /// never for the client — and it is a constant, not a value derived from client
+        /// input (§4).
+        lock: &'static str,
+    },
 }
 
 impl fmt::Display for ApplicationError {
@@ -44,6 +61,9 @@ impl fmt::Display for ApplicationError {
             // No prefix: the adapter already phrased the failure for a human, and
             // this variant exists to carry that text across the port boundary.
             ApplicationError::Port { message } => formatter.write_str(message),
+            // The lock's name is for the log, so the message names it and the
+            // transport still answers a constant to the client.
+            ApplicationError::Poisoned { lock } => write!(formatter, "lock poisoned: {lock}"),
         }
     }
 }
