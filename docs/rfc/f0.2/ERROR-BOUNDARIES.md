@@ -144,10 +144,10 @@ Target rule: every lock acquisition returns `Result<_, _>` mapped to a typed
 code `internal`. No `unwrap()` on a lock remains, and a poisoned graph store must
 not be reported as `NOT_FOUND` or as empty.
 
-Panic policy (`panic = "abort"` in the release profile, `H18`) is **deferred to
-F11**. Until then the contract is: poisoning is a typed error, not a process
-abort, and the tests in level A/B cover the poisoned path by injecting a panic in
-a test-owned thread rather than by aborting the process.
+Panic policy (`panic = "abort"` in the release profile) is **decided, not deferred**:
+`docs/bible/decisions/ADR-035-panic-and-poison-policy.md` keeps `abort` over `unwind`, on
+two measured builds of `161f82e` (11 096 224 B/302 s against 12 657 792 B/336 s). The
+contract above is unchanged — poison is a typed error — and recovery reopens ADR-035.
 
 ### 5.1 The session bus, closed (issue #30 H4, 2026-12-10)
 
