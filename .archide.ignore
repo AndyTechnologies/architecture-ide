@@ -1,0 +1,41 @@
+# architecture-ide ignore file
+# This file is generated once and then owned by the user.
+# Do not regenerate automatically.
+
+# Build outputs
+/target
+/build
+/dist
+/out
+*.o
+*.so
+*.dylib
+*.dll
+
+# Package managers
+/node_modules
+/.pnpm-store
+/.yarn/cache
+/Cargo.lock
+
+# IDE/Editor
+/.idea
+/.vscode
+/*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+/logs
+
+# Test outputs
+/coverage
+/.nyc_output
+
+# Generated
+*.generated.rs

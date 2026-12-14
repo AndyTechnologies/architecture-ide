@@ -4,8 +4,8 @@
 mod tests {
     use super::super::workspace_discovery::{WorkspaceDiscoveryService, WorkspaceManager};
     use crate::config::GlobalConfig;
-    use crate::manifest::{CargoManifestAdapter, ManifestRegistry};
     use crate::manifest::register_default_adapters;
+    use crate::manifest::{CargoManifestAdapter, ManifestRegistry};
     use architecture_application::ports::ManifestAdapter;
     use std::fs;
     use std::path::PathBuf;
@@ -257,12 +257,12 @@ core = { path = "../core" }
     }
 
     /// Fixture-based test for the `nested-projects` fixture.
-    /// 
+    ///
     /// This test reads the nested-projects fixture and asserts:
     /// - 1 Project (workspace root) is discovered
     /// - 2 Packages (inner, another) are discovered
     /// - Workspace member paths with nested structure are recorded
-    /// 
+    ///
     /// ATTRIBUTION GAP: This test passes on current behavior but documents a known
     /// attribution gap. The six adapter sites in
     /// `crates/architecture-infrastructure/src/manifest.rs` (lines 62, 105, 204, 228,
@@ -274,9 +274,13 @@ core = { path = "../core" }
     /// this test records the gap and hands the fix to the functional issue that owns it.
     #[test]
     fn test_fixture_nested_projects_discovery() {
-        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/nested-projects");
-        assert!(fixture_root.exists(), "fixture not found at {:?}", fixture_root);
+        let fixture_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/nested-projects");
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
 
         let service = WorkspaceDiscoveryService::new(GlobalConfig::default());
         let workspace = service.open_workspace(fixture_root.clone()).unwrap();
@@ -294,7 +298,11 @@ core = { path = "../core" }
             .iter()
             .filter(|p| p.kind == architecture_domain::ProjectKind::CargoWorkspace)
             .collect();
-        assert_eq!(workspace_projects.len(), 1, "should find 1 workspace project");
+        assert_eq!(
+            workspace_projects.len(),
+            1,
+            "should find 1 workspace project"
+        );
         assert_eq!(workspace_projects[0].name, "Cargo Workspace");
 
         // The member packages (inner, another) are discovered as separate Cargo.toml
@@ -316,12 +324,12 @@ core = { path = "../core" }
     }
 
     /// Fixture-based test for the `multiple-manifests` fixture.
-    /// 
+    ///
     /// This test reads the multiple-manifests fixture and asserts:
     /// - 3 Projects (service-a, service-b, shared) are discovered
     /// - 3 Packages (service-a, service-b, shared) are extracted
     /// - Path dependencies between packages are declared
-    /// 
+    ///
     /// ATTRIBUTION GAP: This test passes on current behavior but documents a known
     /// attribution gap. The six adapter sites in
     /// `crates/architecture-infrastructure/src/manifest.rs` (lines 62, 105, 204, 228,
@@ -335,7 +343,11 @@ core = { path = "../core" }
     fn test_fixture_multiple_manifests_discovery() {
         let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/multiple-manifests");
-        assert!(fixture_root.exists(), "fixture not found at {:?}", fixture_root);
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
 
         let service = WorkspaceDiscoveryService::new(GlobalConfig::default());
         let workspace = service.open_workspace(fixture_root.clone()).unwrap();
@@ -369,10 +381,25 @@ core = { path = "../core" }
         }
 
         // Verify manifest paths are recorded correctly
-        let manifest_paths: Vec<_> = cargo_projects.iter().map(|p| p.manifest_path.clone()).collect();
-        assert!(manifest_paths.iter().any(|p| p.ends_with("service-a/Cargo.toml")));
-        assert!(manifest_paths.iter().any(|p| p.ends_with("service-b/Cargo.toml")));
-        assert!(manifest_paths.iter().any(|p| p.ends_with("shared/Cargo.toml")));
+        let manifest_paths: Vec<_> = cargo_projects
+            .iter()
+            .map(|p| p.manifest_path.clone())
+            .collect();
+        assert!(
+            manifest_paths
+                .iter()
+                .any(|p| p.ends_with("service-a/Cargo.toml"))
+        );
+        assert!(
+            manifest_paths
+                .iter()
+                .any(|p| p.ends_with("service-b/Cargo.toml"))
+        );
+        assert!(
+            manifest_paths
+                .iter()
+                .any(|p| p.ends_with("shared/Cargo.toml"))
+        );
 
         // Verify root_path - current behavior uses "." for all (attribution gap)
         // The fix will make each project's root_path point to its own directory
