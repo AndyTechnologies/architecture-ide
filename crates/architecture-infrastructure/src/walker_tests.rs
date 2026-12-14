@@ -443,22 +443,26 @@ mod tests {
     }
 
     /// Fixture-based test for the `ignored-files` fixture.
-    /// 
+    ///
     /// This test exercises the ignore precedence chain through the walker.
     /// The walker's WalkBuilder handles .gitignore internally (files are skipped
     /// and not reported as diagnostics). The .ignore, .archide.ignore, and custom
     /// patterns are checked by WorkspaceIgnore and reported as DiscoveryDiagnostic::Excluded.
     /// The fixture's .gitignore excludes `/target`, `local-config.toml`, and `test-output/`;
     /// its .ignore excludes `build/` and `*.tmp`; its .archide.ignore excludes `*.archide-ignore.rs`.
-    /// 
+    ///
     /// The test asserts that files matching .ignore and .archide.ignore are excluded
     /// and reported as diagnostics, exercising the middle layer (.ignore) of the
     /// documented precedence chain for the first time.
     #[test]
     fn test_fixture_ignored_files_ignore_precedence() {
-        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/ignored-files");
-        assert!(fixture_root.exists(), "fixture not found at {:?}", fixture_root);
+        let fixture_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ignored-files");
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
 
         let config = IndexingConfig::default();
         let mut ignore = WorkspaceIgnore::new(&fixture_root).unwrap();
@@ -509,10 +513,14 @@ mod tests {
         );
 
         // Files excluded by .gitignore should NOT be discovered (walker handles them)
-        assert!(!discovered_paths.iter().any(|p| p == "local-config.toml"),
-            "local-config.toml should not be discovered (excluded by .gitignore)");
-        assert!(!discovered_paths.iter().any(|p| p.starts_with("target/")),
-            "target/ should not be discovered (excluded by .gitignore)");
+        assert!(
+            !discovered_paths.iter().any(|p| p == "local-config.toml"),
+            "local-config.toml should not be discovered (excluded by .gitignore)"
+        );
+        assert!(
+            !discovered_paths.iter().any(|p| p.starts_with("target/")),
+            "target/ should not be discovered (excluded by .gitignore)"
+        );
 
         // Files that should be EXCLUDED and reported as diagnostics
         // (these are checked by WorkspaceIgnore: .ignore, .archide.ignore, custom patterns)
@@ -520,52 +528,73 @@ mod tests {
             .diagnostics
             .iter()
             .filter_map(|d| match d {
-                DiscoveryDiagnostic::Excluded { path, is_dir: false } => Some(path.clone()),
+                DiscoveryDiagnostic::Excluded {
+                    path,
+                    is_dir: false,
+                } => Some(path.clone()),
                 _ => None,
             })
             .collect();
 
         // build/ignored-by-ignore.tmp excluded by .ignore (middle layer of precedence)
         assert!(
-            excluded_paths.iter().any(|p| p == "build/ignored-by-ignore.tmp"),
+            excluded_paths
+                .iter()
+                .any(|p| p == "build/ignored-by-ignore.tmp"),
             "build/ignored-by-ignore.tmp should be excluded by .ignore, got {:?}",
             excluded_paths
         );
 
         // src/ignored-by-archide.archide-ignore.rs excluded by .archide.ignore
         assert!(
-            excluded_paths.iter().any(|p| p == "src/ignored-by-archide.archide-ignore.rs"),
+            excluded_paths
+                .iter()
+                .any(|p| p == "src/ignored-by-archide.archide-ignore.rs"),
             "src/ignored-by-archide.archide-ignore.rs should be excluded by .archide.ignore, got {:?}",
             excluded_paths
         );
 
         // Verify the excluded files are NOT in the discovered files
-        assert!(!discovered_paths.iter().any(|p| p == "build/ignored-by-ignore.tmp"));
-        assert!(!discovered_paths.iter().any(|p| p == "src/ignored-by-archide.archide-ignore.rs"));
+        assert!(
+            !discovered_paths
+                .iter()
+                .any(|p| p == "build/ignored-by-ignore.tmp")
+        );
+        assert!(
+            !discovered_paths
+                .iter()
+                .any(|p| p == "src/ignored-by-archide.archide-ignore.rs")
+        );
 
         // target/ is excluded by .gitignore (walker handles it, not reported as diagnostic)
         // Verify it's not discovered
-        assert!(!discovered_paths.iter().any(|p| p.starts_with("target/")),
-            "target/ should not be discovered");
+        assert!(
+            !discovered_paths.iter().any(|p| p.starts_with("target/")),
+            "target/ should not be discovered"
+        );
     }
 
     /// Integration test using the full indexing pipeline on the `ignored-files` fixture.
-    /// 
+    ///
     /// This test verifies that the indexing coordinator reports ignored-file exclusions
     /// as `WarningCode::ExcludedByIgnoreRule` warnings (Severity::Info), which is the
     /// public warning code published by the pipeline rather than a private diagnostic.
-    /// 
+    ///
     /// Note: Only exclusions from .ignore, .archide.ignore, and custom patterns produce
     /// warnings. The walker's WalkBuilder handles .gitignore internally and those files
     /// are not reported as diagnostics, so they don't generate warnings.
     #[test]
     fn test_fixture_ignored_files_indexing_pipeline_warnings() {
         use crate::indexing_coordinator::IndexingCoordinator;
-        use architecture_domain::{IndexingConfig, WarningCode, Severity};
+        use architecture_domain::{IndexingConfig, Severity, WarningCode};
 
-        let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures/ignored-files");
-        assert!(fixture_root.exists(), "fixture not found at {:?}", fixture_root);
+        let fixture_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ignored-files");
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
 
         let coordinator = IndexingCoordinator::new();
         let workspace_id = architecture_domain::WorkspaceId::from_path(&fixture_root);
@@ -613,14 +642,18 @@ mod tests {
 
         // build/ignored-by-ignore.tmp excluded by .ignore (middle layer of precedence)
         assert!(
-            excluded_paths.iter().any(|p| *p == "build/ignored-by-ignore.tmp"),
+            excluded_paths
+                .iter()
+                .any(|p| *p == "build/ignored-by-ignore.tmp"),
             "build/ignored-by-ignore.tmp should have ExcludedByIgnoreRule warning (exercises .ignore layer), got {:?}",
             excluded_paths
         );
 
         // src/ignored-by-archide.archide-ignore.rs excluded by .archide.ignore
         assert!(
-            excluded_paths.iter().any(|p| *p == "src/ignored-by-archide.archide-ignore.rs"),
+            excluded_paths
+                .iter()
+                .any(|p| *p == "src/ignored-by-archide.archide-ignore.rs"),
             "src/ignored-by-archide.archide-ignore.rs should have ExcludedByIgnoreRule warning, got {:?}",
             excluded_paths
         );
