@@ -642,18 +642,14 @@ mod tests {
 
         // build/ignored-by-ignore.tmp excluded by .ignore (middle layer of precedence)
         assert!(
-            excluded_paths
-                .iter()
-                .any(|p| *p == "build/ignored-by-ignore.tmp"),
+            excluded_paths.contains(&"build/ignored-by-ignore.tmp"),
             "build/ignored-by-ignore.tmp should have ExcludedByIgnoreRule warning (exercises .ignore layer), got {:?}",
             excluded_paths
         );
 
         // src/ignored-by-archide.archide-ignore.rs excluded by .archide.ignore
         assert!(
-            excluded_paths
-                .iter()
-                .any(|p| *p == "src/ignored-by-archide.archide-ignore.rs"),
+            excluded_paths.contains(&"src/ignored-by-archide.archide-ignore.rs"),
             "src/ignored-by-archide.archide-ignore.rs should have ExcludedByIgnoreRule warning, got {:?}",
             excluded_paths
         );
@@ -661,7 +657,7 @@ mod tests {
         // Files excluded by .gitignore (local-config.toml, target/) do NOT produce warnings
         // because the walker handles them internally and they are not reported as diagnostics
         assert!(
-            !excluded_paths.iter().any(|p| *p == "local-config.toml"),
+            !excluded_paths.contains(&"local-config.toml"),
             "local-config.toml is excluded by .gitignore (walker internal), no warning expected"
         );
         assert!(
@@ -671,7 +667,7 @@ mod tests {
 
         // The included file should NOT have an exclusion warning
         assert!(
-            !excluded_paths.iter().any(|p| *p == "src/lib.rs"),
+            !excluded_paths.contains(&"src/lib.rs"),
             "src/lib.rs should not be excluded"
         );
 
