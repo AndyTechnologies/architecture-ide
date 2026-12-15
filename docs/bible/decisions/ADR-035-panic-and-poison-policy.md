@@ -1,8 +1,6 @@
 # ADR-035 — Panic and poison policy
 
-- **Status:** Proposed — draft for signature (2026-12-14). The evidence in this record is
-  measured; the acceptance is the owner's act, and the profile line is unchanged until it
-  is signed.
+- **Status:** Accepted (2026-12-14)
 - **Date:** 2026-12-14
 - **Decision owners:** architecture-ide maintainers
 - **Related docs:** `docs/rfc/f0.2/ERROR-BOUNDARIES.md` (§5, §5.1),
