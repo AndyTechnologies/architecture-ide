@@ -8,7 +8,7 @@ mod tests {
     use architecture_domain::workspace::FileClassification;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use tempfile::TempDir;
+    use tempfile::{TempDir, tempdir};
 
     fn setup_test_workspace() -> (TempDir, PathBuf) {
         let temp_dir = TempDir::new().unwrap();
@@ -673,5 +673,113 @@ mod tests {
 
         // Exclusions are expected policy outcomes, not errors
         assert_eq!(session.progress.error_count, 0);
+    }
+
+    /// Regression test for nested `.ignore` files.
+    ///
+    /// This test documents the current behavior: `WorkspaceIgnore` only loads
+    /// `.ignore` from the workspace root. Nested `.ignore` files in subdirectories
+    /// are NOT loaded or respected. This is a consequence of disabling the walker's
+    /// built-in `.ignore` reading with `.ignore(false)` in `WalkBuilder`, and
+    /// `WorkspaceIgnore` not walking the tree to find additional `.ignore` files.
+    ///
+    /// If nested `.ignore` support is desired, `WorkspaceIgnore::new` would need
+    /// to walk the tree and load every `.ignore` file found, similar to how the
+    /// `ignore` crate's `WalkBuilder` does it when `.ignore(true)`.
+    #[test]
+    fn test_fixture_ignored_files_nested_ignore_not_loaded() {
+        let fixture_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ignored-files");
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
+
+        // Create a temporary copy with a nested .ignore
+        let temp_dir = tempdir().unwrap();
+        let temp_root = temp_dir.path().join("ignored-files");
+        std::fs::create_dir_all(&temp_root).unwrap();
+
+        // Copy the fixture
+        for entry in std::fs::read_dir(&fixture_root).unwrap() {
+            let entry = entry.unwrap();
+            let src = entry.path();
+            let dst = temp_root.join(entry.file_name());
+            if src.is_dir() {
+                copy_dir_all(&src, &dst).unwrap();
+            } else {
+                std::fs::copy(&src, &dst).unwrap();
+            }
+        }
+
+        // Add a nested .ignore in src/
+        let nested_ignore = temp_root.join("src").join(".ignore");
+        std::fs::write(&nested_ignore, "*.nested-ignore.rs\n").unwrap();
+
+        // Add a file that would be ignored by the nested .ignore
+        let nested_file = temp_root
+            .join("src")
+            .join("should-be-ignored.nested-ignore.rs");
+        std::fs::write(
+            &nested_file,
+            "// this should be ignored by nested .ignore\n",
+        )
+        .unwrap();
+
+        let config = IndexingConfig::default();
+        let mut ignore = WorkspaceIgnore::new(&temp_root).unwrap();
+        let discovery = discover_and_classify(&temp_root, &config, &mut ignore).unwrap();
+
+        let discovered_paths: Vec<_> = discovery
+            .files
+            .iter()
+            .map(|file| file.relative_path.clone())
+            .collect();
+
+        // The nested .ignore is NOT loaded, so the file IS discovered
+        // (this documents the current limitation)
+        assert!(
+            discovered_paths
+                .iter()
+                .any(|p| p == "src/should-be-ignored.nested-ignore.rs"),
+            "nested .ignore is not loaded; file should be discovered, got {:?}",
+            discovered_paths
+        );
+
+        // The file is NOT excluded by WorkspaceIgnore
+        let excluded_paths: Vec<_> = discovery
+            .diagnostics
+            .iter()
+            .filter_map(|d| match d {
+                DiscoveryDiagnostic::Excluded {
+                    path,
+                    is_dir: false,
+                } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !excluded_paths
+                .iter()
+                .any(|p| p == "src/should-be-ignored.nested-ignore.rs"),
+            "nested .ignore not loaded; file should not be in excluded, got {:?}",
+            excluded_paths
+        );
+    }
+
+    fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let src_path = entry.path();
+            let dst_path = dst.join(entry.file_name());
+            if src_path.is_dir() {
+                copy_dir_all(&src_path, &dst_path)?;
+            } else {
+                std::fs::copy(&src_path, &dst_path)?;
+            }
+        }
+        Ok(())
     }
 }
