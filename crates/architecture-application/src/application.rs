@@ -14,7 +14,10 @@
 //! L27).
 
 use crate::error::ApplicationError;
-use crate::ports::{GlobalConfigStore, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery};
+use crate::ports::{
+    GlobalConfigStore, IndexingTaskLauncher, ProjectConfigStore, SessionCoordinator,
+    WorkspaceDiscovery,
+};
 use architecture_domain::{
     ArchitectureGraph, GlobalConfig, GraphProjection, IgnoreConfig, IndexingConfig,
     IndexingSession, Projection, SessionId, WarningCollection, Workspace, WorkspaceId,
@@ -36,6 +39,8 @@ pub struct AppState {
     pub workspaces: Arc<RwLock<HashMap<WorkspaceId, Workspace>>>,
     /// Session-owning coordinator, as the composition root selected it.
     pub coordinator: Arc<dyn SessionCoordinator>,
+    /// Launches indexing sessions in the background.
+    pub indexing_launcher: Arc<dyn IndexingTaskLauncher>,
     /// Root validation, canonicalization and project discovery.
     pub discovery: Arc<dyn WorkspaceDiscovery>,
     /// The project configuration stored under each workspace root.
@@ -51,6 +56,7 @@ impl AppState {
     /// of workspaces this process has opened, so it is created here.
     pub fn new(
         coordinator: Arc<dyn SessionCoordinator>,
+        indexing_launcher: Arc<dyn IndexingTaskLauncher>,
         discovery: Arc<dyn WorkspaceDiscovery>,
         config_store: Arc<dyn ProjectConfigStore>,
         global_config_store: Arc<dyn GlobalConfigStore>,
@@ -58,6 +64,7 @@ impl AppState {
         Self {
             workspaces: Arc::new(RwLock::new(HashMap::new())),
             coordinator,
+            indexing_launcher,
             discovery,
             config_store,
             global_config_store,
@@ -173,13 +180,15 @@ pub mod workspace_service {
 pub mod indexing_service {
     use super::*;
 
-    /// Start a new indexing session for a workspace.
+    /// Start a new indexing session for a workspace and request its execution.
     pub fn start_indexing(
         state: &AppState,
         workspace_id: WorkspaceId,
         config: IndexingConfig,
     ) -> Result<SessionId, ApplicationError> {
-        Ok(state.coordinator.start_session(workspace_id, config)?)
+        let session_id = state.coordinator.start_session(workspace_id, config)?;
+        state.indexing_launcher.launch(session_id.clone())?;
+        Ok(session_id)
     }
 
     /// Get session status.
@@ -201,12 +210,14 @@ pub mod indexing_service {
         Ok(state.coordinator.cancel_session(session_id)?)
     }
 
-    /// Retry a cancelled/failed session (creates new session).
+    /// Retry a cancelled/failed session (creates new session) and request its execution.
     pub fn retry_session(
         state: &AppState,
         session_id: &SessionId,
     ) -> Result<SessionId, ApplicationError> {
-        Ok(state.coordinator.retry_session(session_id)?)
+        let new_session_id = state.coordinator.retry_session(session_id)?;
+        state.indexing_launcher.launch(new_session_id.clone())?;
+        Ok(new_session_id)
     }
 
     /// List all sessions.
@@ -344,21 +355,23 @@ pub mod config_service {
 mod tests {
     use super::*;
     use crate::testing::{
-        FakeGlobalConfigStore, FakeProjectConfigStore, FakeSessionCoordinator,
-        FakeWorkspaceDiscovery, project_ref, workspace,
+        FakeGlobalConfigStore, FakeIndexingTaskLauncher, FakeProjectConfigStore,
+        FakeSessionCoordinator, FakeWorkspaceDiscovery, project_ref, workspace,
     };
     use architecture_domain::ProjectId;
     use std::sync::Arc;
 
-    /// The state every test runs against: the four in-memory fakes, wired the way the
+    /// The state every test runs against: the five in-memory fakes, wired the way the
     /// host wires its adapters, and handed back so a test can assert both the result
     /// and the delegation.
+    #[allow(clippy::type_complexity)]
     fn fake_parts() -> (
         AppState,
         Arc<FakeSessionCoordinator>,
         Arc<FakeWorkspaceDiscovery>,
         Arc<FakeProjectConfigStore>,
         Arc<FakeGlobalConfigStore>,
+        Arc<FakeIndexingTaskLauncher>,
     ) {
         let coordinator = Arc::new(FakeSessionCoordinator::new());
         let discovery = Arc::new(FakeWorkspaceDiscovery::returning(workspace(
@@ -367,8 +380,10 @@ mod tests {
         )));
         let config_store = Arc::new(FakeProjectConfigStore::new());
         let global_config_store = Arc::new(FakeGlobalConfigStore::new());
+        let indexing_launcher = Arc::new(FakeIndexingTaskLauncher::new());
         let state = AppState::new(
             coordinator.clone(),
+            indexing_launcher.clone(),
             discovery.clone(),
             config_store.clone(),
             global_config_store.clone(),
@@ -379,6 +394,7 @@ mod tests {
             discovery,
             config_store,
             global_config_store,
+            indexing_launcher,
         )
     }
 
@@ -388,9 +404,16 @@ mod tests {
         Arc<FakeSessionCoordinator>,
         Arc<FakeWorkspaceDiscovery>,
         Arc<FakeProjectConfigStore>,
+        Arc<FakeIndexingTaskLauncher>,
     ) {
-        let (state, coordinator, discovery, config_store, _) = fake_parts();
-        (state, coordinator, discovery, config_store)
+        let (state, coordinator, discovery, config_store, _, indexing_launcher) = fake_parts();
+        (
+            state,
+            coordinator,
+            discovery,
+            config_store,
+            indexing_launcher,
+        )
     }
 
     fn open_default_workspace(state: &AppState) -> Workspace {
@@ -399,7 +422,7 @@ mod tests {
 
     #[test]
     fn test_app_state_uses_the_injected_ports() {
-        let (state, coordinator, discovery, config_store) = fake_state();
+        let (state, coordinator, discovery, config_store, _launcher) = fake_state();
 
         let opened = open_default_workspace(&state);
         assert_eq!(
@@ -426,11 +449,15 @@ mod tests {
             config_store.saved().is_empty(),
             "opening a workspace must not write a project configuration"
         );
+        assert!(
+            _launcher.launched().len() == 1,
+            "start_indexing must request exactly one launch"
+        );
     }
 
     #[test]
     fn test_open_workspace_rejects_missing_path() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
         discovery.set_failure("Workspace path does not exist: /missing");
 
         let error =
@@ -453,7 +480,7 @@ mod tests {
 
     #[test]
     fn test_open_workspace_rejects_file_path() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
         discovery.set_failure("Workspace path is not a directory: /tmp/notes.txt");
 
         let error =
@@ -472,7 +499,7 @@ mod tests {
 
     #[test]
     fn test_open_workspace_registers_discovered_projects() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
         let discovered = workspace("/fake/project", Vec::new());
         let project = project_ref(&discovered, "Cargo.toml", "fixture-crate");
         let workspace_id = discovered.id.clone();
@@ -498,7 +525,7 @@ mod tests {
 
     #[test]
     fn test_open_workspace_reopen_returns_same_workspace() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
         let first_workspace = workspace("/fake/root", Vec::new());
         let first_project = project_ref(&first_workspace, "Cargo.toml", "first-crate");
         discovery.set_workspace(workspace("/fake/root", vec![first_project.clone()]));
@@ -521,7 +548,7 @@ mod tests {
 
     #[test]
     fn test_open_workspace_reopen_does_not_discover_again() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
         discovery.set_workspace(workspace("/fake/root", Vec::new()));
 
         let first = workspace_service::open_workspace(&state, PathBuf::from("/fake/root")).unwrap();
@@ -557,7 +584,7 @@ mod tests {
 
     #[test]
     fn test_open_workspace_unknown_root_still_discovers() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
 
         discovery.set_workspace(workspace("/fake/alpha", Vec::new()));
         let first =
@@ -577,7 +604,7 @@ mod tests {
 
     #[test]
     fn test_list_workspaces_is_deterministically_ordered() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
 
         discovery.set_workspace(workspace("/workspaces/zulu", Vec::new()));
         let zulu =
@@ -607,7 +634,7 @@ mod tests {
 
     #[test]
     fn test_project_config_round_trip() {
-        let (state, _, _, config_store) = fake_state();
+        let (state, _, _, config_store, _, _) = fake_parts();
         let opened = open_default_workspace(&state);
 
         let config = IgnoreConfig {
@@ -632,7 +659,7 @@ mod tests {
 
     #[test]
     fn test_project_config_missing_file_returns_defaults() {
-        let (state, _, _, _) = fake_state();
+        let (state, _, _discovery, _, _launcher) = fake_state();
         let opened = open_default_workspace(&state);
 
         assert_eq!(
@@ -643,7 +670,7 @@ mod tests {
 
     #[test]
     fn test_project_config_corrupt_ron_is_error() {
-        let (state, _, _, config_store) = fake_state();
+        let (state, _, _, config_store, _launcher) = fake_state();
         let opened = open_default_workspace(&state);
         config_store.fail_load("ron error: expected value");
 
@@ -656,7 +683,7 @@ mod tests {
 
     #[test]
     fn test_project_config_unknown_workspace_is_error() {
-        let (state, _, _, config_store) = fake_state();
+        let (state, _, _, config_store, _launcher) = fake_state();
         let unknown = WorkspaceId::new("/no/such/workspace".to_string());
 
         let error = config_service::get_project_config(&state, &unknown).unwrap_err();
@@ -678,7 +705,7 @@ mod tests {
     /// injected store, and the next read answers what was saved.
     #[test]
     fn test_global_config_round_trip() {
-        let (state, _, _, _, global_config_store) = fake_parts();
+        let (state, _, _, _, global_config_store, _) = fake_parts();
 
         let config = GlobalConfig {
             max_file_size: 4_096,
@@ -700,7 +727,7 @@ mod tests {
     /// project scope follows.
     #[test]
     fn test_global_config_missing_document_returns_defaults() {
-        let (state, _, _, _, _) = fake_parts();
+        let (state, _, _, _, _, _) = fake_parts();
 
         assert_eq!(
             config_service::get_global_config(&state).unwrap(),
@@ -711,7 +738,7 @@ mod tests {
     /// An unreadable document is an explicit error, not a silent default.
     #[test]
     fn test_global_config_unreadable_document_is_error() {
-        let (state, _, _, _, global_config_store) = fake_parts();
+        let (state, _, _, _, global_config_store, _) = fake_parts();
         global_config_store.fail_load("ron error: expected value");
 
         let error = config_service::get_global_config(&state).unwrap_err();
@@ -725,7 +752,7 @@ mod tests {
     /// application-level half of the cross-scope rule the transport tests end to end.
     #[test]
     fn test_the_two_config_scopes_do_not_share_state() {
-        let (state, _, _, project_store, global_store) = fake_parts();
+        let (state, _, _, project_store, global_store, _) = fake_parts();
         let opened = open_default_workspace(&state);
 
         let global = GlobalConfig {
@@ -764,7 +791,7 @@ mod tests {
 
     #[test]
     fn test_start_indexing_twice_for_same_workspace_is_rejected() {
-        let (state, coordinator, _, _) = fake_state();
+        let (state, coordinator, _discovery, _, launcher) = fake_state();
         let opened = open_default_workspace(&state);
 
         let session_id =
@@ -783,6 +810,11 @@ mod tests {
             1,
             "the rejected start must not create a second session"
         );
+        assert_eq!(
+            launcher.launched().len(),
+            1,
+            "the rejected start must not invoke the launcher"
+        );
 
         // The application service and the status query share one coordinator port.
         assert_eq!(
@@ -795,7 +827,7 @@ mod tests {
 
     #[test]
     fn test_cancel_and_retry_sessions_go_through_the_coordinator_port() {
-        let (state, coordinator, _, _) = fake_state();
+        let (state, coordinator, _discovery, _, launcher) = fake_state();
         let opened = open_default_workspace(&state);
         let session_id =
             indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
@@ -817,6 +849,11 @@ mod tests {
 
         let retried = indexing_service::retry_session(&state, &session_id).unwrap();
         assert_eq!(coordinator.retried(), vec![session_id.clone()]);
+        assert_eq!(
+            launcher.launched().len(),
+            2,
+            "retry must launch the new session"
+        );
         assert_ne!(retried, session_id, "a retry starts a new session");
         assert_eq!(indexing_service::list_sessions(&state).unwrap().len(), 2);
         assert_eq!(
@@ -832,7 +869,7 @@ mod tests {
     /// coordinator's order; the unscoped listing is untouched.
     #[test]
     fn test_list_sessions_for_workspace_selects_one_workspace() {
-        let (state, _, discovery, _) = fake_state();
+        let (state, _, discovery, _, _launcher) = fake_state();
         discovery.set_workspace(workspace("/fake/alpha", Vec::new()));
         let alpha =
             workspace_service::open_workspace(&state, PathBuf::from("/fake/alpha")).unwrap();
@@ -891,7 +928,7 @@ mod tests {
     /// success.
     #[test]
     fn test_run_indexing_reaches_the_coordinator_port() {
-        let (state, coordinator, _, _) = fake_state();
+        let (state, coordinator, _discovery, _, _launcher) = fake_state();
         let opened = open_default_workspace(&state);
         let session_id =
             indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
@@ -912,6 +949,52 @@ mod tests {
             vec![session_id],
             "a refused run must not be recorded as a run"
         );
+    }
+
+    /// If the launcher fails, the session is created but the launch error is
+    /// propagated and the session is not left in an ambiguous state.
+    #[test]
+    fn test_start_indexing_launcher_failure_propagates() {
+        let (state, coordinator, _discovery, _, launcher) = fake_state();
+        let opened = open_default_workspace(&state);
+        launcher.fail_launch("launcher unavailable");
+
+        let error =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap_err();
+
+        assert!(
+            matches!(error, ApplicationError::Port { .. }),
+            "launcher failure must arrive as a port error: {error}"
+        );
+        assert_eq!(
+            coordinator.started().len(),
+            1,
+            "session creation must still happen"
+        );
+        assert_eq!(
+            launcher.launched().len(),
+            0,
+            "failed launch must not be recorded as a launch"
+        );
+    }
+
+    /// A retry must launch the new session, not the old one.
+    #[test]
+    fn test_retry_session_launches_new_session() {
+        let (state, _coordinator, _discovery, _, launcher) = fake_state();
+        let opened = open_default_workspace(&state);
+        let session_id =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap();
+
+        indexing_service::cancel_session(&state, &session_id).unwrap();
+        let retried = indexing_service::retry_session(&state, &session_id).unwrap();
+
+        assert_eq!(launcher.launched().len(), 2);
+        assert_eq!(launcher.launched()[0], session_id);
+        assert_eq!(launcher.launched()[1], retried);
+        assert_ne!(launcher.launched()[1], session_id);
     }
 
     /// Take the registry's guard and drop it from a panicking thread, which poisons it.
@@ -938,7 +1021,7 @@ mod tests {
     /// different claims (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
     #[test]
     fn test_a_poisoned_workspace_registry_is_a_typed_failure() {
-        let (state, _, _, _) = fake_state();
+        let (state, _, _discovery, _, _launcher) = fake_state();
         let workspace_id = workspace("/fake/workspace", Vec::new()).id;
         poison_registry(&state);
 
@@ -982,7 +1065,7 @@ mod tests {
     /// removed nothing.
     #[test]
     fn test_an_unregistered_workspace_is_not_a_poison() {
-        let (state, _, _, _) = fake_state();
+        let (state, _, _discovery, _, _launcher) = fake_state();
         let unknown = WorkspaceId::new("/fake/never-opened".to_string());
 
         assert_eq!(workspace_service::get_workspace(&state, &unknown), Ok(None));

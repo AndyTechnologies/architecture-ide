@@ -2,9 +2,10 @@
 //!
 //! Five unary RPCs and one server stream. The unary ones are the same five steps as
 //! [`crate::services::workspace`]: validate, convert, call the use case, convert the
-//! answer, map the failure. `StartIndexing` and `RetryIndexing` add one step the
-//! workspace RPCs do not need — starting the work — because a created session that
-//! nobody runs would be a session that never leaves `PENDING`.
+//! answer, map the failure. The `StartIndexing` and `RetryIndexing` RPCs delegate to
+//! the application use cases, which now own the responsibility for launching the
+//! background work via the `IndexingTaskLauncher` port. The transport no longer starts
+//! work directly.
 //!
 //! # The streaming adapter
 //!
@@ -42,7 +43,6 @@
 //! (`docs/rfc/f0.2/STREAMING-PROTOCOL.md` §9).
 
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use architecture_application::AppState;
@@ -89,24 +89,6 @@ impl IndexingService {
         Self { state }
     }
 
-    /// Start the work of a session this service just created, off the async runtime.
-    ///
-    /// The run is detached on purpose: the RPC answers with the session, and the run
-    /// reports its progress and its end through the session state and the event bus,
-    /// not through this call's result. `spawn_blocking` keeps a synchronous engine off
-    /// the async runtime's worker threads, which is what makes the blocking port
-    /// method safe to call from a request handler.
-    fn start_work(&self, session_id: &SessionId) {
-        let coordinator = Arc::clone(&self.state.coordinator);
-        let session_id = session_id.clone();
-        drop(tokio::task::spawn_blocking(move || {
-            // The failure is already reflected in the session state the coordinator
-            // publishes (an unknown session is the only one, and it cannot happen for
-            // an id this call just created), so the answer is not a wire result.
-            let _ = coordinator.run_indexing(&session_id);
-        }));
-    }
-
     /// Read a session back for a response that carries it, as its wire presentation.
     fn read_session(
         &self,
@@ -128,6 +110,9 @@ pub(crate) fn server(state: AppState) -> IndexingServiceServer<IndexingService> 
 impl IndexingServiceApi for IndexingService {
     /// Create a session and start its work. The response carries the created session
     /// so a client needs no follow-up read (`indexing.proto`).
+    ///
+    /// The application service now handles launching the work via the
+    /// `IndexingTaskLauncher` port, so the transport only delegates to the use case.
     async fn start_indexing(
         &self,
         request: Request<StartIndexingRequest>,
@@ -137,7 +122,6 @@ impl IndexingServiceApi for IndexingService {
         let config = conversion::indexing_config(request.config)?;
         let session_id = indexing_service::start_indexing(&self.state, workspace_id, config)
             .map_err(|error| error_mapping::application_status(&error))?;
-        self.start_work(&session_id);
         Ok(Response::new(StartIndexingResponse {
             session: Some(self.read_session(&session_id)?),
         }))
@@ -185,6 +169,9 @@ impl IndexingServiceApi for IndexingService {
 
     /// Retry a terminal session: a new session with its own identity and its own
     /// sequence, never a continuation of the one that was retried.
+    ///
+    /// The application service now handles launching the work via the
+    /// `IndexingTaskLauncher` port, so the transport only delegates to the use case.
     async fn retry_indexing(
         &self,
         request: Request<RetryIndexingRequest>,
@@ -192,7 +179,6 @@ impl IndexingServiceApi for IndexingService {
         let session_id = conversion::session_id(&request.into_inner().session_id)?;
         let retried = indexing_service::retry_session(&self.state, &session_id)
             .map_err(|error| error_mapping::application_status(&error))?;
-        self.start_work(&retried);
         Ok(Response::new(RetryIndexingResponse {
             session: Some(self.read_session(&retried)?),
         }))

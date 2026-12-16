@@ -431,6 +431,35 @@ pub trait LanguageFrontend: Send + Sync {
     fn extract(&self, source: SourceInput<'_>, keys: &ScopeKeys) -> Extracted;
 }
 
+/// Asks for an existing indexing session to be executed in the background.
+///
+/// This port is the boundary between the application's lifecycle management
+/// (creating, cancelling, retrying sessions) and the host's execution strategy.
+/// The application decides *when* a session runs; the host decides *how* the
+/// work is scheduled — blocking thread, async task pool, Rayon job, etc.
+///
+/// Implementations must not create sessions, must not implement the indexing
+/// pipeline, and must not depend on Tauri, GPUI, Tokio, gRPC or any UI
+/// framework. The only dependency is the domain's [`SessionId`].
+///
+/// **Callers:**
+/// - [`crate::application::indexing_service::start_indexing`], after creating a session.
+/// - [`crate::application::indexing_service::retry_session`], after creating the retry session.
+///
+/// The launcher receives a session that already exists in the coordinator.
+/// A launch failure must be reported so the application can decide whether the
+/// session stays active or becomes terminal; it must not leave a session in an
+/// ambiguous state.
+pub trait IndexingTaskLauncher: Send + Sync {
+    /// Request background execution of `session_id`.
+    ///
+    /// The session must already exist in the [`SessionCoordinator`]. The
+    /// implementation schedules `run_indexing(session_id)` on whatever executor
+    /// the host provides, detached from the caller's thread and the RPC thread
+    /// when called from a transport.
+    fn launch(&self, session_id: SessionId) -> Result<(), PortError>;
+}
+
 /// The frontends a run may read a file with, and the versions it registers for them
 /// (RFC-003 §7.2, §7.3).
 ///
