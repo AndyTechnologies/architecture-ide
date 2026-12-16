@@ -12,6 +12,7 @@
 
 pub mod bootstrap;
 pub mod composition;
+pub mod indexing_task_launcher;
 
 /// Punto de entrada `run()` del lado Rust de la aplicación Tauri.
 /// - Inicializa el opener de archivos (solo si se necesita); actualmente no hay
