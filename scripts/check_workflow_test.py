@@ -81,6 +81,7 @@ EXPECTED_GATES = (
     "python3 scripts/check-docs.py",
     "python3 scripts/check_docs_test.py",
     "python3 scripts/check_docs_coverage_test.py",
+    "python3 scripts/check_locks_test.py",
     # The resolution check, by the import it compiles: a version print is not proof
     # that protoc can do its job, and the run that proved it needs to stay pinned.
     'import "google/protobuf/struct.proto";',
