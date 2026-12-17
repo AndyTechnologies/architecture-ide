@@ -50,10 +50,12 @@ mod tests {
     use crate::composition::build;
     use architecture_application::indexing_service;
     use architecture_domain::{IndexingConfig, WorkspaceId};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
 
-    /// The launcher schedules work on the blocking pool and returns immediately.
+    /// The launcher schedules work on the blocking pool and returns immediately
+    /// without blocking the caller thread. `run_indexing` is dispatched to
+    /// `spawn_blocking` and runs detached, so `launch` must answer in microseconds
+    /// regardless of how long the indexing run takes.
     #[test]
     fn test_tauri_launcher_schedules_work_off_caller_thread() {
         let composition = build();
@@ -67,20 +69,26 @@ mod tests {
         )
         .unwrap();
 
-        // The session was created but not yet launched by the service (it uses the
-        // injected launcher, which is the fake in tests). We launch it here.
-        let launched = Arc::new(AtomicBool::new(false));
-        let launched_clone = launched.clone();
-
-        // We can't easily observe the background task from here without a channel,
-        // but we can verify the call returns immediately and doesn't block.
+        // Launch must not block the caller: measure elapsed wall-clock time.
+        let started = Instant::now();
         launcher.launch(session_id.clone()).unwrap();
+        let elapsed = started.elapsed();
 
-        // The launch call returned; if it had run the whole indexing synchronously,
-        // this test would take much longer (the fake coordinator records the call
-        // but has no pipeline). The fact that it returns instantly confirms the
-        // detachment.
-        assert!(!launched_clone.load(Ordering::Relaxed));
+        // The RPC answers immediately: well under 100 ms even in debug builds.
+        assert!(
+            elapsed.as_millis() < 100,
+            "launch blocked the caller for {elapsed:?}; run_indexing must be detached"
+        );
+
+        // The session still exists: launch does not consume or invalidate it.
+        assert!(
+            composition
+                .coordinator
+                .get_session(&session_id)
+                .unwrap()
+                .is_some(),
+            "session must survive launch"
+        );
     }
 
     /// The launcher uses the same coordinator instance the application state holds.
