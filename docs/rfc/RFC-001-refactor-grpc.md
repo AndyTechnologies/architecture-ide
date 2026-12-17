@@ -584,7 +584,7 @@ which is what keeps `blake3` and `ron` out of the domain.
 `ProjectConfigStore` with `load`/`save`, and carries the domain value whole because
 nothing in it is the adapter's to preserve. Two callers, both real:
 `config_service::get_global_config` and `save_global_config`
-(`crates/architecture-application/src/application.rs:296, 301@sha256:120888d406f6f9c2`). The adapter
+(`crates/architecture-application/src/application.rs:296, 301@sha256:5a330218c85e0749`). The adapter
 (`config.rs:58`) re-exports the domain type rather than defining a second one, has a
 real `platform()` constructor (`:64`) and an `at(path)` one for tests (`:75`), and — the
 behaviour that changed — **a platform that reports no configuration directory answers

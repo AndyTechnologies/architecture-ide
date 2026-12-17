@@ -100,7 +100,7 @@ several, because an operation only reaches the wire if the desktop app already h
 
 The consequence is verifiable in one sentence. The application layer's graph service returns
 `ApplicationError::InvalidState { message: "not implemented yet" }` from `get_full_graph`
-(`crates/architecture-application/src/application.rs:266-273@sha256:da5043cbb59fe739`) and from `get_graph_projection`
+(`crates/architecture-application/src/application.rs:266-273@sha256:36151edc42c4cac4`) and from `get_graph_projection`
 (`:204-212`), both marked `#[allow(dead_code)]` at `:203` and `:215`, inside a module that is itself
 `#[allow(dead_code)]` (`:198`) — and nothing calls either function: not the transport, not the
 host's Tauri commands (thirteen when this was measured, none since F9 deleted them on 2026-12-11,
@@ -545,7 +545,7 @@ today.** The evidence:
 
 - **Rust: zero production clients.** The only `ServiceClient` constructions in the repository are
   the transport's own test support — `WorkspaceServiceClient`, `IndexingServiceClient`,
-  `ConfigServiceClient` at `crates/architecture-transport-grpc/tests/support/mod.rs:778-780@sha256:240dce0e09c92ee2` — and
+  `ConfigServiceClient` at `crates/architecture-transport-grpc/tests/support/mod.rs:778-780@sha256:9ba9c70eddbdbfa7` — and
   nothing outside `tests/` names a client type
   (`crates/architecture-transport-grpc/src/lib.rs` describes a server crate).
 - **TypeScript: generated, unconsumed.** Message and service-definition modules exist under
@@ -1146,7 +1146,7 @@ Every claim above that a reviewer may want to re-run, with its evidence, in the 
 | Per-file decisions are computed and not retained | `snapshot.rs:14-36`; `indexing_coordinator.rs:208-242, 536-545, 612-627, 641` |
 | Snapshot identity has four per-source fields including the path | `crates/architecture-ir/src/identity.rs:195-204`; `snapshot.rs:159` |
 | The graph repository is in memory; persistence is Phase 7 scaffolding | `crates/architecture-infrastructure/src/graph/repositories/petgraph_repository.rs:54-60@sha256:7d127718ec1b81d6`; `crates/architecture-infrastructure/src/persistence.rs:1-4, 28, 38, 48, 57@sha256:3d6a389adba47938`; `crates/architecture-domain/src/architecture/snapshot.rs:178@sha256:ffb8cf910af47625` |
-| Zero production gRPC clients (at `63602fc`) | `crates/architecture-transport-grpc/tests/support/mod.rs:778-780@sha256:240dce0e09c92ee2`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; the last Tauri `invoke` was `src/lib/tauri/commands.ts` — **corrected 2026-12-11:** F9 deleted that file (`9445c73`) and F8 has since wired a production TypeScript client (`src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e`), so this row is a measurement at `63602fc` and no longer describes the tree |
+| Zero production gRPC clients (at `63602fc`) | `crates/architecture-transport-grpc/tests/support/mod.rs:778-780@sha256:9ba9c70eddbdbfa7`; `src/lib/grpc/generated/` imported only by `generated.test.ts`; the last Tauri `invoke` was `src/lib/tauri/commands.ts` — **corrected 2026-12-11:** F9 deleted that file (`9445c73`) and F8 has since wired a production TypeScript client (`src/lib/grpc/client.ts:2@sha256:42fe4ff51b3df17e`), so this row is a measurement at `63602fc` and no longer describes the tree |
 
 ## 13. Closing statement
 

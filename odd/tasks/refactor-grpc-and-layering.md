@@ -3681,7 +3681,7 @@ documentation rather than implied:
    must resolve to the root the registry already holds; comparing raw paths would have
    registered a second workspace for the same directory, which is the opposite regression.
 
-The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127@sha256:2c2a9b4603ae455a`)
+The adapter is `DiscoveryAdapter::resolve_root` (`apps/desktop/src-tauri/src/composition.rs:127@sha256:617ea3db43b1d7b9`)
 and it delegates to the service call the open itself starts with:
 
 ```text
@@ -3706,7 +3706,7 @@ detection on either path, which is what the regression was about.
 
 **(b) The reordered `open_workspace`.**
 
-`crates/architecture-application/src/application.rs:72@sha256:c759a80a68330c61`:
+`crates/architecture-application/src/application.rs:72@sha256:28d86778615f6af4`:
 
 ```text
 let root = state.discovery.resolve_root(root_path)?;
@@ -4687,7 +4687,7 @@ afterwards agree on the final state while the terminal stays its own last payloa
 
 | Gate | Result |
 | --- | --- |
-| `cargo check --workspace --all-targets` | **fails**, one error, not in this slice: `crates/architecture-transport-grpc/tests/support/mod.rs:202@sha256:16a467fda3736d79` `impl SessionCoordinator for FakeCoordinator` is missing `watch_session`. That file is in the transport crate, which this slice was told not to touch; the fix is one method returning `Err(WatchError::SessionNotFound { .. })`, or any watch fake the transport prefers, added in F6b-2 when it consumes the method for real |
+| `cargo check --workspace --all-targets` | **fails**, one error, not in this slice: `crates/architecture-transport-grpc/tests/support/mod.rs:202@sha256:2bfd8bb3403983e7` `impl SessionCoordinator for FakeCoordinator` is missing `watch_session`. That file is in the transport crate, which this slice was told not to touch; the fix is one method returning `Err(WatchError::SessionNotFound { .. })`, or any watch fake the transport prefers, added in F6b-2 when it consumes the method for real |
 | `cargo test -p architecture-application -p architecture-infrastructure` | pass: 16 + 135 + 4 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **fails on the same one error**; `cargo clippy -p architecture-application -p architecture-infrastructure -p architecture-ide --all-targets -- -D warnings` passes |
 | `cargo fmt --all -- --check` | pass |
