@@ -69,6 +69,8 @@ pub fn project_ref(workspace: &Workspace, manifest_path: &str, name: &str) -> Pr
 #[derive(Default)]
 pub struct FakeSessionCoordinator {
     inner: Mutex<CoordinatorState>,
+    /// Session IDs that have been marked as failed (via fail_session).
+    pub failed_sessions: Mutex<Vec<SessionId>>,
 }
 
 #[derive(Default)]
@@ -110,6 +112,11 @@ impl FakeSessionCoordinator {
     /// Every `run_indexing` call that was accepted, in call order.
     pub fn ran(&self) -> Vec<SessionId> {
         self.inner.lock().unwrap().ran.clone()
+    }
+
+    /// Every `fail_session` call that succeeded, in call order.
+    pub fn failed(&self) -> Vec<SessionId> {
+        self.failed_sessions.lock().unwrap().clone()
     }
 }
 
@@ -221,6 +228,22 @@ impl SessionCoordinator for FakeSessionCoordinator {
             return Err(PortError::new("session not found"));
         }
         state.ran.push(session_id.clone());
+        Ok(())
+    }
+
+    /// Mark a session as failed/terminal in the fake. An unknown session is
+    /// refused; an already-terminal session is left as-is.
+    fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter_mut()
+            .find(|session| &session.id == session_id)
+            .ok_or_else(|| PortError::new("session not found"))?;
+        if !session.is_terminal() {
+            session.fail(error, Timestamp::from_millis(1));
+        }
+        self.failed_sessions.lock().unwrap().push(session_id.clone());
         Ok(())
     }
 

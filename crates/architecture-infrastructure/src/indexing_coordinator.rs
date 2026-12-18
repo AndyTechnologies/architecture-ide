@@ -575,6 +575,32 @@ impl IndexingCoordinator {
         Ok(())
     }
 
+    /// Mark a session as failed/terminal with the given error message.
+    ///
+    /// Used by the launcher when `run_indexing` fails or panics in a detached
+    /// `spawn_blocking` task, so the session does not stay in an ambiguous RUNNING state.
+    pub fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), AppError> {
+        let mut sessions = self.sessions.write().map_err(|_| AppError::PoisonedLock {
+            lock: SESSIONS_LOCK,
+        })?;
+        let Some(session) = sessions.get_mut(session_id) else {
+            return Err(AppError::Internal {
+                message: format!("session not found: {}", session_id.0),
+            });
+        };
+        if session.is_terminal() {
+            return Ok(()); // already terminal, idempotent
+        }
+        session.fail(error, current_timestamp());
+        let published = session.clone();
+        // `update_session` re-acquires the sessions lock itself, so the guard must be
+        // released first: a `std::sync::RwLock` is not reentrant and holding both
+        // would deadlock.
+        drop(sessions);
+        self.update_session(session_id, published)?;
+        Ok(())
+    }
+
     /// Remove a session and its cancellation token.
     ///
     /// A poisoned bus is reported instead of answered with `false`: `false` means "the
@@ -1221,6 +1247,12 @@ impl SessionCoordinator for IndexingCoordinator {
     /// background command and the transport run one engine and cannot drift apart.
     fn run_indexing(&self, session_id: &SessionId) -> Result<(), PortError> {
         Self::run_indexing(self, session_id).map_err(port_error)
+    }
+
+    /// Marks the session failed/terminal when the launcher's detached run fails or
+    /// panics, translating the layer error into the port's error.
+    fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), PortError> {
+        Self::fail_session(self, session_id, error).map_err(port_error)
     }
 }
 

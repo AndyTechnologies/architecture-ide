@@ -181,13 +181,19 @@ pub mod indexing_service {
     use super::*;
 
     /// Start a new indexing session for a workspace and request its execution.
+    ///
+    /// If the launcher fails, the session is marked failed/terminal before the
+    /// error is propagated, so it is not left in an ambiguous RUNNING state.
     pub fn start_indexing(
         state: &AppState,
         workspace_id: WorkspaceId,
         config: IndexingConfig,
     ) -> Result<SessionId, ApplicationError> {
         let session_id = state.coordinator.start_session(workspace_id, config)?;
-        state.indexing_launcher.launch(session_id.clone())?;
+        if let Err(error) = state.indexing_launcher.launch(session_id.clone()) {
+            let _ = state.coordinator.fail_session(&session_id, error.message().to_string());
+            return Err(error.into());
+        }
         Ok(session_id)
     }
 
@@ -211,12 +217,18 @@ pub mod indexing_service {
     }
 
     /// Retry a cancelled/failed session (creates new session) and request its execution.
+    ///
+    /// If the launcher fails, the retry session is marked failed/terminal before the
+    /// error is propagated, so it is not left in an ambiguous RUNNING state.
     pub fn retry_session(
         state: &AppState,
         session_id: &SessionId,
     ) -> Result<SessionId, ApplicationError> {
         let new_session_id = state.coordinator.retry_session(session_id)?;
-        state.indexing_launcher.launch(new_session_id.clone())?;
+        if let Err(error) = state.indexing_launcher.launch(new_session_id.clone()) {
+            let _ = state.coordinator.fail_session(&new_session_id, error.message().to_string());
+            return Err(error.into());
+        }
         Ok(new_session_id)
     }
 
@@ -976,6 +988,75 @@ mod tests {
             launcher.launched().len(),
             0,
             "failed launch must not be recorded as a launch"
+        );
+    }
+
+    /// Si el launcher falla, la sesión creada se marca como fallida antes de
+    /// propagar el error, para no quedarse en un estado ambiguo de ejecución.
+    #[test]
+    fn test_start_indexing_launcher_failure_marks_session_failed() {
+        let (state, coordinator, _discovery, _, launcher) = fake_state();
+        let opened = open_default_workspace(&state);
+        launcher.fail_launch("launcher unavailable");
+
+        let error =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap_err();
+
+        assert!(
+            matches!(error, ApplicationError::Port { .. }),
+            "launcher failure must arrive as a port error: {error}"
+        );
+        let session_id = SessionId::from_string("fake-session-0".to_string());
+        assert_eq!(
+            coordinator.failed(),
+            vec![session_id.clone()],
+            "the session started by the failed start must be marked failed"
+        );
+        assert_eq!(
+            indexing_service::get_session_status(&state, &session_id)
+                .unwrap()
+                .map(|session| session.is_terminal()),
+            Some(true),
+            "a failed launch must leave the session terminal, not ambiguous"
+        );
+    }
+
+    /// Si el launcher falla en un retry, la nueva sesión se marca como fallida
+    /// antes de propagar el error.
+    #[test]
+    fn test_retry_session_launcher_failure_marks_session_failed() {
+        let (state, coordinator, _discovery, _, launcher) = fake_state();
+        let opened = open_default_workspace(&state);
+        let session_id =
+            indexing_service::start_indexing(&state, opened.id.clone(), IndexingConfig::default())
+                .unwrap();
+        indexing_service::cancel_session(&state, &session_id).unwrap();
+        launcher.fail_launch("launcher unavailable");
+
+        let error = indexing_service::retry_session(&state, &session_id).unwrap_err();
+
+        assert!(
+            matches!(error, ApplicationError::Port { .. }),
+            "launcher failure must arrive as a port error: {error}"
+        );
+        assert_eq!(
+            coordinator.retried(),
+            vec![session_id.clone()],
+            "the retry must still be recorded against the original session"
+        );
+        let retried_id = SessionId::from_string("fake-session-1".to_string());
+        assert_eq!(
+            coordinator.failed(),
+            vec![retried_id.clone()],
+            "the retried session must be marked failed when its launch fails"
+        );
+        assert_eq!(
+            indexing_service::get_session_status(&state, &retried_id)
+                .unwrap()
+                .map(|session| session.is_terminal()),
+            Some(true),
+            "a failed retry launch must leave the new session terminal"
         );
     }
 

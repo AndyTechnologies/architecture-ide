@@ -182,6 +182,12 @@ pub trait SessionCoordinator: Send + Sync {
     /// that fails marks its session terminal. Callers that only need the outcome do
     /// not have to read the error.
     fn run_indexing(&self, session_id: &SessionId) -> Result<(), PortError>;
+
+    /// Mark a session as failed/terminal with the given error message.
+    ///
+    /// Used by the launcher when `run_indexing` fails or panics in a detached
+    /// `spawn_blocking` task, so the session does not stay in an ambiguous RUNNING state.
+    fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), PortError>;
 }
 
 /// Resolves a workspace root and turns it into an opened workspace.
@@ -457,6 +463,16 @@ pub trait IndexingTaskLauncher: Send + Sync {
     /// implementation schedules `run_indexing(session_id)` on whatever executor
     /// the host provides, detached from the caller's thread and the RPC thread
     /// when called from a transport.
+    ///
+    /// ## Contract
+    ///
+    /// - No automatic retry: `launch` runs the session once and reports the
+    ///   outcome; the caller decides whether to retry.
+    /// - A failed launch leaves the session in a terminal (failed) state, not an
+    ///   ambiguous one: when `run_indexing` fails or panics, the launcher marks
+    ///   the session failed through [`SessionCoordinator::fail_session`].
+    /// - Idempotent: calling `launch` twice with the same `session_id` does not
+    ///   create duplicated work; the coordinator owns session deduplication.
     fn launch(&self, session_id: SessionId) -> Result<(), PortError>;
 }
 

@@ -378,6 +378,10 @@ impl SessionCoordinator for FakeCoordinator {
     fn run_indexing(&self, _session_id: &SessionId) -> Result<(), PortError> {
         Err(PortError::new("indexing is not part of F6a"))
     }
+
+    fn fail_session(&self, _session_id: &SessionId, _error: String) -> Result<(), PortError> {
+        Err(PortError::new("indexing is not part of F6a"))
+    }
 }
 
 /// A `SessionCoordinator` with sessions and a scripted event stream per session.
@@ -406,6 +410,7 @@ struct ScriptedState {
     started: Vec<WorkspaceId>,
     runs: Vec<SessionId>,
     cancelled: Vec<SessionId>,
+    failed: Vec<SessionId>,
     watched: Vec<(SessionId, u64)>,
 }
 
@@ -579,6 +584,18 @@ impl SessionCoordinator for ScriptedCoordinator {
             .ok_or_else(|| PortError::new("session not found"))?;
         session.progress.status = IndexingStatus::Hashing;
         state.runs.push(session_id.clone());
+        Ok(())
+    }
+
+    fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter_mut()
+            .find(|session| &session.id == session_id)
+            .ok_or_else(|| PortError::new("session not found"))?;
+        session.fail(error, Timestamp::from_millis(1_700_000_001_000));
+        state.failed.push(session_id.clone());
         Ok(())
     }
 
