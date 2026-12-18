@@ -8,7 +8,7 @@ mod tests {
     use architecture_domain::workspace::FileClassification;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use tempfile::TempDir;
+    use tempfile::{TempDir, tempdir};
 
     fn setup_test_workspace() -> (TempDir, PathBuf) {
         let temp_dir = TempDir::new().unwrap();
@@ -440,5 +440,346 @@ mod tests {
             "expected a symlink diagnostic for link_file.rs, got {:?}",
             discovery.diagnostics
         );
+    }
+
+    /// Fixture-based test for the `ignored-files` fixture.
+    ///
+    /// This test exercises the ignore precedence chain through the walker.
+    /// The walker's WalkBuilder handles .gitignore internally (files are skipped
+    /// and not reported as diagnostics). The .ignore, .archide.ignore, and custom
+    /// patterns are checked by WorkspaceIgnore and reported as DiscoveryDiagnostic::Excluded.
+    /// The fixture's .gitignore excludes `/target`, `local-config.toml`, and `test-output/`;
+    /// its .ignore excludes `build/` and `*.tmp`; its .archide.ignore excludes `*.archide-ignore.rs`.
+    ///
+    /// The test asserts that files matching .ignore and .archide.ignore are excluded
+    /// and reported as diagnostics, exercising the middle layer (.ignore) of the
+    /// documented precedence chain for the first time.
+    #[test]
+    fn test_fixture_ignored_files_ignore_precedence() {
+        let fixture_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ignored-files");
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
+
+        let config = IndexingConfig::default();
+        let mut ignore = WorkspaceIgnore::new(&fixture_root).unwrap();
+        let discovery = discover_and_classify(&fixture_root, &config, &mut ignore).unwrap();
+
+        // Files that should be discovered (not ignored)
+        let discovered_paths: Vec<_> = discovery
+            .files
+            .iter()
+            .map(|file| file.relative_path.clone())
+            .collect();
+
+        // src/lib.rs should be discovered as source code
+        assert!(
+            discovered_paths.iter().any(|p| p == "src/lib.rs"),
+            "src/lib.rs should be discovered, got {:?}",
+            discovered_paths
+        );
+        let lib_file = discovery
+            .files
+            .iter()
+            .find(|f| f.relative_path == "src/lib.rs")
+            .unwrap();
+        assert_eq!(
+            lib_file.classification,
+            FileClassification::SourceCode,
+            "src/lib.rs should be classified as SourceCode"
+        );
+
+        // Cargo.toml should be discovered as manifest
+        assert!(
+            discovered_paths.iter().any(|p| p == "Cargo.toml"),
+            "Cargo.toml should be discovered"
+        );
+
+        // Ignore config files should be discovered as IgnoreConfiguration
+        assert!(
+            discovered_paths.iter().any(|p| p == ".gitignore"),
+            ".gitignore should be discovered"
+        );
+        assert!(
+            discovered_paths.iter().any(|p| p == ".ignore"),
+            ".ignore should be discovered"
+        );
+        assert!(
+            discovered_paths.iter().any(|p| p == ".archide.ignore"),
+            ".archide.ignore should be discovered"
+        );
+
+        // Files excluded by .gitignore should NOT be discovered (walker handles them)
+        assert!(
+            !discovered_paths.iter().any(|p| p == "local-config.toml"),
+            "local-config.toml should not be discovered (excluded by .gitignore)"
+        );
+        assert!(
+            !discovered_paths.iter().any(|p| p.starts_with("target/")),
+            "target/ should not be discovered (excluded by .gitignore)"
+        );
+
+        // Files that should be EXCLUDED and reported as diagnostics
+        // (these are checked by WorkspaceIgnore: .ignore, .archide.ignore, custom patterns)
+        let excluded_paths: Vec<_> = discovery
+            .diagnostics
+            .iter()
+            .filter_map(|d| match d {
+                DiscoveryDiagnostic::Excluded {
+                    path,
+                    is_dir: false,
+                } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+
+        // build/ignored-by-ignore.tmp excluded by .ignore (middle layer of precedence)
+        assert!(
+            excluded_paths
+                .iter()
+                .any(|p| p == "build/ignored-by-ignore.tmp"),
+            "build/ignored-by-ignore.tmp should be excluded by .ignore, got {:?}",
+            excluded_paths
+        );
+
+        // src/ignored-by-archide.archide-ignore.rs excluded by .archide.ignore
+        assert!(
+            excluded_paths
+                .iter()
+                .any(|p| p == "src/ignored-by-archide.archide-ignore.rs"),
+            "src/ignored-by-archide.archide-ignore.rs should be excluded by .archide.ignore, got {:?}",
+            excluded_paths
+        );
+
+        // Verify the excluded files are NOT in the discovered files
+        assert!(
+            !discovered_paths
+                .iter()
+                .any(|p| p == "build/ignored-by-ignore.tmp")
+        );
+        assert!(
+            !discovered_paths
+                .iter()
+                .any(|p| p == "src/ignored-by-archide.archide-ignore.rs")
+        );
+
+        // target/ is excluded by .gitignore (walker handles it, not reported as diagnostic)
+        // Verify it's not discovered
+        assert!(
+            !discovered_paths.iter().any(|p| p.starts_with("target/")),
+            "target/ should not be discovered"
+        );
+    }
+
+    /// Integration test using the full indexing pipeline on the `ignored-files` fixture.
+    ///
+    /// This test verifies that the indexing coordinator reports ignored-file exclusions
+    /// as `WarningCode::ExcludedByIgnoreRule` warnings (Severity::Info), which is the
+    /// public warning code published by the pipeline rather than a private diagnostic.
+    ///
+    /// Note: Only exclusions from .ignore, .archide.ignore, and custom patterns produce
+    /// warnings. The walker's WalkBuilder handles .gitignore internally and those files
+    /// are not reported as diagnostics, so they don't generate warnings.
+    #[test]
+    fn test_fixture_ignored_files_indexing_pipeline_warnings() {
+        use crate::indexing_coordinator::IndexingCoordinator;
+        use architecture_domain::{IndexingConfig, Severity, WarningCode};
+
+        let fixture_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ignored-files");
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
+
+        let coordinator = IndexingCoordinator::new();
+        let workspace_id = architecture_domain::WorkspaceId::from_path(&fixture_root);
+        let config = IndexingConfig::default();
+
+        let session_id = coordinator
+            .start_session(workspace_id.clone(), config)
+            .unwrap();
+        coordinator.run_indexing(&session_id).unwrap();
+
+        let session = coordinator.get_session(&session_id).unwrap().unwrap();
+        assert_eq!(
+            session.progress.status,
+            architecture_domain::IndexingStatus::Completed
+        );
+
+        // Collect all ExcludedByIgnoreRule warnings
+        let excluded_warnings: Vec<_> = session
+            .warnings
+            .by_code(WarningCode::ExcludedByIgnoreRule)
+            .into_iter()
+            .cloned()
+            .collect();
+
+        // Should have warnings for files excluded by .ignore, .archide.ignore, custom patterns
+        assert!(
+            !excluded_warnings.is_empty(),
+            "should have ExcludedByIgnoreRule warnings, got {:?}",
+            session.warnings.iter().map(|w| w.code).collect::<Vec<_>>()
+        );
+
+        // All should be Info severity (expected policy outcome, not an error)
+        assert!(
+            excluded_warnings
+                .iter()
+                .all(|w| w.severity == Severity::Info),
+            "all ExcludedByIgnoreRule warnings should be Info severity"
+        );
+
+        // Check specific files that should be excluded (only .ignore and .archide.ignore layers)
+        let excluded_paths: Vec<&str> = excluded_warnings
+            .iter()
+            .filter_map(|w| w.file_path.as_deref())
+            .collect();
+
+        // build/ignored-by-ignore.tmp excluded by .ignore (middle layer of precedence)
+        assert!(
+            excluded_paths.contains(&"build/ignored-by-ignore.tmp"),
+            "build/ignored-by-ignore.tmp should have ExcludedByIgnoreRule warning (exercises .ignore layer), got {:?}",
+            excluded_paths
+        );
+
+        // src/ignored-by-archide.archide-ignore.rs excluded by .archide.ignore
+        assert!(
+            excluded_paths.contains(&"src/ignored-by-archide.archide-ignore.rs"),
+            "src/ignored-by-archide.archide-ignore.rs should have ExcludedByIgnoreRule warning, got {:?}",
+            excluded_paths
+        );
+
+        // Files excluded by .gitignore (local-config.toml, target/) do NOT produce warnings
+        // because the walker handles them internally and they are not reported as diagnostics
+        assert!(
+            !excluded_paths.contains(&"local-config.toml"),
+            "local-config.toml is excluded by .gitignore (walker internal), no warning expected"
+        );
+        assert!(
+            !excluded_paths.iter().any(|p| p.starts_with("target/")),
+            "target/ is excluded by .gitignore (walker internal), no warning expected"
+        );
+
+        // The included file should NOT have an exclusion warning
+        assert!(
+            !excluded_paths.contains(&"src/lib.rs"),
+            "src/lib.rs should not be excluded"
+        );
+
+        // Exclusions are expected policy outcomes, not errors
+        assert_eq!(session.progress.error_count, 0);
+    }
+
+    /// Regression test for nested `.ignore` files.
+    ///
+    /// This test documents the current behavior: `WorkspaceIgnore` only loads
+    /// `.ignore` from the workspace root. Nested `.ignore` files in subdirectories
+    /// are NOT loaded or respected. This is a consequence of disabling the walker's
+    /// built-in `.ignore` reading with `.ignore(false)` in `WalkBuilder`, and
+    /// `WorkspaceIgnore` not walking the tree to find additional `.ignore` files.
+    ///
+    /// If nested `.ignore` support is desired, `WorkspaceIgnore::new` would need
+    /// to walk the tree and load every `.ignore` file found, similar to how the
+    /// `ignore` crate's `WalkBuilder` does it when `.ignore(true)`.
+    #[test]
+    fn test_fixture_ignored_files_nested_ignore_not_loaded() {
+        let fixture_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ignored-files");
+        assert!(
+            fixture_root.exists(),
+            "fixture not found at {:?}",
+            fixture_root
+        );
+
+        // Create a temporary copy with a nested .ignore
+        let temp_dir = tempdir().unwrap();
+        let temp_root = temp_dir.path().join("ignored-files");
+        std::fs::create_dir_all(&temp_root).unwrap();
+
+        // Copy the fixture
+        for entry in std::fs::read_dir(&fixture_root).unwrap() {
+            let entry = entry.unwrap();
+            let src = entry.path();
+            let dst = temp_root.join(entry.file_name());
+            if src.is_dir() {
+                copy_dir_all(&src, &dst).unwrap();
+            } else {
+                std::fs::copy(&src, &dst).unwrap();
+            }
+        }
+
+        // Add a nested .ignore in src/
+        let nested_ignore = temp_root.join("src").join(".ignore");
+        std::fs::write(&nested_ignore, "*.nested-ignore.rs\n").unwrap();
+
+        // Add a file that would be ignored by the nested .ignore
+        let nested_file = temp_root
+            .join("src")
+            .join("should-be-ignored.nested-ignore.rs");
+        std::fs::write(
+            &nested_file,
+            "// this should be ignored by nested .ignore\n",
+        )
+        .unwrap();
+
+        let config = IndexingConfig::default();
+        let mut ignore = WorkspaceIgnore::new(&temp_root).unwrap();
+        let discovery = discover_and_classify(&temp_root, &config, &mut ignore).unwrap();
+
+        let discovered_paths: Vec<_> = discovery
+            .files
+            .iter()
+            .map(|file| file.relative_path.clone())
+            .collect();
+
+        // The nested .ignore is NOT loaded, so the file IS discovered
+        // (this documents the current limitation)
+        assert!(
+            discovered_paths
+                .iter()
+                .any(|p| p == "src/should-be-ignored.nested-ignore.rs"),
+            "nested .ignore is not loaded; file should be discovered, got {:?}",
+            discovered_paths
+        );
+
+        // The file is NOT excluded by WorkspaceIgnore
+        let excluded_paths: Vec<_> = discovery
+            .diagnostics
+            .iter()
+            .filter_map(|d| match d {
+                DiscoveryDiagnostic::Excluded {
+                    path,
+                    is_dir: false,
+                } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !excluded_paths
+                .iter()
+                .any(|p| p == "src/should-be-ignored.nested-ignore.rs"),
+            "nested .ignore not loaded; file should not be in excluded, got {:?}",
+            excluded_paths
+        );
+    }
+
+    fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let src_path = entry.path();
+            let dst_path = dst.join(entry.file_name());
+            if src_path.is_dir() {
+                copy_dir_all(&src_path, &dst_path)?;
+            } else {
+                std::fs::copy(&src_path, &dst_path)?;
+            }
+        }
+        Ok(())
     }
 }

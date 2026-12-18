@@ -98,15 +98,25 @@ pub trait SessionCoordinator: Send + Sync {
 
     /// Read one session. Called by
     /// [`crate::application::indexing_service::get_session_status`].
-    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession>;
+    ///
+    /// `Ok(None)` is "no such session". A store the adapter cannot read is a
+    /// [`PortError`] and not `Ok(None)`: the two use cases that consume this answer map
+    /// `None` onto their own `NotFound`, so answering `None` for a poisoned map would
+    /// report a session that may exist as absent — `docs/rfc/f0.2/ERROR-BOUNDARIES.md`
+    /// §5 forbids exactly that.
+    fn get_session(&self, session_id: &SessionId) -> Result<Option<IndexingSession>, PortError>;
 
     /// Read every session. Called by
-    /// [`crate::application::indexing_service::list_sessions`].
-    fn list_sessions(&self) -> Vec<IndexingSession>;
+    /// [`crate::application::indexing_service::list_sessions`] and its
+    /// workspace-scoped sibling.
+    ///
+    /// A [`PortError`] and never an empty list when the store cannot be read: "nobody
+    /// indexed anything" and "the record is unreadable" are different claims.
+    fn list_sessions(&self) -> Result<Vec<IndexingSession>, PortError>;
 
     /// Read the non-terminal sessions. Called by
     /// [`crate::application::indexing_service::list_active_sessions`].
-    fn list_active_sessions(&self) -> Vec<IndexingSession>;
+    fn list_active_sessions(&self) -> Result<Vec<IndexingSession>, PortError>;
 
     /// Open a watch on one session, starting at `from_sequence`.
     ///

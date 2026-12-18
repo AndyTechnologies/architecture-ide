@@ -286,6 +286,7 @@ mod tests {
         let extraction = composition
             .coordinator
             .extraction(&session_id)
+            .expect("the extraction map is not poisoned")
             .expect("a completed run holds its facts");
         assert!(extraction.parses.contains_key("src/lib.rs"));
         assert!(extraction.parses.contains_key("src/app.ts"));
@@ -315,7 +316,11 @@ mod tests {
         // ...and visible on the concrete the background task drives, so one instance
         // serves both and the indexing path is the pre-inversion one.
         assert!(
-            composition.coordinator.get_session(&session_id).is_some(),
+            composition
+                .coordinator
+                .get_session(&session_id)
+                .expect("the session map is not poisoned")
+                .is_some(),
             "the port and the runner must hold the same coordinator"
         );
     }
@@ -398,7 +403,9 @@ mod tests {
             architecture_domain::ProjectId::from_manifest_path(&workspace.id, "Cargo.toml")
         );
         assert_eq!(
-            workspace_service::list_workspaces(&composition.state).len(),
+            workspace_service::list_workspaces(&composition.state)
+                .expect("the registry is not poisoned")
+                .len(),
             1
         );
 
@@ -430,7 +437,9 @@ mod tests {
             "a reopen must return the registered workspace"
         );
         assert_eq!(
-            workspace_service::list_workspaces(&composition.state).len(),
+            workspace_service::list_workspaces(&composition.state)
+                .expect("the registry is not poisoned")
+                .len(),
             1,
             "an equivalent root must not be registered twice"
         );

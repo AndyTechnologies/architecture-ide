@@ -101,7 +101,8 @@ pub fn discover_and_classify(
         .hidden(false)
         .git_ignore(true)
         .git_global(false)
-        .git_exclude(true);
+        .git_exclude(true)
+        .ignore(false);
 
     let walker = builder.build();
     let mut files = Vec::new();

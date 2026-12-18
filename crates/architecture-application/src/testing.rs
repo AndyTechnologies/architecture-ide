@@ -179,29 +179,31 @@ impl SessionCoordinator for FakeSessionCoordinator {
         Ok(new_session_id)
     }
 
-    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession> {
-        self.inner
+    fn get_session(&self, session_id: &SessionId) -> Result<Option<IndexingSession>, PortError> {
+        Ok(self
+            .inner
             .lock()
             .unwrap()
             .sessions
             .iter()
             .find(|session| &session.id == session_id)
-            .cloned()
+            .cloned())
     }
 
-    fn list_sessions(&self) -> Vec<IndexingSession> {
-        self.inner.lock().unwrap().sessions.clone()
+    fn list_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Ok(self.inner.lock().unwrap().sessions.clone())
     }
 
-    fn list_active_sessions(&self) -> Vec<IndexingSession> {
-        self.inner
+    fn list_active_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Ok(self
+            .inner
             .lock()
             .unwrap()
             .sessions
             .iter()
             .filter(|session| !session.is_terminal())
             .cloned()
-            .collect()
+            .collect())
     }
 
     /// Record that the run was started. The fake has no pipeline, so running is a

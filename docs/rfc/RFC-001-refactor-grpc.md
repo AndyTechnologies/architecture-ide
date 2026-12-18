@@ -131,7 +131,7 @@ content of current `main` `33bb4eb`, byte-identical to the old branch tip
 | H1 | High | Application hard-wires infrastructure at eight call sites, so "application over contracts" is not true today and cannot be tested against a second backend. | `application/mod.rs:28, 40, 44, 68, 69, 245, 259, 263` | **Resolved** in F4 (log entry L27): the crate declares domain alone (`crates/architecture-application/Cargo.toml:7-12@sha256:2dc3137a85929aa7`) and holds `Arc<dyn Trait>` ports (`application.rs:28-39`). |
 | H2 | High | Infrastructure imports Tauri, so the core depends on the desktop shell. | `infrastructure/mod.rs:1753, 1772`; `commands/mod.rs:8` | **Resolved** in slice 1.5 (log entry L21): no Tauri type exists under `crates/`, and the only mention in the transport is an allowlist string (`server/settings.rs:332`). |
 | H3 | Critical | One 2 116-line infrastructure file with eight `use super::*` glob imports; modules cannot be compiled or reviewed in isolation. | `infrastructure/mod.rs:20, 60, 198, 217, 324, 408, 863, 1824` | **Resolved** in slice 1.4 (log entry L19): nine module files plus `error.rs`, explicit imports, no module-level glob. |
-| H4 | High | 22 lock unwraps: 17 in infrastructure (1379, 1398, 1406, 1413, 1420, 1436, 1437, 1443, 1453, 1463, 1479, 1493, 1682, 1699, 1715, 1778, 1792) and 5 in application (77, 99, 107, 113, 122). Poisoning panics with `panic = "abort"`. | as listed | **Open**, with new numbers: 20 production lock unwraps (12 in `indexing_coordinator.rs`, 6 in `session_bus.rs`, 2 in `application.rs`) plus 27 in the application test fake. D5 was not executed; F11 still owns it. |
+| H4 | High | 22 lock unwraps: 17 in infrastructure (1379, 1398, 1406, 1413, 1420, 1436, 1437, 1443, 1453, 1463, 1479, 1493, 1682, 1699, 1715, 1778, 1792) and 5 in application (77, 99, 107, 113, 122). Poisoning panics with `panic = "abort"`. | as listed | **Resolved** in H4/T1: all production lock unwraps were eliminated and poisoning is a typed value (AppError::PoisonedLock, ApplicationError::Poisoned, WatchError::Poisoned/WatchPoll::Poisoned) mapped to INTERNAL (ERROR-BOUNDARIES.md §5.1). check-locks.py reports 0 findings over 77 files, 8 acquisitions and 1 condvar wait. |
 | H5 | Medium | One process-global Rayon pool (`static GLOBAL_THREAD_POOL`, 1180–1186) referenced through a static at 1342 and asserted by identity in a test; it cannot be injected or scoped per session. | `infrastructure/mod.rs:1180-1186, 1342`; `indexing_coordinator_tests.rs:189` | **Open**: `GLOBAL_THREAD_POOL` is still a static (`indexing_coordinator.rs:25`) used at `:289`. P1 predicted the pool would be removed with the ports; it was not, because no port owns the executor. |
 | H6 | Medium | A dead Tauri-typed `SessionManager` (field 1753, parameter 1772) plus a `std::thread::spawn` at 1787 survives only because tests inspect it. | `infrastructure/mod.rs:1750-1795` | **Resolved** in slice 1.5 (log entry L21): item, test and module deleted; `grep -rn SessionManager --include=*.rs` is empty. |
 | H7 | Medium | Four `pub(crate)` functions exist for sibling tests reached through `super::super`, so visibility was widened for testability rather than designed. | `infrastructure/mod.rs:1214, 1251, 1300, 1676`; `indexing_coordinator_tests.rs:770, 791, 845` | **Resolved as designed**: the four are still `pub(crate)` (`indexing_coordinator.rs:111, 148, 208, 652`) and their callers are in the same crate, so nothing was widened. |
@@ -145,7 +145,7 @@ content of current `main` `33bb4eb`, byte-identical to the old branch tip
 | H15 | Medium | No CI: no workflow file exists, so no gate in this RFC is enforced automatically. | repository root | **Open**: `.github/` holds CODEOWNERS, an issue template and a pull-request template, and no workflow. Every gate in this document was run by hand. |
 | H16 | Low | 11 fixture trees under `tests/fixtures/` (from commit `3917004`) have no Rust consumer. | `tests/fixtures/` | **Open**: no Rust test names that directory, including the equivalence suite (`tests/petgraph_equivalence.rs` builds its corpus in code). |
 | H17 | Low | CSP `connect-src` covers only `ipc:` and `http://ipc.localhost`; a loopback transport would be blocked by the WebView. `csp` and `devCsp` are separate objects. | `tauri.conf.json:21-30`, `31-41` | **Resolved** in F7: both strings carry `http://127.0.0.1:*` (`apps/desktop/src-tauri/tauri.conf.json:25@sha256:090215ea3932f9a9` and `:35`). |
-| H18 | Medium | `panic = "abort"` in the release profile plus 22 unwrap sites means a poisoned lock terminates the process; any panic-recovery policy is deferred. | `src-tauri/Cargo.toml`; H4 | **Open**: `panic = "abort"` is in the root release profile (`Cargo.toml:79`) and H4's unwraps remain. |
+| H18 | Medium | `panic = "abort"` in the release profile plus 22 unwrap sites means a poisoned lock terminates the process; any panic-recovery policy is deferred. | `src-tauri/Cargo.toml`; H4 | **Decided** (`ADR-035`): `panic = "abort"` stays in the root release profile (`Cargo.toml:92`), H4's unwraps are 0 production sites (`ERROR-BOUNDARIES.md` §5.1), and the measured case is `docs/bible/decisions/ADR-035-panic-and-poison-policy.md` |
 | H19 | Low | The only trait in the crate is `ManifestAdapter`; there is no graph repository contract, so storage choice is not polymorphic. | `domain/project/mod.rs:242` | **Resolved** in F2/F4: `ArchitectureGraphRepository` (`graph_repository.rs:226`) with two backends, and four application ports (`ports.rs:78, 177, 207, 229`). |
 | H20 | Medium | Tests live in sibling modules welded to private internals (test modules at 2109–2116) and no suite runs one contract against two backends. | `infrastructure/mod.rs:2109-2116` | **Resolved**: `graph/contract_suite.rs` (18 functions) is invoked by both repositories, 18 times each (`legacy_repository.rs`, `petgraph_repository.rs`), and `tests/petgraph_equivalence.rs` compares them directly. The test modules are still siblings declared at the crate root — that shape was kept. |
 | H21 | Low | Documentation drift: the Phase 1 document still names `main` as the feature branch although the work was done on a branch whose content was later replayed onto `main`, and two RFC revisions audited different trees. | `odd/tasks/phase-01-workspace-discovery.md`; §2.3 | **Open outside this document**: README, `docs/bible/DOMAIN_MODEL.md`, `DETERMINISM_AND_SNAPSHOTS.md` and the `SessionManager` prose still describe pre-refactor shapes (carried by log entries L21–L24 and L35). F10 owns that pass; this revision fixes RFC-001 itself. |
@@ -200,8 +200,9 @@ No new product UI. UI work is Phase 5 roadmap debt.
 ### D5 — Lock unwraps are eliminated, not contained
 
 The primary fix for the 22 lock unwraps is elimination with typed poison errors,
-not `catch_unwind`. `panic = "abort"` stays for now and is documented as deferred
-to F11.
+not `catch_unwind`. The panic-recovery policy is decided: `panic = "abort"` stays
+in the release profile, poisoning is a typed value, and the evidence is recorded
+in `docs/bible/decisions/ADR-035-panic-and-poison-policy.md` (ADR-035).
 
 ### D6 — One listener serves both transports (verified)
 
@@ -304,10 +305,10 @@ the tree on 2026-12-08, when DR-002 was executed in issue #37 (commit `164678f`,
 entry L37).** The closure was recorded where the placement was decided, not here: the
 banner of `docs/bible/DOMAIN_MODEL.md:12-18@sha256:8ba20035289ee1ad` states it — "§11 also describes
 `ManifestAdapter` as a domain trait; DR-002 moved it out of the domain on 2026-12-08"
-— and the ADR-030 row of `docs/bible/DECISIONS.md:36@sha256:89442cc6e2a30e4d` and
+— and the ADR-030 row of `docs/bible/DECISIONS.md:36@sha256:0d3ab71ff596846f` and
 `docs/rfc/RFC-002-canonical-ir.md:746@sha256:1960270c28b4b5b7` carry the same date. What `2c3e1f2` shows: the
 port is `architecture_application::ports::ManifestAdapter`
-(`crates/architecture-application/src/ports.rs:228@sha256:b72b157833b05f75`), the registry is
+(`crates/architecture-application/src/ports.rs:238@sha256:b72b157833b05f75`), the registry is
 `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, the four adapters implement
 the trait at `:28`, `:171`, `:288` and `:372`, and `grep -rn
 'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/` returns nothing.
@@ -583,7 +584,7 @@ which is what keeps `blake3` and `ron` out of the domain.
 `ProjectConfigStore` with `load`/`save`, and carries the domain value whole because
 nothing in it is the adapter's to preserve. Two callers, both real:
 `config_service::get_global_config` and `save_global_config`
-(`crates/architecture-application/src/application.rs:246, 251@sha256:120888d406f6f9c2`). The adapter
+(`crates/architecture-application/src/application.rs:296, 301@sha256:120888d406f6f9c2`). The adapter
 (`config.rs:58`) re-exports the domain type rather than defining a second one, has a
 real `platform()` constructor (`:64`) and an `at(path)` one for tests (`:75`), and — the
 behaviour that changed — **a platform that reports no configuration directory answers
@@ -628,9 +629,9 @@ supersession, and the supersession is the half that holds.** It measured 2026-12
 and stopped describing the tree on 2026-12-08, when DR-002 was executed in issue #37
 (commit `164678f`, log entry L37), which the banner of
 `docs/bible/DOMAIN_MODEL.md:12-18@sha256:8ba20035289ee1ad` and the ADR-030 row of
-`docs/bible/DECISIONS.md:36@sha256:89442cc6e2a30e4d` record. At `2c3e1f2` a manifest port in
+`docs/bible/DECISIONS.md:36@sha256:0d3ab71ff596846f` record. At `2c3e1f2` a manifest port in
 `architecture-application` **does** exist
-(`crates/architecture-application/src/ports.rs:228@sha256:b72b157833b05f75`), the registry is
+(`crates/architecture-application/src/ports.rs:238@sha256:b72b157833b05f75`), the registry is
 `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, and the two citations above
 name lines that are gone: `crates/architecture-domain/src/project/mod.rs` is 237
 lines. Domain does still keep the values the adapters return — `Project` (`:75`),
@@ -1170,7 +1171,7 @@ row and in item 1 above is kept as the record of the DR-004 amendment.
 | R6 | Sequence/backpressure semantics are subtle; a wrong lagged path can silently drop progress. | Mandatory streaming tests including saturated buffer and non-draining observer. |
 | R7 | Equivalence between Legacy and Petgraph can drift if only one backend is exercised by the suite. | One contract suite compiled against both; permutation test asserts byte-identical snapshots. |
 | R8 | Retiring Tauri IPC too early breaks the shipped frontend. | D11 window: 13 commands deprecated F5–F8, gate only in F9. |
-| R9 | `panic = "abort"` plus poisoned locks can terminate the app before F11. | D5: eliminate the unwraps with typed poison errors first. **Unexecuted at revision 3**: 20 production lock unwraps remain (12 coordinator, 6 session bus, 2 `AppState`) and `panic = "abort"` is still the release profile. |
+| R9 | `panic = "abort"` plus poisoned locks can terminate the app before F11. | D5: eliminate the unwraps with typed poison errors first. **Executed**: all production lock unwraps eliminated (check-locks.py: 0 findings), poisoning is a typed value mapped to INTERNAL, and `panic = "abort"` stays per ADR-035 (`docs/bible/decisions/ADR-035-panic-and-poison-policy.md`). |
 | R10 | Documentation drift (H21) could invalidate this RFC again. | Every document states SHA, ref, merged yes/no, worktree state. |
 | R11 | `protoc` is an external build requirement, not a vendored dependency: the build fails when it is missing, so CI, packaging and a fresh clone can break even though every crate resolves. | Install `protobuf-compiler` (or set `PROTOC`) in CI and packaging; record the version in the matrix; a vendored-`protoc` path is NOT VERIFIED (`GRPC-WEB-COMPATIBILITY.md` §6). |
 | R12 | CORS is mistaken for a server-side rejection control. A foreign `Origin` is still served (`200`, only the allow header missing), so relying on the CORS layer would leave the loopback API open to any local client and to pages that ignore CORS. | Origin and Host must be an explicit server check returning `PERMISSION_DENIED` before dispatch (S7, ADR-034, local server lifecycle and security, checklist S-4/S-5); the CORS layer is only a browser-facing allowlist (`GRPC-WEB-COMPATIBILITY.md` §6). **Implemented in F6 and proven load-bearing** by removing the check and watching both origin tests fail. |
@@ -1330,5 +1331,5 @@ What this document authorizes is exactly that: F1–F7, in the past, for the sco
 states. F8 (the frontend client), F9 (retiring business IPC), F10 (the documentation
 reconciliation), F11 (hardening) and F12 (final verification) have not been executed,
 are not authorized here, and each still needs its own authorization. The findings §4
-still marks open — H4, H5, H9, H10, H11, H15, H16, H18 and H21 — are the work those
+still marks open — H4, H5, H9, H10, H11, H15, H16 and H21 — are the work those
 phases inherit.

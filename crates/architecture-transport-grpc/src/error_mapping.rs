@@ -98,6 +98,11 @@ pub fn application_status(error: &ApplicationError) -> Status {
             status(ErrorCode::FailedPrecondition, "invalid state")
         }
         ApplicationError::Port { .. } => status(ErrorCode::Internal, "internal error"),
+        // A poisoned store is the same row `application_status` already emitted for the
+        // infrastructure's own poison failure before the variant existed: `INTERNAL` /
+        // `internal` (`ERROR-BOUNDARIES.md` §3.1 and §5). The lock's name stays in the
+        // local log, and the client is told the failure is internal.
+        ApplicationError::Poisoned { .. } => poisoned_lock(),
     }
 }
 
@@ -178,12 +183,13 @@ pub fn session_not_readable() -> Status {
 /// guard, so the state may be half-written.
 ///
 /// This is the row `docs/rfc/f0.2/ERROR-BOUNDARIES.md` §3.1 already fixes for
-/// `Poisoned` — `INTERNAL` with code `internal` — applied to the session contracts.
-/// The two things that document forbids are exactly the two tempting answers here: a
+/// `Poisoned` — `INTERNAL` with code `internal` — applied to the session contracts. The
+/// two things that document forbids are exactly the two tempting answers here: a
 /// poisoned store is not `NOT_FOUND` (§5, "must not be reported as `NOT_FOUND`") and
 /// it is not an empty result, so a watch cannot be closed as if the session had ended.
 /// The message is the same constant `application_status` emits for an infrastructure
-/// failure, and the lock's name stays in the local log (§4 rule 3).
+/// failure and for the application's own poisoned registry, and the lock's name stays
+/// in the local log (§4 rule 3).
 pub fn poisoned_lock() -> Status {
     status(ErrorCode::Internal, "internal error")
 }
@@ -263,6 +269,13 @@ mod tests {
                     message: "io error reading /home/andy/.config/architecture-ide/cache.ron"
                         .to_string(),
                 },
+                Code::Internal,
+                "internal",
+                "internal error",
+            ),
+            (
+                // The lock's name is local detail: it may be logged and must not cross.
+                ApplicationError::Poisoned { lock: "workspaces" },
                 Code::Internal,
                 "internal",
                 "internal error",

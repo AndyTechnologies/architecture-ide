@@ -376,6 +376,20 @@ fn source_read_warning(
     )
 }
 
+/// The name every poison failure reports for the session map.
+///
+/// A static name, not a path and not a value: it identifies the lock in a log, and the
+/// IPC projection prints it under `AppErrorIpc::Internal`, which keeps it off a wire that
+/// tells a client only that the failure was internal (`docs/rfc/f0.2/ERROR-BOUNDARIES.md`
+/// §3.1 and §4).
+const SESSIONS_LOCK: &str = "sessions";
+
+/// The name every poison failure reports for the cancellation-token map.
+const TOKENS_LOCK: &str = "tokens";
+
+/// The name every poison failure reports for the extraction map.
+const EXTRACTIONS_LOCK: &str = "extractions";
+
 /// Indexing coordinator managing sessions and shared resources.
 pub struct IndexingCoordinator {
     /// Active sessions
@@ -475,7 +489,9 @@ impl IndexingCoordinator {
         workspace_id: WorkspaceId,
         config: IndexingConfig,
     ) -> Result<SessionId, AppError> {
-        let mut sessions = self.sessions.write().unwrap();
+        let mut sessions = self.sessions.write().map_err(|_| AppError::PoisonedLock {
+            lock: SESSIONS_LOCK,
+        })?;
 
         if sessions
             .values()
@@ -503,28 +519,48 @@ impl IndexingCoordinator {
         sessions.insert(session_id.clone(), session);
         self.tokens
             .write()
-            .unwrap()
+            .map_err(|_| AppError::PoisonedLock { lock: TOKENS_LOCK })?
             .insert(session_id.clone(), CancellationToken::new());
         Ok(session_id)
     }
 
     /// Get a session by ID.
-    pub fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession> {
-        self.sessions.read().unwrap().get(session_id).cloned()
+    ///
+    /// The answer is a `Result` because the map's lock can be poisoned, and an unreadable
+    /// map is not an empty one: `Ok(None)` means "no such session", while a poison means
+    /// the question could not be asked at all. Answering `None` for a poisoned map would
+    /// report a session that may well exist as absent — the one confusion
+    /// `docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5 forbids.
+    pub fn get_session(&self, session_id: &SessionId) -> Result<Option<IndexingSession>, AppError> {
+        Ok(self
+            .sessions
+            .read()
+            .map_err(|_| AppError::PoisonedLock {
+                lock: SESSIONS_LOCK,
+            })?
+            .get(session_id)
+            .cloned())
     }
 
     /// Cancel a session: flips its cancellation token so running work stops
     /// and marks the session cancelled unless it already reached a terminal
     /// state.
     pub fn cancel_session(&self, session_id: &SessionId) -> Result<(), AppError> {
-        let mut sessions = self.sessions.write().unwrap();
+        let mut sessions = self.sessions.write().map_err(|_| AppError::PoisonedLock {
+            lock: SESSIONS_LOCK,
+        })?;
         let Some(session) = sessions.get_mut(session_id) else {
             return Err(AppError::Internal {
                 message: "session not found".into(),
             });
         };
 
-        if let Some(token) = self.tokens.read().unwrap().get(session_id) {
+        if let Some(token) = self
+            .tokens
+            .read()
+            .map_err(|_| AppError::PoisonedLock { lock: TOKENS_LOCK })?
+            .get(session_id)
+        {
             token.cancel();
         }
         if !session.is_terminal() {
@@ -552,21 +588,47 @@ impl IndexingCoordinator {
         reason = "session teardown keeps the token map in sync with the session map"
     )]
     pub fn remove_session(&self, session_id: &SessionId) -> Result<bool, AppError> {
-        let removed = self.sessions.write().unwrap().remove(session_id).is_some();
-        self.tokens.write().unwrap().remove(session_id);
+        let removed = self
+            .sessions
+            .write()
+            .map_err(|_| AppError::PoisonedLock {
+                lock: SESSIONS_LOCK,
+            })?
+            .remove(session_id)
+            .is_some();
+        self.tokens
+            .write()
+            .map_err(|_| AppError::PoisonedLock { lock: TOKENS_LOCK })?
+            .remove(session_id);
         // The event record goes with the session, and any watch on it ends. The
         // cancellation token is untouched: removing a record is bookkeeping, not
         // cancellation (§9).
         self.bus.remove(session_id)?;
         // The facts the run held go with the session: nothing else reads them, and a
         // removed session must not leave a document reachable by its id.
-        self.extractions.write().unwrap().remove(session_id);
+        self.extractions
+            .write()
+            .map_err(|_| AppError::PoisonedLock {
+                lock: EXTRACTIONS_LOCK,
+            })?
+            .remove(session_id);
         Ok(removed)
     }
 
     /// List all sessions.
-    pub fn list_sessions(&self) -> Vec<IndexingSession> {
-        self.sessions.read().unwrap().values().cloned().collect()
+    ///
+    /// A poisoned map is reported rather than answered with an empty listing: "nobody
+    /// indexed anything" and "the record could not be read" are different claims.
+    pub fn list_sessions(&self) -> Result<Vec<IndexingSession>, AppError> {
+        Ok(self
+            .sessions
+            .read()
+            .map_err(|_| AppError::PoisonedLock {
+                lock: SESSIONS_LOCK,
+            })?
+            .values()
+            .cloned()
+            .collect())
     }
 
     /// Get active (non-terminal) sessions.
@@ -574,19 +636,24 @@ impl IndexingCoordinator {
         dead_code,
         reason = "session lifecycle API used by the Tauri session layer and tests"
     )]
-    pub fn list_active_sessions(&self) -> Vec<IndexingSession> {
-        self.sessions
+    pub fn list_active_sessions(&self) -> Result<Vec<IndexingSession>, AppError> {
+        Ok(self
+            .sessions
             .read()
-            .unwrap()
+            .map_err(|_| AppError::PoisonedLock {
+                lock: SESSIONS_LOCK,
+            })?
             .values()
             .filter(|s| !s.is_terminal())
             .cloned()
-            .collect()
+            .collect())
     }
 
     /// Retry a cancelled/failed session (creates new session).
     pub fn retry_session(&self, session_id: &SessionId) -> Result<SessionId, AppError> {
-        let sessions = self.sessions.read().unwrap();
+        let sessions = self.sessions.read().map_err(|_| AppError::PoisonedLock {
+            lock: SESSIONS_LOCK,
+        })?;
         let old_session = sessions.get(session_id).ok_or_else(|| AppError::Internal {
             message: "session not found".into(),
         })?;
@@ -602,7 +669,9 @@ impl IndexingCoordinator {
     /// This executes the full indexing pipeline in the background.
     pub fn run_indexing(&self, session_id: &SessionId) -> Result<(), AppError> {
         let session = {
-            let sessions = self.sessions.read().unwrap();
+            let sessions = self.sessions.read().map_err(|_| AppError::PoisonedLock {
+                lock: SESSIONS_LOCK,
+            })?;
             sessions.get(session_id).cloned()
         };
 
@@ -617,7 +686,7 @@ impl IndexingCoordinator {
         let cancellation_token = self
             .tokens
             .read()
-            .unwrap()
+            .map_err(|_| AppError::PoisonedLock { lock: TOKENS_LOCK })?
             .get(session_id)
             .cloned()
             .ok_or_else(|| AppError::Internal {
@@ -960,7 +1029,9 @@ impl IndexingCoordinator {
         self.update_session(session_id, session)?;
         self.extractions
             .write()
-            .unwrap()
+            .map_err(|_| AppError::PoisonedLock {
+                lock: EXTRACTIONS_LOCK,
+            })?
             .insert(session_id.clone(), extraction);
 
         Ok(())
@@ -977,7 +1048,9 @@ impl IndexingCoordinator {
         status: IndexingStatus,
         message: Option<String>,
     ) -> Result<(), AppError> {
-        let mut sessions = self.sessions.write().unwrap();
+        let mut sessions = self.sessions.write().map_err(|_| AppError::PoisonedLock {
+            lock: SESSIONS_LOCK,
+        })?;
         if let Some(session) = sessions.get_mut(session_id) {
             if session.progress.status.is_terminal() {
                 return Ok(());
@@ -1013,7 +1086,9 @@ impl IndexingCoordinator {
         session_id: &SessionId,
         progress: IndexingProgress,
     ) -> Result<(), AppError> {
-        let mut sessions = self.sessions.write().unwrap();
+        let mut sessions = self.sessions.write().map_err(|_| AppError::PoisonedLock {
+            lock: SESSIONS_LOCK,
+        })?;
         if let Some(session) = sessions.get_mut(session_id) {
             if session.progress.status.is_terminal() {
                 return Ok(());
@@ -1035,7 +1110,9 @@ impl IndexingCoordinator {
         session_id: &SessionId,
         session: IndexingSession,
     ) -> Result<(), AppError> {
-        let mut sessions = self.sessions.write().unwrap();
+        let mut sessions = self.sessions.write().map_err(|_| AppError::PoisonedLock {
+            lock: SESSIONS_LOCK,
+        })?;
         if sessions
             .get(session_id)
             .is_some_and(|current| current.is_terminal())
@@ -1078,11 +1155,19 @@ impl IndexingCoordinator {
 
     /// What pass 2 extracted for `session_id`, held by the run and never persisted.
     ///
-    /// `None` until a run completes: a cancelled or failed run publishes no snapshot, and
-    /// its facts would describe an inventory that was never sealed.
-    #[must_use]
-    pub fn extraction(&self, session_id: &SessionId) -> Option<SourceExtraction> {
-        self.extractions.read().unwrap().get(session_id).cloned()
+    /// `Ok(None)` until a run completes: a cancelled or failed run publishes no snapshot,
+    /// and its facts would describe an inventory that was never sealed. A poisoned map is
+    /// the typed failure and not `Ok(None)`, for the same reason the session getter
+    /// reports it (`docs/rfc/f0.2/ERROR-BOUNDARIES.md` §5).
+    pub fn extraction(&self, session_id: &SessionId) -> Result<Option<SourceExtraction>, AppError> {
+        Ok(self
+            .extractions
+            .read()
+            .map_err(|_| AppError::PoisonedLock {
+                lock: EXTRACTIONS_LOCK,
+            })?
+            .get(session_id)
+            .cloned())
     }
 }
 
@@ -1111,16 +1196,16 @@ impl SessionCoordinator for IndexingCoordinator {
         Self::retry_session(self, session_id).map_err(port_error)
     }
 
-    fn get_session(&self, session_id: &SessionId) -> Option<IndexingSession> {
-        Self::get_session(self, session_id)
+    fn get_session(&self, session_id: &SessionId) -> Result<Option<IndexingSession>, PortError> {
+        Self::get_session(self, session_id).map_err(port_error)
     }
 
-    fn list_sessions(&self) -> Vec<IndexingSession> {
-        Self::list_sessions(self)
+    fn list_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Self::list_sessions(self).map_err(port_error)
     }
 
-    fn list_active_sessions(&self) -> Vec<IndexingSession> {
-        Self::list_active_sessions(self)
+    fn list_active_sessions(&self) -> Result<Vec<IndexingSession>, PortError> {
+        Self::list_active_sessions(self).map_err(port_error)
     }
 
     fn watch_session(
@@ -1142,4 +1227,232 @@ impl SessionCoordinator for IndexingCoordinator {
 /// Turn a layer error into the port's error, keeping its message verbatim.
 fn port_error(error: AppError) -> PortError {
     PortError::new(error.to_string())
+}
+
+/// Poison tests for this file's three maps (issue #30, H4).
+///
+/// The module is declared in this file on purpose. A `std::sync::RwLock` is poisoned only
+/// by a thread that panics while it holds the guard, so inducing the state needs the
+/// guard, which needs the field. A `pub(crate)` accessor, or a `#[cfg(test)]` method on the
+/// coordinator, would hand a test the one state a production path can only meet by
+/// accident — and a lock rule satisfied by adding code instead of by fixing the
+/// acquisition is not the rule. Here the fields are visible because they are declared
+/// here, and no accessor is added for a test.
+#[cfg(test)]
+mod poison_tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use tempfile::TempDir;
+
+    /// Poison `lock` by holding its guard in a thread that panics.
+    fn poison<T>(lock: &Arc<RwLock<T>>) {
+        let handle = Arc::clone(lock);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = handle.write().expect("a fresh lock is not poisoned");
+            panic!("a thread panicked while it held this lock");
+        }))
+        .is_err();
+        assert!(
+            panicked,
+            "the guard must be alive when the thread panics, or nothing is poisoned"
+        );
+    }
+
+    /// True when `result` reports exactly `expected` as the poisoned lock.
+    fn reports_poison<T>(result: Result<T, AppError>, expected: &'static str) -> bool {
+        matches!(result, Err(AppError::PoisonedLock { lock }) if lock == expected)
+    }
+
+    /// A minimal workspace the pipeline can read: one manifest and one source file.
+    fn workspace() -> (TempDir, PathBuf) {
+        let temp_dir = TempDir::new().expect("a temp workspace");
+        let root = temp_dir.path().to_path_buf();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"poison\"\nversion = \"0.1.0\"\nedition = \"2021\"",
+        )
+        .expect("a manifest");
+        fs::create_dir_all(root.join("src")).expect("a source directory");
+        fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("a source file");
+        (temp_dir, root)
+    }
+
+    fn unrelated_session_id() -> SessionId {
+        SessionId::from_string("sess-poison".to_string())
+    }
+
+    /// A poisoned session map is one typed failure on every entry point that reads it.
+    #[test]
+    fn test_a_poisoned_session_map_is_a_typed_failure() {
+        let coordinator = IndexingCoordinator::new();
+        let session_id = unrelated_session_id();
+        poison(&coordinator.sessions);
+
+        assert!(reports_poison(
+            coordinator.get_session(&session_id),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(coordinator.list_sessions(), SESSIONS_LOCK));
+        assert!(reports_poison(
+            coordinator.list_active_sessions(),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.cancel_session(&session_id),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.retry_session(&session_id),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.run_indexing(&session_id),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.remove_session(&session_id),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.update_session_status(&session_id, IndexingStatus::Discovering, None),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.update_session_progress(&session_id, IndexingProgress::default()),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.update_session(
+                &session_id,
+                IndexingSession::new(
+                    session_id.clone(),
+                    WorkspaceId::new("/fake/poison".to_string()),
+                    IndexingConfig::default(),
+                    Timestamp::from_millis(0),
+                ),
+            ),
+            SESSIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.start_session(
+                WorkspaceId::new("/fake/poison".to_string()),
+                IndexingConfig::default()
+            ),
+            SESSIONS_LOCK
+        ));
+    }
+
+    /// A poisoned token map is reported where it is read, including the start that
+    /// registers a session and the remove that keeps the two maps in step.
+    #[test]
+    fn test_a_poisoned_token_map_is_a_typed_failure() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root) = workspace();
+        let workspace_id = WorkspaceId::from_path(&root);
+        let session_id = coordinator
+            .start_session(workspace_id.clone(), IndexingConfig::default())
+            .expect("a fresh coordinator starts a session");
+        poison(&coordinator.tokens);
+
+        assert!(reports_poison(
+            coordinator.cancel_session(&session_id),
+            TOKENS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.run_indexing(&session_id),
+            TOKENS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.remove_session(&session_id),
+            TOKENS_LOCK
+        ));
+        // A second workspace, so the one-active-session-per-workspace rule does not
+        // refuse the start before the token map is reached.
+        assert!(reports_poison(
+            coordinator.start_session(
+                WorkspaceId::new("/fake/other".to_string()),
+                IndexingConfig::default()
+            ),
+            TOKENS_LOCK
+        ));
+    }
+
+    /// A poisoned extraction map is reported by both of its entry points, and the one
+    /// inside a run reports the run's own failure after the session reached its terminal
+    /// state.
+    #[test]
+    fn test_a_poisoned_extraction_map_is_a_typed_failure() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root) = workspace();
+        let session_id = coordinator
+            .start_session(WorkspaceId::from_path(&root), IndexingConfig::default())
+            .expect("a fresh coordinator starts a session");
+        poison(&coordinator.extractions);
+
+        assert!(reports_poison(
+            coordinator.extraction(&session_id),
+            EXTRACTIONS_LOCK
+        ));
+        assert!(reports_poison(
+            coordinator.remove_session(&session_id),
+            EXTRACTIONS_LOCK
+        ));
+    }
+
+    /// The extraction write at the end of a run is a guarded site too: the run does its
+    /// work, the session reaches its terminal state, and the failure that would have been
+    /// a panic comes back as the typed value.
+    #[test]
+    fn test_a_run_reports_a_poisoned_extraction_map() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root) = workspace();
+        let session_id = coordinator
+            .start_session(WorkspaceId::from_path(&root), IndexingConfig::default())
+            .expect("a fresh coordinator starts a session");
+        poison(&coordinator.extractions);
+
+        assert!(reports_poison(
+            coordinator.run_indexing(&session_id),
+            EXTRACTIONS_LOCK
+        ));
+        let session = coordinator
+            .get_session(&session_id)
+            .expect("the session map is not poisoned")
+            .expect("the run registered the session");
+        assert!(
+            session.progress.status.is_terminal(),
+            "the run ran to its end before the unreadable map was written"
+        );
+    }
+
+    /// The healthy path still answers values rather than errors, so a conversion cannot
+    /// pass this module by reporting a poison it does not have.
+    #[test]
+    fn test_a_healthy_coordinator_reports_no_poison() {
+        let coordinator = IndexingCoordinator::new();
+        let (_temp_dir, root) = workspace();
+        let session_id = coordinator
+            .start_session(WorkspaceId::from_path(&root), IndexingConfig::default())
+            .expect("a fresh coordinator starts a session");
+
+        assert!(
+            coordinator
+                .get_session(&session_id)
+                .expect("readable")
+                .is_some()
+        );
+        assert_eq!(coordinator.list_sessions().expect("readable").len(), 1);
+        assert_eq!(
+            coordinator.list_active_sessions().expect("readable").len(),
+            1
+        );
+        assert!(
+            coordinator
+                .extraction(&session_id)
+                .expect("readable")
+                .is_none()
+        );
+    }
 }

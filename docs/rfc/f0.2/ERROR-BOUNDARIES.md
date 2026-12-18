@@ -56,6 +56,18 @@ value the frontend may branch on. Codes are ASCII, lowercase, and frozen once
 shipped; new failures get a new code rather than reusing one with different
 meaning.
 
+**Contract change (issue #30, H4).** `ApplicationError::Poisoned { lock }` exists as a
+variant of the application type as of this change, and it uses the `Poisoned` row above
+rather than a new one. It exists because this layer owns a registry of its own
+(`AppState::workspaces`) behind an `RwLock`, and the alternative was answering an
+unreadable registry as `Ok(None)`/`Ok(false)` — reporting a workspace that may exist as
+absent, which §5 forbids. It widens no wire surface: the status is `INTERNAL`, the code
+is `internal`, and the message is the constant `internal error`; the lock's name stays
+in the local log (§4 rules 3 and 6). The adapter-side poisons that cross a port keep the
+port's own contract — a `PortError` carrying the adapter's message, reported here as
+`Port`, which is the same `INTERNAL` row — because the typed value is kept at the layer
+that owns the lock.
+
 ### 3.1.1 Poison in the streaming contract
 
 Two values of the session watch carry a poisoned lock into the transport without
@@ -132,10 +144,10 @@ Target rule: every lock acquisition returns `Result<_, _>` mapped to a typed
 code `internal`. No `unwrap()` on a lock remains, and a poisoned graph store must
 not be reported as `NOT_FOUND` or as empty.
 
-Panic policy (`panic = "abort"` in the release profile, `H18`) is **deferred to
-F11**. Until then the contract is: poisoning is a typed error, not a process
-abort, and the tests in level A/B cover the poisoned path by injecting a panic in
-a test-owned thread rather than by aborting the process.
+Panic policy (`panic = "abort"` in the release profile) is **decided, not deferred**:
+`docs/bible/decisions/ADR-035-panic-and-poison-policy.md` keeps `abort` over `unwind`, on
+two measured builds of `161f82e` (11 096 224 B/302 s against 12 657 792 B/336 s). The
+contract above is unchanged — poison is a typed error — and recovery reopens ADR-035.
 
 ### 5.1 The session bus, closed (issue #30 H4, 2026-12-10)
 
@@ -179,6 +191,49 @@ behaviour tests, `scripts/check_locks_test.py`, pin both shapes the grep missed.
 covered by that gate: they are the coordinator's own maps, they were not what H4
 measured, and closing them is a separate edit. Saying so here is cheaper than a gate
 whose summary implies coverage it does not have.
+
+#### The coordinator's maps and the workspace registry, closed (issue #30, H4, T1)
+
+The paragraph above recorded the `RwLock` shape as open and out of the gate's reach.
+This change closed it, so the 0 below is a hand measurement and not a gate result.
+
+| Measurement | Sites |
+| --- | --- |
+| Before | **23** acquisitions whose failure was a panic, all `.unwrap()`, all release-compiled: 18 in `architecture-infrastructure/src/indexing_coordinator.rs` and 5 in `architecture-application/src/application.rs` |
+| After | **0** |
+
+The 23 were re-counted from the tree rather than carried from §5's 22-row table, which
+was measured over the pre-refactor `infrastructure/mod.rs` and `application/mod.rs`.
+Sixteen of them sat in functions already returning `Result<_, _>`; the other seven were
+getters returning `Option`, `Vec` or `bool`, which is why their signatures changed and
+their callers — `architecture-transport-grpc`'s two services and the host's composition
+tests — changed with them. The getters answer `Result<Option<_>, _>` rather than
+`Option`, so "absent" and "unreadable" stay different answers.
+
+What each acquisition now reports is the typed value the layer already owned:
+`AppError::PoisonedLock { lock }` in the coordinator, naming `sessions`, `tokens` and
+`extractions`, and `ApplicationError::Poisoned { lock }` in the registry (§3.1), naming
+`workspaces`. No new infrastructure variant was added and the IPC projection did not
+widen: `AppErrorIpc::Internal` and the `internal` code are the rows §3.1 and §5.1
+already fixed.
+
+The poison paths are pinned by tests declared **inside** the files that own the fields
+(`indexing_coordinator.rs`, `application.rs`), because a `std::sync::RwLock` is poisoned
+only by a thread that panics while holding the guard. No `pub(crate)` accessor and no
+`#[cfg(test)]` method was added to a production type: an accessor that exists so a test
+can inject a poison would let the rule be satisfied by adding code instead of by fixing
+the acquisition.
+
+One acquisition remains and is a case the rule allows: `HostServer::served` in
+`apps/desktop/src-tauri/src/bootstrap.rs` matches the poison
+(`Err(poisoned) => poisoned.into_inner().take()`) instead of unwrapping it. It is the
+only site that locks that map, the guard is held for one `take()` on an `Option`, so no
+half-written state can be observed, and it reports through `DrainOutcome` instead of a
+panic. It is also outside the scanned surface, which the gate's docstring now states.
+
+The second shape the gate declares out of scope — an acquisition bound to a variable
+and unwrapped later — was checked the same way and holds **0** sites on the release
+surface.
 
 ## 6. Verification
 

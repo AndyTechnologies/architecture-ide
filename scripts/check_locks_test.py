@@ -13,6 +13,7 @@ tests, because they are the reason this gate exists: an acquisition and its unwr
 split across two lines, and a `Condvar` wait that reacquires the mutex.
 """
 
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "check-locks.py"
+REPOSITORY = SCRIPT.parent.parent
 
 CRATE = "crates/demo/src/lib.rs"
 
@@ -258,6 +260,28 @@ fn f() {
         )
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    # -- the tree this gate ships with -----------------------------------------
+
+    def test_the_tree_this_gate_ships_with_passes(self):
+        # Every case above proves the gate *can* catch a defect in a throw-away tree.
+        # This one proves the rule holds on the tree it ships with, so a production
+        # `lock()` that starts unwrapping fails here and not only in a run somebody
+        # remembers to make. The inspected counts are asserted positive, so a run
+        # that read nothing fails instead of passing vacuously.
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(REPOSITORY)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("0 findings", result.stdout)
+        inspected = re.search(
+            r"(\d+) file\(s\) scanned, (\d+) lock acquisition", result.stdout
+        )
+        self.assertIsNotNone(inspected, result.stdout)
+        self.assertGreater(int(inspected.group(1)), 0, result.stdout)
+        self.assertGreater(int(inspected.group(2)), 0, result.stdout)
 
     # -- the gate's own contract ----------------------------------------------
 

@@ -45,16 +45,27 @@ Scope
 
   Every `*.rs` under `crates/*/src`, minus the test scaffolding: a file named
   `testing.rs` or ending in `_tests.rs`, and any item carrying `#[cfg(test)]`. Test
-  code may unwrap anything; the criterion is about production paths. `apps/` is out
-  of scope on purpose — the criterion was written over `crates/*/src`, and the host
-  has no lock of its own.
+  code may unwrap anything; the criterion is about production paths.
+
+  `apps/` is not scanned. This gate keeps the surface the criterion was written over
+  instead of widening it in silence, and that is a limit to state rather than a claim
+  that the host has no lock of its own: it does have one, and it is named below.
 
 What it does not check (deliberately)
+
+  A lock in the Tauri host. `HostServer::served`, in
+  `apps/desktop/src-tauri/src/bootstrap.rs`, is an acquisition this gate never sees,
+  because `apps/` is outside the scanned surface above. It matches the poison and
+  takes the value instead of unwrapping it today, so a finding is not being missed —
+  but a later `unwrap` on that lock would be, and naming it here is what keeps the
+  gap visible to whoever reads a green run as coverage.
 
   A `RwLock` `read()`/`write()` acquisition. The same defect class, a different
   mechanism, and a different edit: those guards are the coordinator's own maps, and
   they are not what issue #30 measured. Extending this gate to them is a decision
-  with its own fix, not a silent widening of this one.
+  with its own fix, not a silent widening of this one. They are not handled in the
+  tree today, so a green run here is not a claim that every lock is: it is a claim
+  about the shapes named above, over the surface named above.
 
   An acquisition bound to a variable and unwrapped later
   (`let guard = map.lock(); let guard = guard.unwrap();`). The gate follows the

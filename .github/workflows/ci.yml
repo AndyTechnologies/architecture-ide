@@ -393,6 +393,23 @@ jobs:
       - name: python3 scripts/check_ipc_test.py
         run: python3 scripts/check_ipc_test.py
 
+      # The vocabulary gate (issue #30, T3 — G-07): no production code constructs
+      # the four wire-absent statuses. Its test runs beside it for the same reason.
+      - name: python3 scripts/check-status-vocabulary.py
+        run: python3 scripts/check-status-vocabulary.py
+
+      - name: python3 scripts/check_status_vocabulary_test.py
+        run: python3 scripts/check_status_vocabulary_test.py
+
+      # The lock gate (issue #30, T1 — H4): no production lock acquisition panics
+      # on a poisoned mutex; poisoning is a typed value instead. Its test runs
+      # beside it for the same reason.
+      - name: python3 scripts/check-locks.py
+        run: python3 scripts/check-locks.py
+
+      - name: python3 scripts/check_locks_test.py
+        run: python3 scripts/check_locks_test.py
+
       - name: python3 scripts/check-docs.py
         run: python3 scripts/check-docs.py
 

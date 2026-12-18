@@ -1,0 +1,2 @@
+# Architecture IDE ignore patterns for this fixture
+*.archide-ignore.rs
