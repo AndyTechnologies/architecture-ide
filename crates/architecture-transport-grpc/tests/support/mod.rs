@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 
 use architecture_application::AppState;
 use architecture_application::ports::{
-    GlobalConfigStore, PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
+    GlobalConfigStore, IndexingTaskLauncher, PortError, ProjectConfigStore, SessionCoordinator,
+    WorkspaceDiscovery,
 };
 use architecture_application::session_event::{
     SessionDelta, SessionEvent, SessionEventPayload, SessionSnapshot, SessionTerminal,
@@ -78,11 +79,12 @@ pub fn project(workspace: &Workspace, manifest_path: &str, name: &str) -> Projec
     }
 }
 
-/// The in-memory application fixture: four ports and no adapter.
+/// The in-memory application fixture: five ports and no adapter.
 pub struct Fixture {
     pub discovery: Arc<FakeDiscovery>,
     pub config_store: Arc<FakeConfigStore>,
     pub global_config_store: Arc<FakeGlobalConfigStore>,
+    pub indexing_launcher: Arc<FakeIndexingTaskLauncher>,
     pub coordinator: Arc<dyn SessionCoordinator>,
 }
 
@@ -107,6 +109,7 @@ impl Fixture {
             discovery: Arc::new(FakeDiscovery::new(workspaces)),
             config_store: Arc::new(FakeConfigStore::default()),
             global_config_store: Arc::new(FakeGlobalConfigStore::default()),
+            indexing_launcher: Arc::new(FakeIndexingTaskLauncher::new()),
             coordinator,
         }
     }
@@ -122,6 +125,7 @@ impl Fixture {
     pub fn state(&self) -> AppState {
         AppState::new(
             Arc::clone(&self.coordinator),
+            self.indexing_launcher.clone(),
             self.discovery.clone(),
             self.config_store.clone(),
             self.global_config_store.clone(),
@@ -243,6 +247,35 @@ impl ProjectConfigStore for FakeConfigStore {
     }
 }
 
+/// A fake `IndexingTaskLauncher` that records what it was asked to launch.
+#[derive(Default)]
+pub struct FakeIndexingTaskLauncher {
+    inner: Mutex<LauncherState>,
+}
+
+#[derive(Default)]
+struct LauncherState {
+    launched: Vec<SessionId>,
+}
+
+impl FakeIndexingTaskLauncher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Every `launch` call that succeeded, in call order.
+    pub fn launched(&self) -> Vec<SessionId> {
+        self.inner.lock().unwrap().launched.clone()
+    }
+}
+
+impl IndexingTaskLauncher for FakeIndexingTaskLauncher {
+    fn launch(&self, session_id: SessionId) -> Result<(), PortError> {
+        self.inner.lock().unwrap().launched.push(session_id);
+        Ok(())
+    }
+}
+
 /// A `GlobalConfigStore` backed by memory, with the recorders the cross-scope test needs.
 ///
 /// `None` means "no document yet", which is what the real adapter reports as defaults, so
@@ -345,6 +378,10 @@ impl SessionCoordinator for FakeCoordinator {
     fn run_indexing(&self, _session_id: &SessionId) -> Result<(), PortError> {
         Err(PortError::new("indexing is not part of F6a"))
     }
+
+    fn fail_session(&self, _session_id: &SessionId, _error: String) -> Result<(), PortError> {
+        Err(PortError::new("indexing is not part of F6a"))
+    }
 }
 
 /// A `SessionCoordinator` with sessions and a scripted event stream per session.
@@ -373,6 +410,7 @@ struct ScriptedState {
     started: Vec<WorkspaceId>,
     runs: Vec<SessionId>,
     cancelled: Vec<SessionId>,
+    failed: Vec<SessionId>,
     watched: Vec<(SessionId, u64)>,
 }
 
@@ -546,6 +584,18 @@ impl SessionCoordinator for ScriptedCoordinator {
             .ok_or_else(|| PortError::new("session not found"))?;
         session.progress.status = IndexingStatus::Hashing;
         state.runs.push(session_id.clone());
+        Ok(())
+    }
+
+    fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter_mut()
+            .find(|session| &session.id == session_id)
+            .ok_or_else(|| PortError::new("session not found"))?;
+        session.fail(error, Timestamp::from_millis(1_700_000_001_000));
+        state.failed.push(session_id.clone());
         Ok(())
     }
 

@@ -182,6 +182,12 @@ pub trait SessionCoordinator: Send + Sync {
     /// that fails marks its session terminal. Callers that only need the outcome do
     /// not have to read the error.
     fn run_indexing(&self, session_id: &SessionId) -> Result<(), PortError>;
+
+    /// Mark a session as failed/terminal with the given error message.
+    ///
+    /// Used by the launcher when `run_indexing` fails or panics in a detached
+    /// `spawn_blocking` task, so the session does not stay in an ambiguous RUNNING state.
+    fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), PortError>;
 }
 
 /// Resolves a workspace root and turns it into an opened workspace.
@@ -429,6 +435,45 @@ pub trait LanguageFrontend: Send + Sync {
     /// A parse that only partly succeeds still returns facts: refusal is expressed by
     /// [`ParseStatus`], never by an error (RFC-003 §8.7).
     fn extract(&self, source: SourceInput<'_>, keys: &ScopeKeys) -> Extracted;
+}
+
+/// Asks for an existing indexing session to be executed in the background.
+///
+/// This port is the boundary between the application's lifecycle management
+/// (creating, cancelling, retrying sessions) and the host's execution strategy.
+/// The application decides *when* a session runs; the host decides *how* the
+/// work is scheduled — blocking thread, async task pool, Rayon job, etc.
+///
+/// Implementations must not create sessions, must not implement the indexing
+/// pipeline, and must not depend on Tauri, GPUI, Tokio, gRPC or any UI
+/// framework. The only dependency is the domain's [`SessionId`].
+///
+/// **Callers:**
+/// - [`crate::application::indexing_service::start_indexing`], after creating a session.
+/// - [`crate::application::indexing_service::retry_session`], after creating the retry session.
+///
+/// The launcher receives a session that already exists in the coordinator.
+/// A launch failure must be reported so the application can decide whether the
+/// session stays active or becomes terminal; it must not leave a session in an
+/// ambiguous state.
+pub trait IndexingTaskLauncher: Send + Sync {
+    /// Request background execution of `session_id`.
+    ///
+    /// The session must already exist in the [`SessionCoordinator`]. The
+    /// implementation schedules `run_indexing(session_id)` on whatever executor
+    /// the host provides, detached from the caller's thread and the RPC thread
+    /// when called from a transport.
+    ///
+    /// ## Contract
+    ///
+    /// - No automatic retry: `launch` runs the session once and reports the
+    ///   outcome; the caller decides whether to retry.
+    /// - A failed launch leaves the session in a terminal (failed) state, not an
+    ///   ambiguous one: when `run_indexing` fails or panics, the launcher marks
+    ///   the session failed through [`SessionCoordinator::fail_session`].
+    /// - Idempotent: calling `launch` twice with the same `session_id` does not
+    ///   create duplicated work; the coordinator owns session deduplication.
+    fn launch(&self, session_id: SessionId) -> Result<(), PortError>;
 }
 
 /// The frontends a run may read a file with, and the versions it registers for them

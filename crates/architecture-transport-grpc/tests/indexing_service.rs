@@ -14,7 +14,10 @@ use architecture_transport_grpc::generated::{
     CancelIndexingRequest, GetIndexingSessionRequest, IndexingConfiguration, IndexingStatus,
     ListIndexingSessionsRequest, RetryIndexingRequest, StartIndexingRequest,
 };
-use support::{Fixture, Harness, ScriptedCoordinator, authorized, error_code, session, wait_for};
+use support::{
+    FakeIndexingTaskLauncher, Fixture, Harness, ScriptedCoordinator, authorized, error_code,
+    session, wait_for,
+};
 use tonic::Code;
 
 /// One workspace-scoped listing over the generated client.
@@ -39,9 +42,17 @@ async fn list_sessions(
 
 /// Start a server over a scripted coordinator and hand the coordinator back, so a
 /// test can assert what the use case was asked to do.
-async fn harness(coordinator: Arc<ScriptedCoordinator>) -> (Harness, Arc<ScriptedCoordinator>) {
-    let harness = Harness::start(Fixture::scripted(Arc::clone(&coordinator))).await;
-    (harness, coordinator)
+async fn harness(
+    coordinator: Arc<ScriptedCoordinator>,
+) -> (
+    Harness,
+    Arc<ScriptedCoordinator>,
+    Arc<FakeIndexingTaskLauncher>,
+) {
+    let fixture = Fixture::scripted(Arc::clone(&coordinator));
+    let launcher = Arc::clone(&fixture.indexing_launcher);
+    let harness = Harness::start(fixture).await;
+    (harness, coordinator, launcher)
 }
 
 /// `StartIndexing` creates the session, presents it, and starts the work.
@@ -51,7 +62,7 @@ async fn harness(coordinator: Arc<ScriptedCoordinator>) -> (Harness, Arc<Scripte
 /// test waits for it instead of racing it.
 #[tokio::test]
 async fn start_indexing_creates_the_session_and_starts_the_work() {
-    let (mut harness, coordinator) = harness(Arc::new(ScriptedCoordinator::new())).await;
+    let (mut harness, coordinator, launcher) = harness(Arc::new(ScriptedCoordinator::new())).await;
     let authorization = harness.authorization.clone();
 
     let response = harness
@@ -105,12 +116,12 @@ async fn start_indexing_creates_the_session_and_starts_the_work() {
         )]
     );
     let session_id = architecture_domain::SessionId::from_string(presented.id.clone());
-    let runs = wait_for("the run the RPC started", || {
-        let runs = coordinator.runs();
-        (!runs.is_empty()).then_some(runs)
+    let launched = wait_for("the launch the RPC requested", || {
+        let launched = launcher.launched();
+        (!launched.is_empty()).then_some(launched)
     })
     .await;
-    assert_eq!(runs, vec![session_id]);
+    assert_eq!(launched, vec![session_id]);
 }
 
 /// `GetIndexingSession` presents every field of the session, and an unknown
@@ -123,7 +134,7 @@ async fn get_indexing_session_presents_the_session_and_unknown_is_not_found() {
     running.progress.current_file = Some("src/main.rs".to_string());
     running.progress.eta = Some(std::time::Duration::from_millis(0));
     let coordinator = Arc::new(ScriptedCoordinator::new().with_session(running, Vec::new()));
-    let (mut harness, _) = harness(coordinator).await;
+    let (mut harness, _, _) = harness(coordinator).await;
     let authorization = harness.authorization.clone();
 
     let presented = harness
@@ -212,7 +223,7 @@ async fn list_indexing_sessions_is_scoped_to_the_workspace() {
                 Vec::new(),
             ),
     );
-    let (mut harness, _) = harness(coordinator).await;
+    let (mut harness, _, _) = harness(coordinator).await;
     let authorization = harness.authorization.clone();
     let mut client = harness.indexing.clone();
 
@@ -259,7 +270,7 @@ async fn cancel_indexing_marks_the_session_cancelled() {
         session("sess-1", "/fake/alpha", DomainStatus::Hashing),
         Vec::new(),
     ));
-    let (mut harness, coordinator) = harness(coordinator).await;
+    let (mut harness, coordinator, _launcher) = harness(coordinator).await;
     let authorization = harness.authorization.clone();
 
     harness
@@ -309,7 +320,7 @@ async fn retry_indexing_creates_a_new_session_and_starts_the_work() {
         session("sess-old", "/fake/alpha", DomainStatus::Cancelled),
         Vec::new(),
     ));
-    let (mut harness, coordinator) = harness(coordinator).await;
+    let (mut harness, _coordinator, launcher) = harness(coordinator).await;
     let authorization = harness.authorization.clone();
 
     let retried = harness
@@ -334,12 +345,12 @@ async fn retry_indexing_creates_a_new_session_and_starts_the_work() {
     );
 
     let new_session_id = architecture_domain::SessionId::from_string(retried.id.clone());
-    let runs = wait_for("the run the retry started", || {
-        let runs = coordinator.runs();
-        runs.contains(&new_session_id).then_some(runs)
+    let launched = wait_for("the launch the retry requested", || {
+        let launched = launcher.launched();
+        launched.contains(&new_session_id).then_some(launched)
     })
     .await;
-    assert_eq!(runs, vec![new_session_id]);
+    assert_eq!(launched, vec![new_session_id]);
 
     let original = harness
         .indexing

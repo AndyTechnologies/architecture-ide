@@ -13,7 +13,8 @@
 //! a second implementation of a port with no consumer.
 
 use crate::ports::{
-    GlobalConfigStore, PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
+    GlobalConfigStore, IndexingTaskLauncher, PortError, ProjectConfigStore, SessionCoordinator,
+    WorkspaceDiscovery,
 };
 use crate::session_event::{
     SessionEvent, SessionEventPayload, SessionSnapshot, SessionWatch, WatchEnd, WatchError,
@@ -68,6 +69,8 @@ pub fn project_ref(workspace: &Workspace, manifest_path: &str, name: &str) -> Pr
 #[derive(Default)]
 pub struct FakeSessionCoordinator {
     inner: Mutex<CoordinatorState>,
+    /// Session IDs that have been marked as failed (via fail_session).
+    pub failed_sessions: Mutex<Vec<SessionId>>,
 }
 
 #[derive(Default)]
@@ -109,6 +112,11 @@ impl FakeSessionCoordinator {
     /// Every `run_indexing` call that was accepted, in call order.
     pub fn ran(&self) -> Vec<SessionId> {
         self.inner.lock().unwrap().ran.clone()
+    }
+
+    /// Every `fail_session` call that succeeded, in call order.
+    pub fn failed(&self) -> Vec<SessionId> {
+        self.failed_sessions.lock().unwrap().clone()
     }
 }
 
@@ -220,6 +228,25 @@ impl SessionCoordinator for FakeSessionCoordinator {
             return Err(PortError::new("session not found"));
         }
         state.ran.push(session_id.clone());
+        Ok(())
+    }
+
+    /// Mark a session as failed/terminal in the fake. An unknown session is
+    /// refused; an already-terminal session is left as-is.
+    fn fail_session(&self, session_id: &SessionId, error: String) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        let session = state
+            .sessions
+            .iter_mut()
+            .find(|session| &session.id == session_id)
+            .ok_or_else(|| PortError::new("session not found"))?;
+        if !session.is_terminal() {
+            session.fail(error, Timestamp::from_millis(1));
+        }
+        self.failed_sessions
+            .lock()
+            .unwrap()
+            .push(session_id.clone());
         Ok(())
     }
 
@@ -445,6 +472,45 @@ impl GlobalConfigStore for FakeGlobalConfigStore {
     }
 }
 
+/// A fake `IndexingTaskLauncher` that records what it was asked to launch.
+#[derive(Default)]
+pub struct FakeIndexingTaskLauncher {
+    inner: Mutex<LauncherState>,
+}
+
+#[derive(Default)]
+struct LauncherState {
+    launched: Vec<SessionId>,
+    fail_launch: Option<String>,
+}
+
+impl FakeIndexingTaskLauncher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Make every `launch` fail with `message`.
+    pub fn fail_launch(&self, message: &str) {
+        self.inner.lock().unwrap().fail_launch = Some(message.to_string());
+    }
+
+    /// Every `launch` call that succeeded, in call order.
+    pub fn launched(&self) -> Vec<SessionId> {
+        self.inner.lock().unwrap().launched.clone()
+    }
+}
+
+impl IndexingTaskLauncher for FakeIndexingTaskLauncher {
+    fn launch(&self, session_id: SessionId) -> Result<(), PortError> {
+        let mut state = self.inner.lock().unwrap();
+        if let Some(message) = &state.fail_launch {
+            return Err(PortError::new(message.clone()));
+        }
+        state.launched.push(session_id);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,5 +593,31 @@ mod tests {
                 last_sequence: 1,
             })
         );
+    }
+
+    /// The launcher records every session it was asked to launch.
+    #[test]
+    fn test_fake_indexing_task_launcher_records_launches() {
+        let launcher = FakeIndexingTaskLauncher::new();
+        let session_id = SessionId::from_string("sess-1".to_string());
+        let session_id2 = SessionId::from_string("sess-2".to_string());
+
+        launcher.launch(session_id.clone()).unwrap();
+        launcher.launch(session_id2.clone()).unwrap();
+
+        assert_eq!(launcher.launched(), vec![session_id, session_id2]);
+    }
+
+    /// A launch failure is reported and does not record a launch.
+    #[test]
+    fn test_fake_indexing_task_launcher_failure_is_reported() {
+        let launcher = FakeIndexingTaskLauncher::new();
+        launcher.fail_launch("launcher failed");
+
+        let session_id = SessionId::from_string("sess-1".to_string());
+        let error = launcher.launch(session_id.clone()).unwrap_err();
+
+        assert_eq!(error.message(), "launcher failed");
+        assert!(launcher.launched().is_empty());
     }
 }

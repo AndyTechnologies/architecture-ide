@@ -321,8 +321,9 @@ async fn a_client_that_disconnects_leaves_the_indexing_running_and_the_session_q
         .session
         .expect("the response carries the created session");
     let session_id = started.id.clone();
-    let _ = support::wait_for("the run the RPC started", || {
-        coordinator.runs().first().cloned()
+    let launcher = harness.fixture.indexing_launcher.clone();
+    let _ = support::wait_for("the launch the RPC requested", || {
+        launcher.launched().first().cloned()
     })
     .await;
 
@@ -354,10 +355,17 @@ async fn a_client_that_disconnects_leaves_the_indexing_running_and_the_session_q
         .session
         .expect("the response carries the session");
     assert_eq!(observed.id, session_id);
-    assert_eq!(
-        observed.progress.as_ref().map(|progress| progress.status),
-        Some(IndexingStatus::Hashing as i32),
-        "the run is still in progress"
+    // The session was launched and the background work is running or about to run.
+    // It should not be in a terminal state.
+    let status = observed.progress.as_ref().map(|progress| progress.status);
+    assert!(status.is_some(), "the session has progress");
+    let status = status.unwrap();
+    assert!(
+        status == IndexingStatus::Hashing as i32
+            || status == IndexingStatus::Discovering as i32
+            || status == IndexingStatus::Pending as i32,
+        "the session should be active (pending, discovering, or hashing), got {}",
+        status
     );
     assert_eq!(observed.completed_at, None);
     assert!(

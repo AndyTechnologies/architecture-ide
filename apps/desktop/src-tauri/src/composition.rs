@@ -21,10 +21,11 @@
 //! The remaining adapters are private on purpose: nothing outside this module may
 //! name them, so a service cannot grow a downcast back to a concrete.
 
+use crate::indexing_task_launcher::TauriIndexingTaskLauncher;
 use architecture_application::AppState;
 use architecture_application::ports::{
     FrontendRegistry as FrontendRegistryPort, GlobalConfigStore as GlobalConfigStorePort,
-    PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
+    IndexingTaskLauncher, PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
 };
 use architecture_domain::{IgnoreConfig, ProjectRef, Workspace};
 use architecture_infrastructure::config::{GlobalConfig, GlobalConfigStore, ProjectConfig};
@@ -48,6 +49,8 @@ pub struct AppComposition {
     /// sessions — so it stays on the concrete instead of widening the port with a
     /// method whose only caller is the host.
     pub coordinator: Arc<IndexingCoordinator>,
+    /// The launcher that schedules indexing sessions on the host's blocking pool.
+    pub indexing_launcher: Arc<dyn IndexingTaskLauncher>,
     /// The single manifest registry instance discovery and indexing share.
     pub manifest_registry: Arc<ManifestRegistry>,
     /// The frontend registry the run selects a language frontend from (RFC-003 §7.3).
@@ -73,6 +76,12 @@ pub fn build() -> AppComposition {
         frontend_registry.clone(),
     ));
 
+    // The launcher that schedules indexing work on the host's blocking pool.
+    // It receives the same coordinator instance the application state uses,
+    // so there is exactly one coordinator and one session map.
+    let indexing_launcher: Arc<dyn IndexingTaskLauncher> =
+        Arc::new(TauriIndexingTaskLauncher::new(coordinator.clone()));
+
     let discovery: Arc<dyn WorkspaceDiscovery> = Arc::new(DiscoveryAdapter {
         service: WorkspaceDiscoveryService::new(GlobalConfig::default()),
         manifest_registry: manifest_registry.clone(),
@@ -90,6 +99,7 @@ pub fn build() -> AppComposition {
 
     let state = AppState::new(
         session_coordinator,
+        indexing_launcher.clone(),
         discovery,
         config_store,
         global_config_store,
@@ -98,6 +108,7 @@ pub fn build() -> AppComposition {
     AppComposition {
         state,
         coordinator,
+        indexing_launcher,
         manifest_registry,
         frontend_registry,
     }

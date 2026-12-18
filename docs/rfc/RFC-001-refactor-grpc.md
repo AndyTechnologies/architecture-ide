@@ -305,10 +305,10 @@ the tree on 2026-12-08, when DR-002 was executed in issue #37 (commit `164678f`,
 entry L37).** The closure was recorded where the placement was decided, not here: the
 banner of `docs/bible/DOMAIN_MODEL.md:12-18@sha256:8ba20035289ee1ad` states it — "§11 also describes
 `ManifestAdapter` as a domain trait; DR-002 moved it out of the domain on 2026-12-08"
-— and the ADR-030 row of `docs/bible/DECISIONS.md:36@sha256:0d3ab71ff596846f` and
+— and the ADR-030 row of `docs/bible/DECISIONS.md:36@sha256:c674d8fb52276611` and
 `docs/rfc/RFC-002-canonical-ir.md:746@sha256:1960270c28b4b5b7` carry the same date. What `2c3e1f2` shows: the
 port is `architecture_application::ports::ManifestAdapter`
-(`crates/architecture-application/src/ports.rs:238@sha256:b72b157833b05f75`), the registry is
+(`crates/architecture-application/src/ports.rs:238@sha256:454d3df9f47d2ffe`), the registry is
 `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, the four adapters implement
 the trait at `:28`, `:171`, `:288` and `:372`, and `grep -rn
 'ManifestAdapter\|ManifestRegistry' crates/architecture-domain/src/` returns nothing.
@@ -584,7 +584,7 @@ which is what keeps `blake3` and `ron` out of the domain.
 `ProjectConfigStore` with `load`/`save`, and carries the domain value whole because
 nothing in it is the adapter's to preserve. Two callers, both real:
 `config_service::get_global_config` and `save_global_config`
-(`crates/architecture-application/src/application.rs:296, 301@sha256:120888d406f6f9c2`). The adapter
+(`crates/architecture-application/src/application.rs:296, 301@sha256:34c7e62c9778e483`). The adapter
 (`config.rs:58`) re-exports the domain type rather than defining a second one, has a
 real `platform()` constructor (`:64`) and an `at(path)` one for tests (`:75`), and — the
 behaviour that changed — **a platform that reports no configuration directory answers
@@ -629,9 +629,9 @@ supersession, and the supersession is the half that holds.** It measured 2026-12
 and stopped describing the tree on 2026-12-08, when DR-002 was executed in issue #37
 (commit `164678f`, log entry L37), which the banner of
 `docs/bible/DOMAIN_MODEL.md:12-18@sha256:8ba20035289ee1ad` and the ADR-030 row of
-`docs/bible/DECISIONS.md:36@sha256:0d3ab71ff596846f` record. At `2c3e1f2` a manifest port in
+`docs/bible/DECISIONS.md:36@sha256:c674d8fb52276611` record. At `2c3e1f2` a manifest port in
 `architecture-application` **does** exist
-(`crates/architecture-application/src/ports.rs:238@sha256:b72b157833b05f75`), the registry is
+(`crates/architecture-application/src/ports.rs:238@sha256:454d3df9f47d2ffe`), the registry is
 `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, and the two citations above
 name lines that are gone: `crates/architecture-domain/src/project/mod.rs` is 237
 lines. Domain does still keep the values the adapters return — `Project` (`:75`),
