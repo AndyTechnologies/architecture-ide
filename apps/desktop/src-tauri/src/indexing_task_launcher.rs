@@ -10,8 +10,8 @@
 use architecture_application::ports::{IndexingTaskLauncher, PortError};
 use architecture_domain::SessionId;
 use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Launches indexing sessions on Tauri's blocking task pool.
 ///
@@ -78,10 +78,7 @@ impl IndexingTaskLauncher for TauriIndexingTaskLauncher {
         tauri::async_runtime::spawn(async move {
             if handle.await.is_err() {
                 let _ = observer_coordinator
-                    .fail_session(
-                        &observer_session,
-                        "spawn_blocking task panicked".into(),
-                    );
+                    .fail_session(&observer_session, "spawn_blocking task panicked".into());
             }
             observer_active.fetch_sub(1, Ordering::SeqCst);
         });

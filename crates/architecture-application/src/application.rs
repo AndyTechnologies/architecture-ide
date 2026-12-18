@@ -191,7 +191,9 @@ pub mod indexing_service {
     ) -> Result<SessionId, ApplicationError> {
         let session_id = state.coordinator.start_session(workspace_id, config)?;
         if let Err(error) = state.indexing_launcher.launch(session_id.clone()) {
-            let _ = state.coordinator.fail_session(&session_id, error.message().to_string());
+            let _ = state
+                .coordinator
+                .fail_session(&session_id, error.message().to_string());
             return Err(error.into());
         }
         Ok(session_id)
@@ -226,7 +228,9 @@ pub mod indexing_service {
     ) -> Result<SessionId, ApplicationError> {
         let new_session_id = state.coordinator.retry_session(session_id)?;
         if let Err(error) = state.indexing_launcher.launch(new_session_id.clone()) {
-            let _ = state.coordinator.fail_session(&new_session_id, error.message().to_string());
+            let _ = state
+                .coordinator
+                .fail_session(&new_session_id, error.message().to_string());
             return Err(error.into());
         }
         Ok(new_session_id)

@@ -4957,7 +4957,7 @@ and `hash_global_config(&GlobalConfig::default())` is still
 `2e6911b24385271e9bbff954c9c877344d149f98599e67e8dbcd80f60808899f`. Both were captured
 from the pre-move implementation (`GlobalConfig::default().hash()`) **before** the type
 moved and are pinned by tests, because that digest feeds snapshot identity: a change there
-would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:590@sha256:de70608469e2befe`
+would have moved every snapshot id in silence. `crates/architecture-infrastructure/src/indexing_coordinator.rs:590@sha256:f0e48af4b7cddc43`
 is the one call site that changed, from `.hash()` to
 `config::hash_global_config(&GlobalConfig::default())`.
 
@@ -5649,7 +5649,7 @@ The banner of `docs/bible/DOMAIN_MODEL.md` said DR-002 moved `ManifestAdapter` t
 `architecture-application::ports` and that the move was still open, citing
 `crates/architecture-domain/src/project/mod.rs`, line 242. That line no longer exists: DR-002 was executed
 on 2026-12-08 (`164678f`, L37), the port is at
-`crates/architecture-application/src/ports.rs:231@sha256:0beb7dcd38a86450`, the four adapters and their `ManifestRegistry`
+`crates/architecture-application/src/ports.rs:231@sha256:abfcee09f64c1fa8`, the four adapters and their `ManifestRegistry`
 at `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb`, and nothing of the dead reference
 remains. The banner keeps its shape and its voice: only the fact changed.
 
@@ -5691,7 +5691,7 @@ between `68bd3de` and `8f19da9`:
 
 | Cell | Clause as restored from `68bd3de` | Why it is false today | Corrected to |
 | --- | --- | --- | --- |
-| `ADR-030` | "DR-002 … is decided and still unexecuted — open item in the ADR's Follow-up" | DR-002 was executed in `164678f` (L37) | executed on 2026-12-08, naming `crates/architecture-application/src/ports.rs:231@sha256:0beb7dcd38a86450` and `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb` |
+| `ADR-030` | "DR-002 … is decided and still unexecuted — open item in the ADR's Follow-up" | DR-002 was executed in `164678f` (L37) | executed on 2026-12-08, naming `crates/architecture-application/src/ports.rs:231@sha256:abfcee09f64c1fa8` and `crates/architecture-infrastructure/src/manifest.rs:436@sha256:eba2f7df071723bb` |
 | `ADR-031` | "Open: the transport→domain edge and the unexecuted DR-002 port move, both tabulated in the ADR" | the transport→domain edge was ratified on 2026-12-08 (ADR-031 row 3, "Closed 2026-12-08"; `crates/architecture-transport-grpc/Cargo.toml` declares `architecture-domain`) and DR-002 was executed | the edge is declared and limited to domain public value types (2026-12-08), and DR-002 executed with the port and the registry named |
 
 The other three were left byte-identical, because nothing they claim moved in the interval. What

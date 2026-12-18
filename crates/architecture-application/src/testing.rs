@@ -243,7 +243,10 @@ impl SessionCoordinator for FakeSessionCoordinator {
         if !session.is_terminal() {
             session.fail(error, Timestamp::from_millis(1));
         }
-        self.failed_sessions.lock().unwrap().push(session_id.clone());
+        self.failed_sessions
+            .lock()
+            .unwrap()
+            .push(session_id.clone());
         Ok(())
     }
 

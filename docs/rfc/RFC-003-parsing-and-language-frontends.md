@@ -84,7 +84,7 @@ deliberate gap that a grammar bump can create.
 | Snapshot identity axes | `SnapshotIdentity { workspace, files, config_hash, analyzer_version, adapters: &[(String, String)], schema_version }`; adapters are sorted by id before hashing | `identity.rs:225`, `:235`, `:265`, `:247` |
 | Parse state is already non-identity | the snapshot file entry's own doc comment: size, timestamps, language, **parse state** and skip reason "are metadata and are never identity inputs" | `identity.rs:189-195` |
 | **No parser anywhere** | `grep -rn 'tree_sitter\|tree-sitter' --include=*.toml --include=*.rs crates/ apps/` → empty | repository root |
-| Application ports | five traits: `SessionCoordinator`, `WorkspaceDiscovery`, `ManifestAdapter`, `ProjectConfigStore`, `GlobalConfigStore`. **None is a parser or a frontend** | `crates/architecture-application/src/ports.rs:79, 188, 231, 255, 277@sha256:7319705d80238c16` |
+| Application ports | five traits: `SessionCoordinator`, `WorkspaceDiscovery`, `ManifestAdapter`, `ProjectConfigStore`, `GlobalConfigStore`. **None is a parser or a frontend** | `crates/architecture-application/src/ports.rs:79, 188, 231, 255, 277@sha256:cb9e1f01d0fbbce7` |
 | Infrastructure already names the IR | `architecture-ir` is a declared dependency of `architecture-infrastructure` | `crates/architecture-infrastructure/Cargo.toml:15@sha256:e6e1c3bb4b63013b` |
 | Infrastructure already names the application | the adapter → port edge, same layer, allowed | `crates/architecture-infrastructure/Cargo.toml:13@sha256:798ff5e71940d367`; `docs/LAYERS.md` §2.2 |
 | Layers | layer 0 `architecture-domain`, `architecture-ir`; layer 1 `architecture-application`, `architecture-infrastructure`; layer 2 forms and surface; layer 3 host | `docs/LAYERS.md` §2 |
