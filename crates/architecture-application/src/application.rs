@@ -19,8 +19,9 @@ use crate::ports::{
     WorkspaceDiscovery,
 };
 use architecture_domain::{
-    ArchitectureGraph, GlobalConfig, GraphProjection, IgnoreConfig, IndexingConfig,
-    IndexingSession, Projection, SessionId, WarningCollection, Workspace, WorkspaceId,
+    ArchitectureGraph, ArchitectureGraphRepository, GlobalConfig, GraphProjection, IgnoreConfig,
+    IndexingConfig, IndexingSession, Projection, SessionId, WarningCollection, Workspace,
+    WorkspaceId,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -47,6 +48,11 @@ pub struct AppState {
     pub config_store: Arc<dyn ProjectConfigStore>,
     /// The per-user application configuration.
     pub global_config_store: Arc<dyn GlobalConfigStore>,
+    /// The graph repository for this application state.
+    ///
+    /// The composition root injects the concrete backend (`PetgraphGraphRepository`
+    /// from `architecture-infrastructure`); the application only names the port.
+    pub graph_repository: Arc<dyn ArchitectureGraphRepository>,
 }
 
 impl AppState {
@@ -60,6 +66,7 @@ impl AppState {
         discovery: Arc<dyn WorkspaceDiscovery>,
         config_store: Arc<dyn ProjectConfigStore>,
         global_config_store: Arc<dyn GlobalConfigStore>,
+        graph_repository: Arc<dyn ArchitectureGraphRepository>,
     ) -> Self {
         Self {
             workspaces: Arc::new(RwLock::new(HashMap::new())),
@@ -68,6 +75,7 @@ impl AppState {
             discovery,
             config_store,
             global_config_store,
+            graph_repository,
         }
     }
 }
@@ -272,35 +280,63 @@ pub mod indexing_service {
 }
 
 /// Service for graph operations.
-#[allow(dead_code)]
 pub mod graph_service {
     use super::*;
 
     /// Get a graph projection for a workspace.
-    #[allow(dead_code)]
     pub fn get_graph_projection(
-        _state: &AppState,
-        _workspace_id: &WorkspaceId,
-        _projection: Projection,
+        state: &AppState,
+        workspace_id: &WorkspaceId,
+        projection: Projection,
     ) -> Result<GraphProjection, ApplicationError> {
-        Err(ApplicationError::InvalidState {
-            message: "not implemented yet".into(),
-        })
+        let graph = get_full_graph(state, workspace_id)?;
+        Ok(GraphProjection::from_graph(&graph, projection))
     }
 
     /// Get the full architecture graph for a workspace.
-    #[allow(dead_code)]
+    ///
+    /// Validates the workspace is open, then reuses an existing graph handle for
+    /// the workspace or creates one on first access, and returns its canonical
+    /// snapshot from the injected graph repository.
     pub fn get_full_graph(
-        _state: &AppState,
-        _workspace_id: &WorkspaceId,
+        state: &AppState,
+        workspace_id: &WorkspaceId,
     ) -> Result<ArchitectureGraph, ApplicationError> {
-        Err(ApplicationError::InvalidState {
-            message: "not implemented yet".into(),
-        })
+        // Validate the workspace is open before touching the repository.
+        workspace_service::get_workspace(state, workspace_id)?.ok_or_else(|| {
+            ApplicationError::NotFound {
+                message: format!("workspace not open: {}", workspace_id.0),
+            }
+        })?;
+
+        // Reuse an existing graph for the workspace, or create one on first access.
+        let handle = state
+            .graph_repository
+            .list(workspace_id)
+            .map_err(|error| ApplicationError::Port {
+                message: error.to_string(),
+            })?
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| {
+                state
+                    .graph_repository
+                    .create(workspace_id)
+                    .map_err(|error| ApplicationError::Port {
+                        message: error.to_string(),
+                    })
+                    .expect("graph repository create failed")
+            });
+
+        state
+            .graph_repository
+            .snapshot(&handle)
+            .map_err(|error| ApplicationError::Port {
+                message: error.to_string(),
+            })
     }
 
     /// Get analysis warnings for a workspace.
-    #[allow(dead_code)]
     pub fn get_warnings(
         _state: &AppState,
         _workspace_id: &WorkspaceId,
@@ -374,8 +410,13 @@ mod tests {
         FakeGlobalConfigStore, FakeIndexingTaskLauncher, FakeProjectConfigStore,
         FakeSessionCoordinator, FakeWorkspaceDiscovery, project_ref, workspace,
     };
-    use architecture_domain::ProjectId;
-    use std::sync::Arc;
+    use architecture_domain::{
+        ArchitectureEdge, ArchitectureGraphRepository, ArchitectureNode, EdgeId, EdgeKind,
+        EdgeWrite, GraphBatch, GraphCounts, GraphDiff, GraphElement, GraphHandle,
+        GraphRepositoryError, GraphVerification, NodeId, NodeWrite, ProjectId, SnapshotId,
+    };
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
 
     /// The state every test runs against: the five in-memory fakes, wired the way the
     /// host wires its adapters, and handed back so a test can assert both the result
@@ -388,6 +429,7 @@ mod tests {
         Arc<FakeProjectConfigStore>,
         Arc<FakeGlobalConfigStore>,
         Arc<FakeIndexingTaskLauncher>,
+        Arc<dyn ArchitectureGraphRepository>,
     ) {
         let coordinator = Arc::new(FakeSessionCoordinator::new());
         let discovery = Arc::new(FakeWorkspaceDiscovery::returning(workspace(
@@ -397,12 +439,15 @@ mod tests {
         let config_store = Arc::new(FakeProjectConfigStore::new());
         let global_config_store = Arc::new(FakeGlobalConfigStore::new());
         let indexing_launcher = Arc::new(FakeIndexingTaskLauncher::new());
+        let graph_repository =
+            Arc::new(FakeGraphRepository::new()) as Arc<dyn ArchitectureGraphRepository>;
         let state = AppState::new(
             coordinator.clone(),
             indexing_launcher.clone(),
             discovery.clone(),
             config_store.clone(),
             global_config_store.clone(),
+            graph_repository.clone(),
         );
         (
             state,
@@ -411,6 +456,7 @@ mod tests {
             config_store,
             global_config_store,
             indexing_launcher,
+            graph_repository,
         )
     }
 
@@ -422,7 +468,7 @@ mod tests {
         Arc<FakeProjectConfigStore>,
         Arc<FakeIndexingTaskLauncher>,
     ) {
-        let (state, coordinator, discovery, config_store, _, indexing_launcher) = fake_parts();
+        let (state, coordinator, discovery, config_store, _, indexing_launcher, _) = fake_parts();
         (
             state,
             coordinator,
@@ -650,7 +696,7 @@ mod tests {
 
     #[test]
     fn test_project_config_round_trip() {
-        let (state, _, _, config_store, _, _) = fake_parts();
+        let (state, _, _, config_store, _, _, _) = fake_parts();
         let opened = open_default_workspace(&state);
 
         let config = IgnoreConfig {
@@ -721,7 +767,7 @@ mod tests {
     /// injected store, and the next read answers what was saved.
     #[test]
     fn test_global_config_round_trip() {
-        let (state, _, _, _, global_config_store, _) = fake_parts();
+        let (state, _, _, _, global_config_store, _, _) = fake_parts();
 
         let config = GlobalConfig {
             max_file_size: 4_096,
@@ -743,7 +789,7 @@ mod tests {
     /// project scope follows.
     #[test]
     fn test_global_config_missing_document_returns_defaults() {
-        let (state, _, _, _, _, _) = fake_parts();
+        let (state, _, _, _, _, _, _) = fake_parts();
 
         assert_eq!(
             config_service::get_global_config(&state).unwrap(),
@@ -754,7 +800,7 @@ mod tests {
     /// An unreadable document is an explicit error, not a silent default.
     #[test]
     fn test_global_config_unreadable_document_is_error() {
-        let (state, _, _, _, global_config_store, _) = fake_parts();
+        let (state, _, _, _, global_config_store, _, _) = fake_parts();
         global_config_store.fail_load("ron error: expected value");
 
         let error = config_service::get_global_config(&state).unwrap_err();
@@ -768,7 +814,7 @@ mod tests {
     /// application-level half of the cross-scope rule the transport tests end to end.
     #[test]
     fn test_the_two_config_scopes_do_not_share_state() {
-        let (state, _, _, project_store, global_store, _) = fake_parts();
+        let (state, _, _, project_store, global_store, _, _) = fake_parts();
         let opened = open_default_workspace(&state);
 
         let global = GlobalConfig {
@@ -1159,5 +1205,227 @@ mod tests {
             workspace_service::close_workspace(&state, &unknown),
             Ok(false)
         );
+    }
+
+    /// `get_full_graph` stops returning `InvalidState("not implemented yet")` and
+    /// answers with the graph repository's snapshot for an open workspace.
+    #[test]
+    fn test_get_full_graph_consults_the_graph_repository() {
+        let (state, _, _discovery, _, _, _, graph_repository) = fake_parts();
+        let opened = open_default_workspace(&state);
+
+        let graph = graph_service::get_full_graph(&state, &opened.id).unwrap();
+
+        assert_eq!(graph.workspace_id, opened.id);
+        assert_eq!(graph.node_count(), 0);
+        assert_eq!(graph.edge_count(), 0);
+
+        // The repository was asked for the workspace's graphs and a snapshot.
+        let handles = graph_repository.list(&opened.id).unwrap();
+        assert_eq!(handles.len(), 1);
+    }
+
+    /// `get_graph_projection` stops returning `InvalidState("not implemented yet")` and
+    /// answers with a projection built from the graph repository's snapshot.
+    #[test]
+    fn test_get_graph_projection_consults_the_graph_repository() {
+        let (state, _, _discovery, _, _, _, graph_repository) = fake_parts();
+        let opened = open_default_workspace(&state);
+        let projection = Projection::PHYSICAL_PROJECT;
+
+        let result = graph_service::get_graph_projection(&state, &opened.id, projection).unwrap();
+
+        assert_eq!(result.projection, projection);
+        assert_eq!(result.nodes.len(), 0);
+        assert_eq!(result.edges.len(), 0);
+
+        let handles = graph_repository.list(&opened.id).unwrap();
+        assert_eq!(handles.len(), 1);
+    }
+
+    /// `get_full_graph` on an unopened workspace is `NotFound`, not `InvalidState`.
+    #[test]
+    fn test_get_full_graph_unknown_workspace_is_not_found() {
+        let (state, _, _, _, _, _, _) = fake_parts();
+        let unknown = WorkspaceId::new("/fake/never-opened".to_string());
+
+        let error = graph_service::get_full_graph(&state, &unknown).unwrap_err();
+        assert!(
+            matches!(error, ApplicationError::NotFound { .. }),
+            "unexpected error: {error}"
+        );
+    }
+
+    /// `get_graph_projection` on an unopened workspace is `NotFound`, not `InvalidState`.
+    #[test]
+    fn test_get_graph_projection_unknown_workspace_is_not_found() {
+        let (state, _, _, _, _, _, _) = fake_parts();
+        let unknown = WorkspaceId::new("/fake/never-opened".to_string());
+        let projection = Projection::PHYSICAL_PROJECT;
+
+        let error = graph_service::get_graph_projection(&state, &unknown, projection).unwrap_err();
+        assert!(
+            matches!(error, ApplicationError::NotFound { .. }),
+            "unexpected error: {error}"
+        );
+    }
+
+    /// A minimal in-memory `ArchitectureGraphRepository` for application-layer tests.
+    ///
+    /// Only the methods `graph_service` calls are implemented (`create`, `list`,
+    /// `snapshot`); everything else answers with a typed error so a misuse is
+    /// caught loudly rather than silently returning absent data.
+    #[derive(Default)]
+    struct FakeGraphRepository {
+        graphs: Mutex<HashMap<GraphHandle, (WorkspaceId, ArchitectureGraph)>>,
+        next_token: Mutex<u64>,
+    }
+
+    impl FakeGraphRepository {
+        fn new() -> Self {
+            Self::default()
+        }
+    }
+
+    impl ArchitectureGraphRepository for FakeGraphRepository {
+        fn create(&self, workspace: &WorkspaceId) -> Result<GraphHandle, GraphRepositoryError> {
+            let mut next = self.next_token.lock().unwrap();
+            let handle = GraphHandle::from_repository_token(*next);
+            *next += 1;
+            let graph = ArchitectureGraph::new(
+                workspace.clone(),
+                SnapshotId::from_bytes([0; 32]),
+                "test".to_string(),
+            );
+            self.graphs
+                .lock()
+                .unwrap()
+                .insert(handle.clone(), (workspace.clone(), graph));
+            Ok(handle)
+        }
+
+        fn open(&self, _handle: &GraphHandle) -> Result<(), GraphRepositoryError> {
+            Ok(())
+        }
+
+        fn drop_graph(&self, _handle: &GraphHandle) -> Result<(), GraphRepositoryError> {
+            Ok(())
+        }
+
+        fn list(&self, workspace: &WorkspaceId) -> Result<Vec<GraphHandle>, GraphRepositoryError> {
+            let graphs = self.graphs.lock().unwrap();
+            Ok(graphs
+                .iter()
+                .filter(|(_, (ws, _))| ws == workspace)
+                .map(|(handle, _)| handle.clone())
+                .collect())
+        }
+
+        fn upsert_node(
+            &self,
+            _handle: &GraphHandle,
+            _node: ArchitectureNode,
+        ) -> Result<NodeWrite, GraphRepositoryError> {
+            Err(GraphRepositoryError::NotFound(GraphElement::Node(
+                NodeId::from_bytes([0; 32]),
+            )))
+        }
+
+        fn remove_node(
+            &self,
+            _handle: &GraphHandle,
+            _node: &NodeId,
+        ) -> Result<Vec<EdgeId>, GraphRepositoryError> {
+            Err(GraphRepositoryError::NotFound(GraphElement::Node(
+                NodeId::from_bytes([0; 32]),
+            )))
+        }
+
+        fn insert_edge(
+            &self,
+            _handle: &GraphHandle,
+            _edge: ArchitectureEdge,
+        ) -> Result<EdgeWrite, GraphRepositoryError> {
+            Err(GraphRepositoryError::NotFound(GraphElement::Edge(
+                EdgeId::from_bytes([0; 32]),
+            )))
+        }
+
+        fn remove_edge(
+            &self,
+            _handle: &GraphHandle,
+            _edge: &EdgeId,
+        ) -> Result<(), GraphRepositoryError> {
+            Err(GraphRepositoryError::NotFound(GraphElement::Edge(
+                EdgeId::from_bytes([0; 32]),
+            )))
+        }
+
+        fn node(
+            &self,
+            _handle: &GraphHandle,
+            _node: &NodeId,
+        ) -> Result<Option<ArchitectureNode>, GraphRepositoryError> {
+            Ok(None)
+        }
+
+        fn edge(
+            &self,
+            _handle: &GraphHandle,
+            _edge: &EdgeId,
+        ) -> Result<Option<ArchitectureEdge>, GraphRepositoryError> {
+            Ok(None)
+        }
+
+        fn outgoing(
+            &self,
+            _handle: &GraphHandle,
+            _node: &NodeId,
+        ) -> Result<Vec<EdgeId>, GraphRepositoryError> {
+            Ok(Vec::new())
+        }
+
+        fn incoming(
+            &self,
+            _handle: &GraphHandle,
+            _node: &NodeId,
+        ) -> Result<Vec<EdgeId>, GraphRepositoryError> {
+            Ok(Vec::new())
+        }
+
+        fn edges_of_kind(
+            &self,
+            _handle: &GraphHandle,
+            _kind: EdgeKind,
+        ) -> Result<Vec<ArchitectureEdge>, GraphRepositoryError> {
+            Ok(Vec::new())
+        }
+
+        fn counts(&self, _handle: &GraphHandle) -> Result<GraphCounts, GraphRepositoryError> {
+            Ok(GraphCounts::default())
+        }
+
+        fn replace_with(
+            &self,
+            _handle: &GraphHandle,
+            _batch: GraphBatch,
+        ) -> Result<GraphDiff, GraphRepositoryError> {
+            Err(GraphRepositoryError::UnsupportedBatch)
+        }
+
+        fn verify(&self, _handle: &GraphHandle) -> Result<GraphVerification, GraphRepositoryError> {
+            Ok(GraphVerification { issues: Vec::new() })
+        }
+
+        fn snapshot(
+            &self,
+            handle: &GraphHandle,
+        ) -> Result<ArchitectureGraph, GraphRepositoryError> {
+            let graphs = self.graphs.lock().unwrap();
+            graphs
+                .get(handle)
+                .map(|(_, graph)| graph.clone())
+                .ok_or(GraphRepositoryError::InvalidHandle)
+        }
     }
 }

@@ -1,0 +1,96 @@
+// Graph queries over the application's graph service.
+//
+// `graph_service` in `architecture-application` now consults the real graph
+// repository instead of returning `InvalidState("not implemented yet")`
+// (RFC-004 S2); this service exposes it over the wire and nothing more.
+//
+// Numbering policy: a field number is never reused and never renumbered; a
+// removed field has its number and name reserved. Nothing has been removed yet.
+
+syntax = "proto3";
+
+package architecture.v1;
+
+import "architecture/v1/common.proto";
+
+// Graph operations that exist today, and nothing more.
+service GraphService {
+  // The full architecture graph of one workspace: every node and edge the
+  // repository holds for it.
+  rpc GetGraph(GetGraphRequest) returns (GetGraphResponse);
+
+  // One projection of the graph: the nodes and edges the requested view
+  // renders.
+  rpc GetGraphProjection(GetGraphProjectionRequest) returns (
+    GetGraphProjectionResponse
+  );
+}
+
+// How one view selects nodes and edges: viewpoint plus abstraction level.
+//
+// `PROJECTION_UNSPECIFIED` is the zero value every proto3 enum must have. It is
+// never accepted: a request that names no projection is `INVALID_ARGUMENT`.
+enum Projection {
+  PROJECTION_UNSPECIFIED = 0;
+  PROJECTION_PHYSICAL_PROJECT = 1;
+  PROJECTION_PHYSICAL_MODULE = 2;
+  PROJECTION_LOGICAL_PROJECT = 3;
+  PROJECTION_LOGICAL_MODULE = 4;
+}
+
+// One node of the graph, as the transport presents it.
+//
+// Identifiers travel as lowercase hexadecimal strings: node and edge ids are
+// 32-byte digests, and workspace, project and package ids are the strings the
+// domain already stores.
+message Node {
+  string id = 1;
+  string kind = 2;
+  string name = 3;
+  string workspace_id = 4;
+  optional string qualified_name = 5;
+  optional string project_id = 6;
+  optional string package_id = 7;
+  optional string parent_id = 8;
+}
+
+// One edge of the graph, as the transport presents it.
+message Edge {
+  string id = 1;
+  string source = 2;
+  string target = 3;
+  string kind = 4;
+  string resolution = 5;
+}
+
+// The full graph of one workspace.
+message Graph {
+  string workspace_id = 1;
+  string snapshot_id = 2;
+  repeated Node nodes = 3;
+  repeated Edge edges = 4;
+}
+
+// One projection of a graph: the view and the nodes and edges it renders.
+message GraphProjection {
+  Projection projection = 1;
+  repeated Node nodes = 2;
+  repeated Edge edges = 3;
+}
+
+message GetGraphRequest {
+  string workspace_id = 1;
+}
+
+message GetGraphResponse {
+  Graph graph = 1;
+}
+
+message GetGraphProjectionRequest {
+  string workspace_id = 1;
+  Projection projection = 2;
+}
+
+message GetGraphProjectionResponse {
+  GraphProjection projection = 1;
+}

@@ -27,9 +27,10 @@ use architecture_application::ports::{
     FrontendRegistry as FrontendRegistryPort, GlobalConfigStore as GlobalConfigStorePort,
     IndexingTaskLauncher, PortError, ProjectConfigStore, SessionCoordinator, WorkspaceDiscovery,
 };
-use architecture_domain::{IgnoreConfig, ProjectRef, Workspace};
+use architecture_domain::{ArchitectureGraphRepository, IgnoreConfig, ProjectRef, Workspace};
 use architecture_infrastructure::config::{GlobalConfig, GlobalConfigStore, ProjectConfig};
 use architecture_infrastructure::error::AppError;
+use architecture_infrastructure::graph::repositories::PetgraphGraphRepository;
 use architecture_infrastructure::indexing_coordinator::IndexingCoordinator;
 use architecture_infrastructure::language::registry::FrontendRegistry;
 use architecture_infrastructure::manifest::{ManifestRegistry, register_default_adapters};
@@ -97,12 +98,19 @@ pub fn build() -> AppComposition {
     let session_coordinator: Arc<dyn SessionCoordinator> =
         Arc::clone(&coordinator) as Arc<dyn SessionCoordinator>;
 
+    // The graph repository the composition root injects. The application only names
+    // the port (`ArchitectureGraphRepository`); the concrete backend is the host's
+    // decision and lives in `architecture-infrastructure`.
+    let graph_repository: Arc<dyn ArchitectureGraphRepository> =
+        Arc::new(PetgraphGraphRepository::new());
+
     let state = AppState::new(
         session_coordinator,
         indexing_launcher.clone(),
         discovery,
         config_store,
         global_config_store,
+        graph_repository.clone(),
     );
 
     AppComposition {
@@ -138,6 +146,7 @@ impl AppComposition {
             .with_workspace_service(self.state.clone())
             .with_indexing_service(self.state.clone())
             .with_config_service(self.state.clone())
+            .with_graph_service(self.state.clone())
     }
 }
 

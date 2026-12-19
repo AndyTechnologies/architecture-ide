@@ -69,4 +69,6 @@ pub mod error_mapping;
 pub mod server;
 pub mod services;
 
+pub use services::graph::GraphService;
+
 mod middleware;

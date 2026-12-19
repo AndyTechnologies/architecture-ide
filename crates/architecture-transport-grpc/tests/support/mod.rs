@@ -20,7 +20,7 @@
     reason = "each integration test binary uses a subset of these helpers"
 )]
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -36,8 +36,11 @@ use architecture_application::session_event::{
     SessionWatch, WatchEnd, WatchError, WatchPoll,
 };
 use architecture_domain::{
-    GlobalConfig, IgnoreConfig, IndexingConfig, IndexingProgress, IndexingSession, IndexingStatus,
-    ProjectId, ProjectRef, SessionId, SnapshotId, Timestamp, Workspace, WorkspaceId,
+    ArchitectureEdge, ArchitectureGraph, ArchitectureGraphRepository, ArchitectureNode, EdgeId,
+    EdgeKind, EdgeWrite, GlobalConfig, GraphBatch, GraphCounts, GraphDiff, GraphElement,
+    GraphHandle, GraphRepositoryError, GraphVerification, IgnoreConfig, IndexingConfig,
+    IndexingProgress, IndexingSession, IndexingStatus, NodeId, NodeWrite, ProjectId, ProjectRef,
+    SessionId, SnapshotId, Timestamp, Workspace, WorkspaceId,
 };
 use architecture_transport_grpc::generated::config_service_client::ConfigServiceClient;
 use architecture_transport_grpc::generated::indexing_service_client::IndexingServiceClient;
@@ -86,6 +89,7 @@ pub struct Fixture {
     pub global_config_store: Arc<FakeGlobalConfigStore>,
     pub indexing_launcher: Arc<FakeIndexingTaskLauncher>,
     pub coordinator: Arc<dyn SessionCoordinator>,
+    pub graph_repository: Arc<dyn ArchitectureGraphRepository>,
 }
 
 impl Fixture {
@@ -111,6 +115,7 @@ impl Fixture {
             global_config_store: Arc::new(FakeGlobalConfigStore::default()),
             indexing_launcher: Arc::new(FakeIndexingTaskLauncher::new()),
             coordinator,
+            graph_repository: Arc::new(FakeGraphRepository::default()),
         }
     }
 
@@ -129,6 +134,7 @@ impl Fixture {
             self.discovery.clone(),
             self.config_store.clone(),
             self.global_config_store.clone(),
+            self.graph_repository.clone(),
         )
     }
 }
@@ -321,6 +327,301 @@ impl GlobalConfigStore for FakeGlobalConfigStore {
         state.stored = Some(config.clone());
         state.saves.push(config);
         Ok(())
+    }
+}
+
+/// A fake `ArchitectureGraphRepository` kept in memory.
+///
+/// The transport tests only need an [`AppState`] that carries a graph repository;
+/// they do not exercise graph storage. This fake implements every contract method
+/// with empty or typed answers so the fixture builds without the desktop host's
+/// concrete backend, and a graph RPC against it answers with an empty graph.
+#[derive(Default)]
+pub struct FakeGraphRepository {
+    graphs: Arc<Mutex<BTreeMap<GraphHandle, GraphSlot>>>,
+    next_token: Arc<Mutex<u64>>,
+}
+
+/// One open graph inside the fake repository.
+struct GraphSlot {
+    workspace: WorkspaceId,
+    nodes: BTreeMap<NodeId, ArchitectureNode>,
+    edges: BTreeMap<EdgeId, ArchitectureEdge>,
+}
+
+impl ArchitectureGraphRepository for FakeGraphRepository {
+    fn create(&self, workspace: &WorkspaceId) -> Result<GraphHandle, GraphRepositoryError> {
+        let mut graphs = self.graphs.lock().unwrap();
+        let mut token = self.next_token.lock().unwrap();
+        *token += 1;
+        let handle = GraphHandle::from_repository_token(*token);
+        graphs.insert(
+            handle.clone(),
+            GraphSlot {
+                workspace: workspace.clone(),
+                nodes: BTreeMap::new(),
+                edges: BTreeMap::new(),
+            },
+        );
+        Ok(handle)
+    }
+
+    fn open(&self, handle: &GraphHandle) -> Result<(), GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        if graphs.contains_key(handle) {
+            Ok(())
+        } else {
+            Err(GraphRepositoryError::InvalidHandle)
+        }
+    }
+
+    fn drop_graph(&self, handle: &GraphHandle) -> Result<(), GraphRepositoryError> {
+        let mut graphs = self.graphs.lock().unwrap();
+        graphs
+            .remove(handle)
+            .map(|_| ())
+            .ok_or(GraphRepositoryError::InvalidHandle)
+    }
+
+    fn list(&self, workspace: &WorkspaceId) -> Result<Vec<GraphHandle>, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        Ok(graphs
+            .iter()
+            .filter(|(_, slot)| &slot.workspace == workspace)
+            .map(|(handle, _)| handle.clone())
+            .collect())
+    }
+
+    fn upsert_node(
+        &self,
+        handle: &GraphHandle,
+        node: ArchitectureNode,
+    ) -> Result<NodeWrite, GraphRepositoryError> {
+        let mut graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get_mut(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        let is_new = slot.nodes.insert(node.id, node).is_none();
+        Ok(if is_new {
+            NodeWrite::Inserted
+        } else {
+            NodeWrite::Updated
+        })
+    }
+
+    fn remove_node(
+        &self,
+        handle: &GraphHandle,
+        node: &NodeId,
+    ) -> Result<Vec<EdgeId>, GraphRepositoryError> {
+        let mut graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get_mut(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        let removed_edges: Vec<EdgeId> = slot
+            .edges
+            .iter()
+            .filter(|(_, edge)| edge.source == *node || edge.target == *node)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &removed_edges {
+            slot.edges.remove(id);
+        }
+        slot.nodes.remove(node);
+        Ok(removed_edges)
+    }
+
+    fn insert_edge(
+        &self,
+        handle: &GraphHandle,
+        edge: ArchitectureEdge,
+    ) -> Result<EdgeWrite, GraphRepositoryError> {
+        let mut graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get_mut(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        if !slot.nodes.contains_key(&edge.source) {
+            return Err(GraphRepositoryError::OrphanEndpoint {
+                edge_id: edge.id,
+                missing: edge.source,
+            });
+        }
+        if !slot.nodes.contains_key(&edge.target) {
+            return Err(GraphRepositoryError::OrphanEndpoint {
+                edge_id: edge.id,
+                missing: edge.target,
+            });
+        }
+        let is_new = slot.edges.insert(edge.id, edge).is_none();
+        Ok(if is_new {
+            EdgeWrite::Inserted
+        } else {
+            EdgeWrite::Updated
+        })
+    }
+
+    fn remove_edge(&self, handle: &GraphHandle, edge: &EdgeId) -> Result<(), GraphRepositoryError> {
+        let mut graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get_mut(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        slot.edges
+            .remove(edge)
+            .map(|_| ())
+            .ok_or(GraphRepositoryError::NotFound(GraphElement::Edge(*edge)))
+    }
+
+    fn node(
+        &self,
+        handle: &GraphHandle,
+        node: &NodeId,
+    ) -> Result<Option<ArchitectureNode>, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        Ok(slot.nodes.get(node).cloned())
+    }
+
+    fn edge(
+        &self,
+        handle: &GraphHandle,
+        edge: &EdgeId,
+    ) -> Result<Option<ArchitectureEdge>, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        Ok(slot.edges.get(edge).cloned())
+    }
+
+    fn outgoing(
+        &self,
+        handle: &GraphHandle,
+        node: &NodeId,
+    ) -> Result<Vec<EdgeId>, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        Ok(slot
+            .edges
+            .iter()
+            .filter(|(_, edge)| edge.source == *node)
+            .map(|(id, _)| *id)
+            .collect())
+    }
+
+    fn incoming(
+        &self,
+        handle: &GraphHandle,
+        node: &NodeId,
+    ) -> Result<Vec<EdgeId>, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        Ok(slot
+            .edges
+            .iter()
+            .filter(|(_, edge)| edge.target == *node)
+            .map(|(id, _)| *id)
+            .collect())
+    }
+
+    fn edges_of_kind(
+        &self,
+        handle: &GraphHandle,
+        kind: EdgeKind,
+    ) -> Result<Vec<ArchitectureEdge>, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        Ok(slot
+            .edges
+            .values()
+            .filter(|edge| edge.kind == kind)
+            .cloned()
+            .collect())
+    }
+
+    fn counts(&self, handle: &GraphHandle) -> Result<GraphCounts, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        Ok(GraphCounts {
+            nodes: slot.nodes.len(),
+            edges: slot.edges.len(),
+        })
+    }
+
+    fn replace_with(
+        &self,
+        handle: &GraphHandle,
+        batch: GraphBatch,
+    ) -> Result<GraphDiff, GraphRepositoryError> {
+        if !batch.replace {
+            return Err(GraphRepositoryError::UnsupportedBatch);
+        }
+        let mut graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get_mut(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        let removed_nodes: Vec<NodeId> = slot.nodes.keys().cloned().collect();
+        let removed_edges: Vec<EdgeId> = slot.edges.keys().cloned().collect();
+        let mut added_nodes: Vec<NodeId> = Vec::new();
+        let mut added_edges: Vec<EdgeId> = Vec::new();
+        let mut nodes_changed: Vec<NodeId> = Vec::new();
+        for node in batch.nodes {
+            if slot.nodes.contains_key(&node.id) {
+                nodes_changed.push(node.id);
+            } else {
+                added_nodes.push(node.id);
+            }
+            slot.nodes.insert(node.id, node);
+        }
+        for edge in batch.edges {
+            if !slot.edges.contains_key(&edge.id) {
+                added_edges.push(edge.id);
+            }
+            slot.edges.insert(edge.id, edge);
+        }
+        added_nodes.sort();
+        added_edges.sort();
+        nodes_changed.sort();
+        Ok(GraphDiff {
+            added_nodes,
+            removed_nodes,
+            added_edges,
+            removed_edges,
+            nodes_changed,
+        })
+    }
+
+    fn verify(&self, handle: &GraphHandle) -> Result<GraphVerification, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        Ok(GraphVerification { issues: Vec::new() })
+    }
+
+    fn snapshot(&self, handle: &GraphHandle) -> Result<ArchitectureGraph, GraphRepositoryError> {
+        let graphs = self.graphs.lock().unwrap();
+        let slot = graphs
+            .get(handle)
+            .ok_or(GraphRepositoryError::InvalidHandle)?;
+        let mut graph =
+            ArchitectureGraph::new(slot.workspace.clone(), SnapshotId([0u8; 32]), String::new());
+        for node in slot.nodes.values() {
+            graph.add_node(node.clone());
+        }
+        for edge in slot.edges.values() {
+            graph.add_edge(edge.clone());
+        }
+        Ok(graph)
     }
 }
 

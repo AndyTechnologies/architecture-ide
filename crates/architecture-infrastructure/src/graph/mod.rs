@@ -14,3 +14,5 @@ pub mod contract_suite;
 pub(crate) mod legacy;
 pub(crate) mod petgraph;
 pub mod repositories;
+#[cfg(test)]
+mod resolution_status_tests;

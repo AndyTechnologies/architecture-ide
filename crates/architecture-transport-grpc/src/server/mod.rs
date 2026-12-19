@@ -57,6 +57,7 @@ use architecture_application::AppState;
 
 use crate::middleware::{RequestTimeoutLayer, SecurityLayer, StatusMappingLayer, cors_layer};
 use crate::services::config::server as config_server;
+use crate::services::graph::server as graph_server;
 use crate::services::indexing::server as indexing_server;
 use crate::services::workspace::server as workspace_server;
 
@@ -110,6 +111,7 @@ pub struct GrpcServer {
     workspace_state: Option<AppState>,
     indexing_state: Option<AppState>,
     config_state: Option<AppState>,
+    graph_state: Option<AppState>,
 }
 
 impl GrpcServer {
@@ -120,6 +122,7 @@ impl GrpcServer {
             workspace_state: None,
             indexing_state: None,
             config_state: None,
+            graph_state: None,
         }
     }
 
@@ -152,6 +155,17 @@ impl GrpcServer {
         self
     }
 
+    /// Register `GraphService` over the application state the host built.
+    ///
+    /// The same call shape as the other registrations, and in the host the same state
+    /// as them: one process has one graph repository, so a second `AppState` would be a
+    /// second of each. A server with no service registered is still refused at
+    /// [`Self::prepare`].
+    pub fn with_graph_service(mut self, state: AppState) -> Self {
+        self.graph_state = Some(state);
+        self
+    }
+
     /// Bind the listener and produce the endpoint a frontend can be handed.
     ///
     /// The listener is bound here, before any serving, and the actual address is read
@@ -162,6 +176,7 @@ impl GrpcServer {
         if self.workspace_state.is_none()
             && self.indexing_state.is_none()
             && self.config_state.is_none()
+            && self.graph_state.is_none()
         {
             return Err(ServerError::NoServiceRegistered);
         }
@@ -184,6 +199,7 @@ impl GrpcServer {
             workspace_state: self.workspace_state,
             indexing_state: self.indexing_state,
             config_state: self.config_state,
+            graph_state: self.graph_state,
         })
     }
 }
@@ -230,6 +246,7 @@ pub struct PreparedServer {
     workspace_state: Option<AppState>,
     indexing_state: Option<AppState>,
     config_state: Option<AppState>,
+    graph_state: Option<AppState>,
 }
 
 impl PreparedServer {
@@ -271,9 +288,14 @@ impl PreparedServer {
             workspace_state,
             indexing_state,
             config_state,
+            graph_state,
         } = self;
 
-        if workspace_state.is_none() && indexing_state.is_none() && config_state.is_none() {
+        if workspace_state.is_none()
+            && indexing_state.is_none()
+            && config_state.is_none()
+            && graph_state.is_none()
+        {
             return Err(ServerError::NoServiceRegistered);
         }
 
@@ -308,6 +330,9 @@ impl PreparedServer {
         }
         if let Some(config) = config_state {
             routes.add_service(config_server(config).max_decoding_message_size(decode_limit));
+        }
+        if let Some(graph) = graph_state {
+            routes.add_service(graph_server(graph).max_decoding_message_size(decode_limit));
         }
 
         builder
