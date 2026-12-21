@@ -100,7 +100,7 @@ fn resolved_state(repository: &dyn ArchitectureGraphRepository) {
         repository,
         &workspace,
         &[source.clone(), target.clone()],
-        &[edge.clone()],
+        std::slice::from_ref(&edge),
     );
 
     let snapshot = repository.snapshot(&handle).expect("snapshot");
@@ -138,7 +138,7 @@ fn external_state(repository: &dyn ArchitectureGraphRepository) {
         repository,
         &workspace,
         &[source.clone(), target.clone()],
-        &[edge.clone()],
+        std::slice::from_ref(&edge),
     );
 
     let snapshot = repository.snapshot(&handle).expect("snapshot");
@@ -177,7 +177,7 @@ fn unresolved_state(repository: &dyn ArchitectureGraphRepository) {
         repository,
         &workspace,
         &[source.clone(), target.clone()],
-        &[edge.clone()],
+        std::slice::from_ref(&edge),
     );
 
     let snapshot = repository.snapshot(&handle).expect("snapshot");
@@ -220,7 +220,7 @@ fn ambiguous_state(repository: &dyn ArchitectureGraphRepository) {
         repository,
         &workspace,
         &[source.clone(), target_a.clone(), target_b.clone()],
-        &[edge.clone()],
+        std::slice::from_ref(&edge),
     );
 
     let snapshot = repository.snapshot(&handle).expect("snapshot");
@@ -262,7 +262,7 @@ fn unsupported_state(repository: &dyn ArchitectureGraphRepository) {
         repository,
         &workspace,
         &[source.clone(), target.clone()],
-        &[edge.clone()],
+        std::slice::from_ref(&edge),
     );
 
     let snapshot = repository.snapshot(&handle).expect("snapshot");
