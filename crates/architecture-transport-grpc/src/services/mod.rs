@@ -10,5 +10,6 @@
 //! repository, a file or an adapter.
 
 pub mod config;
+pub mod graph;
 pub mod indexing;
 pub mod workspace;

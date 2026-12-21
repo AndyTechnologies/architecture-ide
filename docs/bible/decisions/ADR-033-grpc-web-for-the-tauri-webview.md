@@ -5,7 +5,7 @@
 - **Date:** 2026-12-06
 - **Accepted:** 2026-12-08 — F6 built the single listener with both mandatory flags and
   F7 published the endpoint to the WebView. Measured:
-  `crates/architecture-transport-grpc/src/server/mod.rs:291@sha256:be4b374b195c3307` `.accept_http1(true)`,
+  `crates/architecture-transport-grpc/src/server/mod.rs:291@sha256:b23c29b850882c94` `.accept_http1(true)`,
   `:295` `.layer(tonic_web::GrpcWebLayer::new())`, with the `CorsLayer` outside it at
   `:294` and the order documented at `:250-263`; the explicit Origin/Host rejection is
   `crates/architecture-transport-grpc/src/middleware/security.rs:85@sha256:b252000e4c4345e0`; both CSP
@@ -78,7 +78,7 @@ preserved as what the ADR decided against, not as what the frontend is: the only
 
 | # | Decision in this ADR | Built | Evidence | Owed |
 | --- | --- | --- | --- | --- |
-| 1 | Decision 1: gRPC-Web over HTTP/1.1, server-streaming only | Server side implemented | `crates/architecture-transport-grpc/src/server/mod.rs:291,294,295@sha256:034c9ea4c38a142f`; `proto/architecture/v1/indexing.proto:56@sha256:aa17599c94fda663` is the only streaming RPC and it is server streaming | Confirmed for the server; the client does not exist yet (row 2) |
+| 1 | Decision 1: gRPC-Web over HTTP/1.1, server-streaming only | Server side implemented | `crates/architecture-transport-grpc/src/server/mod.rs:291,294,295@sha256:cd904b08495ce044`; `proto/architecture/v1/indexing.proto:56@sha256:aa17599c94fda663` is the only streaming RPC and it is server streaming | Confirmed for the server; the client does not exist yet (row 2) |
 | 2 | Decision 2: the frontend gains one client layer under `src/lib/grpc/` — `client.ts`, `workspace.ts`, `config.ts`, `indexing.ts`, `errors.ts`, `types.ts` | **Not implemented.** Only the generated types are committed | `ls src/lib/grpc` → `generated`, `generated.test.ts`; none of the six files exists | **Not claimed.** This is F8, and F8 is explicitly not authorized by `docs/rfc/RFC-001-refactor-grpc.md` §1, §13 |
 | 3 | Decision 3: streaming consumers keep `lastSeenSeq` and reconnect from `lastSeenSeq + 1` | **Not implemented** — it is a client rule and there is no client | `ls src/lib/grpc/generated` contains the generated messages only; `grep -rn lastSeenSeq src` prints nothing | **Not claimed.** Depends on row 2; the resume semantics themselves are proved server-side (`crates/architecture-transport-grpc/tests/indexing_stream.rs`, the resume case at `:221-233`) |
 | 4 | Decisions 4–8: CSP in both strings, one listener, both flags mandatory, CORS not authorization, no two-listener fallback | Implemented | `apps/desktop/src-tauri/tauri.conf.json:25,35@sha256:4b74368b1e34a905`; `server/mod.rs:250-263,291,294,295`; `middleware/security.rs:11` names `PERMISSION_DENIED` for a foreign `Host`/Origin, and `:171-207` tests it | Confirmed, no action |

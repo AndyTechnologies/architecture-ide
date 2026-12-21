@@ -30,12 +30,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// The `.proto` files that make up the contract, relative to `proto/`.
-///
-/// `graph.proto` is deliberately absent: `GraphService` is deferred beyond F6
-/// (RFC-002 owns the projection), so the file does not exist and is not generated
-/// (`proto/README.md`).
-const PROTO_FILES: [&str; 4] = [
+const PROTO_FILES: [&str; 5] = [
     "architecture/v1/common.proto",
+    "architecture/v1/graph.proto",
     "architecture/v1/workspace.proto",
     "architecture/v1/config.proto",
     "architecture/v1/indexing.proto",
@@ -72,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("cargo:rerun-if-env-changed=PROTOC");
 
-    // One package (`architecture.v1`) in four files, so `prost-build` writes a
+    // One package (`architecture.v1`) in five files, so `prost-build` writes a
     // single `architecture.v1.rs` module into `OUT_DIR`; `src/generated.rs` includes
     // it. Server and client stubs are both generated: F6 implements the services and
     // drives them in its tests through the generated client, so neither is dead in
